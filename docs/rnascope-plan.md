@@ -17,18 +17,19 @@ The closest current tool is **Secondary objects → Structures inside each objec
 This plan adds an **RNA dots** tab to Secondary objects, with headless functions that the
 facility server, the cluster and metaatlas pipelines can call.
 
-**Status:** a plan for review. Draft limits are marked *draft*; as in the earlier plans, the
-final values are set from the first V&V runs.
+**Status:** a plan, with the requester's first answers recorded (§0, 2026-11-29). Draft
+limits are marked *draft*; as in the earlier plans, the final values are set from the first
+V&V runs.
 
-## 0. Questions for the requester (answers set the first milestone)
+## 0. Questions for the requester, and answers
 
-| # | Question | Why it matters |
-|---|---|---|
-| Q1 | Which assays: RNAscope Multiplex Fluorescent v2 (up to 4 probes), RNAscope 2.5 HD Brown / Red (chromogenic), HiPlex (12 probes in rounds), BaseScope, HCR or smFISH? | Fluorescent first, or brightfield; rounds need registration (§2E) |
-| Q2 | Microscopes, objectives (NA) and pixel size; 2D or Z-stacks; tissue thickness | The dot model (§2B) and whether 3D is needed in R1 |
-| Q3 | Tissues and probes (e.g. kidney: *UMOD*, *HAVCR1*, *Lcn2*); positive (*PPIB*, *POLR2A*, *UBC*) and negative (*dapB*) control slides or channels | The QC panel (§2D) and the validation set |
-| Q4 | Are there slides already scored by ACD's guidelines, by a pathologist, or with HALO / QuPath? | Real-data acceptance (§5.4) |
-| Q5 | Is a per-cell count enough, or are positions inside the cell needed (nuclear and cytoplasmic, distance to the membrane)? | Whether R3 includes compartments |
+| # | Question | Answer (2026-11-29) | What it changes |
+|---|---|---|---|
+| Q1 | Which assays? | **Low-plex and high-plex with washing**: RNAscope Multiplex Fluorescent v2 (up to 4 probes at once) and HiPlex (probes in rounds, the fluorophores cleaved and washed off between rounds) | Fluorescent dots are the scope. HiPlex rounds become a required milestone (R4), with carry-over checks (RQ-RNA-20). Brightfield (chromogenic) moves to an optional, later milestone (R7) |
+| Q2 | Microscopes; 2D or 3D? | **Widefield and confocal, 3D** | 3D is in R1, not later. The dot model has widefield and confocal PSFs (§2B), with anisotropic voxels throughout. Deconvolution (the Processing section's stub) becomes useful for widefield stacks, but is not required |
+| Q3 | Tissues, probes and control probes | Open | The probe names and the control probes (*dapB*, *PPIB* / *POLR2A* / *UBC*) are configurable until known |
+| Q4 | Slides already scored? | **Not yet** | Real-data acceptance builds its own reference (§5.4): manual counts by two annotators on a sample of cells, plus agreement with independent detectors (Big-FISH, RS-FISH) |
+| Q5 | Per-cell counts only, or positions inside the cell? | Open | Nuclear / cytoplasmic counts stay in R3 |
 
 ## 1. User needs → requirements
 
@@ -44,7 +45,7 @@ final values are set from the first V&V runs.
 | UN-8 | Several probes, and co-expression. | **RQ-RNA-15** With several probes, per cell: counts per probe, double-positive calls (count ≥ cut-off per probe), and the fraction of co-expressing cells. Optionally, dot co-localization between channels within a distance, with a chromatic-shift correction measured on multicolour beads or a reference image. |
 | UN-9 | Use the counts as any other measurement. | **RQ-RNA-16** The counts shall become measurement columns of the cells: `<gene> dots`, `<gene> dots in clusters`, `<gene> transcripts`, `<gene> transcripts per µm²` (or µm³), `<gene> ACD bin`, and nuclear / cytoplasmic counts. They are then gated, clustered and made into phenotypes in Cytometry like any column (e.g. *HAVCR1 transcripts > 5*). **RQ-RNA-17** The dots shall be a Points layer (one point per dot, or per transcript in decomposed clusters), with properties gene, intensity, cell, cluster size and quality, coloured by gene. Clicking a cell row in Measurements shall highlight its dots. |
 | UN-10 | Run large batches somewhere else, and in metaatlas pipelines. | **RQ-RNA-18** The detection, decomposition and assignment shall be headless functions (`ibif_napari.rna`) with explicit parameters, saved in the workspace and exported as JSON. They shall run on this computer, the facility server or a cluster (the RQ-PROC-08 pattern), and as a step of a metaatlas `ibif-napari` pipeline (its object table gains the count columns). |
-| UN-11 | HiPlex: many probes in rounds. | **RQ-RNA-19** (later milestone) Images of successive rounds, sharing a nuclear channel, shall be registered to round 1 on that channel (rigid, then affine or non-rigid; the Processing section's registration), and each round's probes counted in the round-1 cells. |
+| UN-11 | HiPlex: many probes in rounds, with washing between them. | **RQ-RNA-19** The images of successive rounds, which share a nuclear channel (DAPI each round), shall be registered to round 1 on that channel, rigid and then affine or non-rigid, in 3D (the Processing section's registration). Tissue may shift or swell between washes. Each round's probes are counted in the round-1 cells. **RQ-RNA-20** After each cleave-and-wash, a **carry-over check**: the previous round's dots shall be looked for in the next round's image, at their registered positions, in the same channels. The fraction still visible is reported per round and channel, with a warning above a limit (draft 5 %), so that leftover signal is not counted as the next probe. **RQ-RNA-21** Round metadata (round, channel, probe, fluorophore) shall be entered once as a table, or imported from a CSV, and saved with the workspace. |
 
 ### Non-functional requirements
 
@@ -83,9 +84,16 @@ final values are set from the first V&V runs.
 
 ### 2B. Finding the dots
 
-1. **The dot model.** For a widefield or confocal objective, the dot's σ in XY ≈ 0.21 λ / NA,
-   and in Z it comes from the axial PSF. With λ and NA unknown, σ is measured from the
-   brightest isolated dots. σ is shown in µm and pixels.
+1. **The dot model.** Widefield and confocal (Q2) differ:
+   - **The PSF:** σ in XY and Z comes from Gaussian approximations of the widefield and
+     confocal PSFs (Zhang, Zerubia & Olivo-Marin 2007), from the objective (NA), the
+     emission wavelength, the immersion's refractive index and, for confocal, the pinhole.
+   - **Widefield axial extent:** the axial PSF of widefield is long, with out-of-focus light,
+     so a dot spans many Z planes and sits on a hazy background.
+   - **Measuring σ:** with the optics unknown, σ is measured from the brightest isolated
+     dots, in XY and Z.
+
+   σ is shown in µm and in pixels, per axis.
 2. **The filter.** A LoG at σ, the default in 2D and 3D. A DoG is the faster option for large
    stacks.
 3. **Candidates.** Local maxima of the filtered image within a radius of about 2σ.
@@ -147,14 +155,14 @@ final values are set from the first V&V runs.
 
 | # | Milestone | Deliverables | Exit criteria |
 |---|---|---|---|
-| **R0** | Plan review | This document, with Q1–Q5 answered and decisions recorded | Requester signs off on scope and order |
+| **R0** | Plan review | This document, with Q1, Q2 and Q4 answered (2026-11-29); Q3 and Q5 open | Requester signs off on scope and order |
 | **R1** | Fluorescent dots, 2D and 3D (0.38.0) | `rna.psf`, `rna.detect` (LoG / DoG, elbow threshold, sub-pixel fit), `rna.assign`; RNA dots tab; Points layer; count columns in Measurements; V&V VV-RNA-01…04 | RQ-RNA-01…05, 08, 16, 17 pass |
 | **R2** | Clusters and scores (0.38.x) | `rna.clusters` (reference dot, decomposition), `rna.score` (ACD bins, H-score); image summary table; V&V VV-RNA-05, 06 | RQ-RNA-06, 07, 10, 11 pass |
 | **R3** | Controls, compartments, co-expression (0.39.0) | Controls panel and threshold from the negative control; nuclear / cytoplasmic counts; double-positive calls; optional co-localization with chromatic shift; V&V VV-RNA-07, 08 | RQ-RNA-09, 12, 13, 15 pass |
-| **R4** | Brightfield (0.40.0) | `rna.brightfield` (colour deconvolution, stain vectors from a region); tiled whole-slide processing; V&V VV-RNA-09 | RQ-RNA-14 and NF-RNA-02 pass |
+| **R4** | HiPlex rounds with washing (0.40.0) | Round table; 3D round registration on DAPI; counts per round in round-1 cells; carry-over check; V&V VV-RNA-11, 12 | RQ-RNA-19…21 pass |
 | **R5** | Remote, batch and metaatlas (0.40.x) | Server `"rna_dots"` op; cluster jobs; `ibif_napari.rna` documented as a metaatlas pipeline step; optional Big-FISH and Spotiflow back-ends; V&V VV-RNA-10 | RQ-RNA-18 and NF-RNA-01 pass; a metaatlas pipeline produces `<gene> transcripts` columns |
-| **R6** | HiPlex rounds (0.41.0, if Q1 asks for it) | Round registration on the nuclear channel; counts per round in round-1 cells; V&V VV-RNA-11 | RQ-RNA-19 passes |
-| **R7** | Real-data testing and release | Requester's slides; manual chapter with screenshots; `docs/vv/requirements.md` regenerated | §5.4 met; requester signs off |
+| **R6** | Real-data testing and release | The manual reference set (§5.4) on the requester's widefield and confocal stacks; manual chapter with screenshots; `docs/vv/requirements.md` regenerated | §5.4 met; requester signs off |
+| **R7** | Brightfield (optional, on request) | `rna.brightfield` (colour deconvolution, stain vectors from a region); tiled whole-slide processing; V&V VV-RNA-09 | RQ-RNA-14 and NF-RNA-02 pass |
 
 R1 can start at once, on synthetic data (§5).
 
@@ -180,8 +188,12 @@ The synthetic cells and nuclei the suite already makes are extended with RNA dot
   set SNRs.
 - **Controls:** a negative-control channel (noise and autofluorescence only) and a
   positive-control channel.
-- **Brightfield:** hematoxylin nuclei and DAB or Fast Red dots composed by Beer–Lambert with
-  known stain vectors, then RGB noise.
+- **Optics:** 3D stacks rendered with widefield PSFs (long axial extent and out-of-focus
+  haze) and with confocal PSFs, at the voxel sizes of the requester's microscopes.
+- **HiPlex rounds:** the same cells imaged in several rounds, with known 3D drift and mild
+  swelling between rounds, and a known fraction of each round's dots left over (carry-over).
+- **Brightfield (for R7):** hematoxylin nuclei and DAB or Fast Red dots composed by
+  Beer–Lambert with known stain vectors, then RGB noise.
 
 The truth holds every molecule's position, its cell and compartment, and each cell's counts,
 ACD bin and the image's H-score.
@@ -200,7 +212,8 @@ ACD bin and the image's H-score.
 | VV-RNA-08 | validation | Nuclear / cytoplasmic split; co-expression calls; co-localization after a known chromatic shift | Compartment counts within 10 %; double-positive calls ≥ 95 % correct; shift recovered within 0.2 px |
 | VV-RNA-09 | validation | Brightfield DAB and Fast Red: dots after colour deconvolution | F1 ≥ 0.90 at the synthetic slide's SNR |
 | VV-RNA-10 | verification | The same analysis locally, on the server (in-process) and through the cluster (fake Slurm) | Identical tables |
-| VV-RNA-11 | validation | HiPlex: three rounds with known drift; counts in round-1 cells | Registration residual ≤ 0.5 px; per-cell count error ≤ 10 % |
+| VV-RNA-11 | validation | HiPlex: three rounds with known 3D drift and a mild non-rigid swelling; counts in round-1 cells | Registration residual ≤ 0.5 px (XY), ≤ 1 plane (Z); per-cell count error ≤ 10 % |
+| VV-RNA-12 | validation | HiPlex carry-over: a known fraction of round-*k* dots left in round *k+1* | Carry-over fraction recovered within 2 percentage points; the warning fires above the limit and not below |
 
 ### 5.3 Unit and widget tests (examples)
 
@@ -212,13 +225,22 @@ ACD bin and the image's H-score.
 - **The tab:** it builds, runs on a small synthetic image, adds the Points layer and the
   Measurements columns, and saves and restores in the workspace.
 
-### 5.4 Real-data acceptance (R7)
+### 5.4 Real-data acceptance (R6)
 
-On the requester's slides (Q3, Q4):
-- **Agreement with the existing scores:** per-cell counts and ACD bins compared with the
-  existing scores (manual counts, HALO or QuPath subcellular detection). Agreement is reported
-  as Bland–Altman bias and limits of agreement for counts, and as weighted κ for bins
-  (draft: κ ≥ 0.8).
+No slides have been scored yet (Q4). So the reference is built as part of R6:
+- **A manual reference set:** two annotators count dots in the same sample of cells, at least
+  200 cells across widefield and confocal 3D stacks and across probes of low and high
+  expression. They use IBIF napari's Points layer to click the dots, and the counts are kept
+  with the images.
+- **Inter-annotator agreement first:** it sets how well the tool can be expected to do. The
+  tool's counts are then compared with each annotator and with their mean, as Bland–Altman
+  bias and limits of agreement. Draft acceptance: tool–annotator agreement no worse than
+  annotator–annotator.
+- **Independent detectors:** Big-FISH and RS-FISH run on the same stacks. Their dot positions
+  and per-cell counts are compared with the tool's: matched dots within 1.5 σ, and the
+  correlation of counts.
+- **ACD bins:** from the manual counts and the tool's counts, compared by weighted κ (draft
+  ≥ 0.8). This becomes the comparison with pathologist scores once scored slides exist.
 - **Controls:** the *dapB* and *PPIB* slides pass the controls panel.
 - **Reproducibility:** the same slide analysed twice by two users with the defaults gives the
   same counts.
@@ -230,13 +252,15 @@ Each RQ-RNA requirement maps to a VV-RNA check or a unit test, in the traceabili
 
 ## 6. Decisions
 
-To be recorded after the review (Q1–Q5). These are proposed:
+D-RNA-4 and 5 follow from the answers of 2026-11-29; D-RNA-1 to 3 are proposed:
 
 | # | Decision | Rationale |
 |---|---|---|
 | D-RNA-1 | A separate **RNA dots** tab, not a fourth *Find* option of Structures inside each object | Dots mean molecules: they need localization, decomposition and scores that inclusions do not |
 | D-RNA-2 | The built-in detector first; Big-FISH and Spotiflow are optional back-ends | No new required dependency; Big-FISH gives a cross-check; Spotiflow helps at low SNR on a GPU |
 | D-RNA-3 | ACD bin edges editable, with ACD's guideline as the default | ACD adapts the bins per target; reports must still say which edges were used |
+| D-RNA-4 | Scope: fluorescent low-plex (Multiplex v2) and HiPlex with washing; 3D widefield and confocal from the start; brightfield optional (R7) | The requester's answers to Q1 and Q2 |
+| D-RNA-5 | Without scored slides, the real-data reference is manual counts by two annotators plus independent detectors | The requester's answer to Q4; agreement between annotators bounds what can be expected of the tool |
 
 ## References
 
@@ -253,5 +277,7 @@ To be recorded after the review (Q1–Q5). These are proposed:
   FISH spot detection. *Nat Methods* 19:1563–1567 (2022).
 - Ruifrok AC, Johnston DA. Quantification of histochemical staining by color deconvolution.
   *Anal Quant Cytol Histol* 23(4):291–299 (2001).
+- Zhang B, Zerubia J, Olivo-Marin JC. Gaussian approximations of fluorescence microscope
+  point-spread function models. *Appl Opt* 46(10):1819–1829 (2007).
 - Raj A, van den Bogaard P, Rifkin SA, et al. Imaging individual mRNA molecules using multiple
   singly labeled probes. *Nat Methods* 5:877–879 (2008).
