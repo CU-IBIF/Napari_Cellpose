@@ -35,26 +35,34 @@ data the requester actually uses before any code depends on them.
 
 | # | Question | Answer (2026-11-29) | What it changes |
 |---|---|---|---|
-| Q1 | Which XOA / Xenium Ranger versions and panels? | **Quarterly platform releases v6 through v22.1**, whose web portal, Explorer and Spatial Viewer follow sequential version numbers for quarterly data drops (v20 in Q4 2025, v21 in Q1 2026, v22.1 in August 2026) | See the note below. X0 must find out which XOA / Xenium Ranger versions, file layouts and panels the bundles of each release contain, and the reader must cover all of them. Each dataset keeps the release it came from (RQ-XEN-18) |
+| Q1 | Which XOA / Xenium Ranger versions and panels? | **The atlas's quarterly data releases v6 through v22.1** (its web portal, Explorer and Spatial Viewer follow these numbers: v20 in Q4 2025, v21 in Q1 2026, v22.1 in August 2026). **Panels: Xenium v1 and Xenium Prime 5K** (confirmed 2026-11-29) | X0 finds out which XOA / Xenium Ranger versions and file layouts each release's bundles contain, and the reader covers all of them. Each dataset keeps the release it came from (RQ-XEN-18). Both panel families are supported (RQ-XEN-19, 20) |
 | Q2 | Is H&E or IF done on the same section after the run? | **Yes** | Post-Xenium registration and measurement is required, and moves before re-segmentation: it is now X4, and re-segmentation X5 |
 | Q3 | Section size and transcript count | Open | NF-XEN-01, 02 keep their draft budgets |
 | Q4 | Re-segmentation wanted? | Open | Kept, after post-Xenium stains |
 | Q5 | Which annotations travel with the cells? | Open | Export keeps every annotation column; the default `cell_type` is chosen at export |
 
-**A note on Q1 (to confirm).** These release numbers do not look like 10x's software
-versions: XOA and Xenium Ranger are numbered 1.x–3.x, and Xenium Explorer separately. They read
-as the **data releases of a data portal** with an Explorer and a Spatial Viewer; the KPMP Kidney
-Tissue Atlas, for example, publishes such quarterly releases. If so, the plan is:
-- **Reading:** read the Xenium bundles as the portal distributes them, in whatever XOA
-  versions they were made with.
-- **Provenance:** record the portal release beside the software versions.
-- **Changes between releases:** handle files that change between releases. A newer release
-  may re-process a run (for example a newer XOA or re-segmentation), and the newer version
-  must not silently replace the older one.
+**On Q1 (confirmed).** The version numbers are the atlas's data releases, not 10x's
+software versions (XOA and Xenium Ranger are numbered 1.x–3.x). So:
+- **Reading:** bundles are read as the atlas distributes them, in whatever XOA versions they
+  were made with.
+- **Provenance:** the atlas release is recorded beside the software versions.
+- **Re-processing:** a run re-processed in a newer release must not silently replace the
+  older one.
 
-The requester is asked to confirm the portal, and whether the bundles are downloaded as the
-full XOA output or in a portal-specific form (for example only cells and counts, or
-SpatialData).
+**The form of the data (answered 2026-11-29):** the atlas distributes the **XOA output** as 10x
+documents it in [XOA output at a glance](https://www.10xgenomics.com/support/software/xenium-onboard-analysis/latest/analysis/xoa-output-at-a-glance). So the reader opens the
+standard XOA bundle. X0 takes the file list, formats and version notes from that page, which
+has not yet been read for this plan, and from bundles of the atlas's releases. Section 2A's
+table is therefore provisional until X0.
+
+**The two panel families** differ in ways the reader and the analyses must handle:
+
+| | Xenium v1 panels | Xenium Prime 5K |
+|---|---|---|
+| Genes | a few hundred (predesigned tissue panels, optionally with add-on genes) | about 5,000 |
+| Software and layout | older runs: XOA 1.x (CSV / gzip, nucleus expansion only); later runs may have newer layouts | XOA 3.x (parquet, multiscale `morphology_focus/`, multimodal cell segmentation) |
+| Transcripts per section | 10⁷–10⁸ | up to 10⁹ |
+| Morphology channels | DAPI | DAPI and the multimodal segmentation stains |
 
 ## 1. User needs → requirements
 
@@ -67,13 +75,14 @@ SpatialData).
 | UN-5 | Better cells than the instrument's. | **RQ-XEN-11** Cells may be re-segmented in the Segmentation section on the morphology image: Cellpose with nuclei and boundary channels, or Threshold + watershed, then Secondary objects (expand, whole cells). **RQ-XEN-12** Transcripts shall then be **re-assigned** to the new labels by position, in 2D or 3D, giving a new cell × gene count matrix and `cells` table. Transcripts outside every cell are counted as unassigned, as Xenium does. The new and the instrument's assignments can be compared cell by cell, with matched cells, split and merged cells, and the change in counts. **RQ-XEN-13** The re-segmentation shall be exportable as Xenium Ranger's `import-segmentation` input (label image or polygons), so the official pipeline can be re-run with it. |
 | UN-6 | Stains done after the run. | **RQ-XEN-14** An H&E or IF image of the same section shall be registered to the Xenium morphology image. Three ways: <ol><li>import Xenium Explorer's alignment (the transform matrix it exports);</li><li>landmarks clicked in both images;</li><li>automatic registration on DAPI or hematoxylin, using the Processing section's affine and non-rigid registration.</li></ol>It then opens in µm on top of the Xenium layers. **RQ-XEN-15** Its channels are measured in the Xenium (or re-segmented) cells like any image, so protein and RNA of the same cell sit in one row. |
 | UN-7 | Take the results to metaatlas and other tools. | **RQ-XEN-16** **Export** the cells to AnnData (`.h5ad`) or SpatialData (Zarr). The export holds:<ul><li>counts (sparse) with gene names and feature types;</li><li>`obs`: cell id, centroid (µm), area, phenotypes and clusters as categories with a `cell_type` column, and the segmentation source;</li><li>`obsm["spatial"]` (µm);</li><li>`uns`: the panel and versions.</li></ul>metaatlas reads this AnnData as is (its `anndata` adapter). **RQ-XEN-17** The workspace shall save links to the bundle (not copies), the re-segmentation, phenotypes and the registration. Reopening on another computer with the bundle at another path asks for its location. |
-| UN-8 | Know where the data came from. | **RQ-XEN-18** Each opened bundle shall record its provenance: the portal and its release (e.g. v21) when it came from one, the XOA / Xenium Ranger versions, the panel, and a checksum of its key files. The provenance is shown in the chooser, kept in the workspace and written into the export (`uns`). Opening a bundle of the same run from a newer release shall say what differs: files, versions, cell count. |
+| UN-8 | Know where the data came from. | **RQ-XEN-18** Each opened bundle shall record its provenance: the atlas and its release (e.g. v21) when it came from one, the XOA / Xenium Ranger versions, the panel, and a checksum of its key files. The provenance is shown in the chooser, kept in the workspace and written into the export (`uns`). Opening a bundle of the same run from a newer release shall say what differs: files, versions, cell count. |
+| UN-9 | Work with both v1 and 5K panels. | **RQ-XEN-19** The reader shall open v1-panel and 5K-panel bundles alike, whatever their layout. It records the panel name, the number of genes and the genes themselves (with add-ons marked). Segmentation is recorded as nucleus expansion or multimodal. **RQ-XEN-20** Where datasets with different panels are used together (Cytometry across datasets, the export to metaatlas), a gene that is **not on a dataset's panel is missing (NA), never 0**. The gene picker marks which panels hold each gene, and clustering across datasets offers *genes shared by all panels* as its gene set. |
 
 ### Non-functional requirements
 
 | ID | Requirement |
 |---|---|
-| NF-XEN-01 | Opening a 1 cm² section (about 10⁸ transcripts, 5 × 10⁵ cells) shall show the image and cells in under 30 s; panning and zooming with one gene of transcripts shown stays interactive (draft). |
+| NF-XEN-01 | Opening a 1 cm² section shall show the image and cells in under 30 s, for a v1 panel (about 10⁸ transcripts, 5 × 10⁵ cells) and for a 5K panel (up to 10⁹ transcripts). Panning and zooming with one gene of transcripts shown stays interactive (draft). |
 | NF-XEN-02 | Rasterising 5 × 10⁵ cell polygons shall take under 2 min and run tile by tile (memory independent of section size). |
 | NF-XEN-03 | Reading needs pandas with pyarrow, h5py and the existing TIFF readers; spatialdata-io is optional (decision D-XEN-2). |
 
@@ -135,7 +144,7 @@ detection as in the V&V segmentation metrics.
 
 | # | Milestone | Deliverables | Exit criteria |
 |---|---|---|---|
-| **X0** | Formats pinned | A table of the portal's releases (v6–v22.1) against the XOA / Xenium Ranger versions and file layouts of their bundles; format notes per layout; small fixtures (crops) for each layout, by checksum; the synthetic bundle writer (§5.1) | Every layout found in the releases opens in a test script |
+| **X0** | Formats pinned | A table of the atlas's releases (v6–v22.1) against the XOA / Xenium Ranger versions, file layouts and panels of their bundles; format notes per layout; small fixtures (crops) for each layout and for both panel families (v1, 5K), by checksum; the synthetic bundle writer (§5.1), with v1-sized and 5K-sized panels | Every layout and panel found in the releases opens in a test script |
 | **X1** | Open a bundle (0.4x.0) | Reader and chooser; multiscale morphology; boundaries as Labels (tiled rasterisation); transcripts as Points with gene picker and `qv` filter, region-limited reading; V&V VV-XEN-01…03 | RQ-XEN-01…07 pass; NF-XEN-01, 02 measured |
 | **X2** | Measurements and Cytometry (0.4x.x) | Cell table and gene counts in Measurements; counts scaling and normalise/log1p clustering in Cytometry; Xenium clusters and UMAP imported; V&V VV-XEN-04, 05 | RQ-XEN-08…10 pass |
 | **X3** | Export (0.4x.x) | AnnData and SpatialData export; workspace links; V&V VV-XEN-06 | RQ-XEN-16, 17 pass; metaatlas ingests the export as a `xenium` dataset |
@@ -182,6 +191,7 @@ when IBIF napari is installed (MetaAnalysis `docs/plans/xenium.md`).
 | VV-XEN-07 | verification | Re-assignment to the true labels reproduces the true counts; to a shifted segmentation, the expected changes | Exact; changes as computed independently |
 | VV-XEN-08 | validation | Re-segmentation with Cellpose on the synthetic morphology, then re-assignment, against the truth | Cell F1 and per-cell count error reported; count error ≤ 10 % for matched cells (draft) |
 | VV-XEN-09 | validation | A post-Xenium image with a known affine (and a mild non-rigid) warp: registration and per-cell intensity | Residual ≤ 1 px; per-cell mean intensity within 5 % of the truth |
+| VV-XEN-10 | verification | Mixed panels: a v1-panel and a 5K-panel synthetic bundle used together | A gene absent from a panel is NA in that dataset's cells (never 0); the shared-gene set equals the panels' intersection; 5K counts read in chunks equal the matrix exactly |
 
 ### 5.3 Unit and widget tests
 
@@ -211,7 +221,8 @@ On the requester's runs:
 | D-XEN-2 | A small own reader, with spatialdata-io as an optional alternative | Keeps dependencies light and region-limited reading under our control; spatialdata-io follows format changes quickly and is a useful cross-check |
 | D-XEN-3 | Exports are AnnData / SpatialData | What metaatlas, scanpy, Seurat (via conversion) and squidpy read |
 | D-XEN-4 | Post-Xenium H&E / IF comes before re-segmentation | The requester stains sections after the run (Q2); re-segmentation is not yet asked for |
-| D-XEN-5 | Every bundle records the portal release it came from | Data arrive as quarterly releases (Q1); a re-processed run in a newer release must be told apart from the older one |
+| D-XEN-5 | Every bundle records the atlas release it came from | Data arrive as the atlas's quarterly releases (Q1, confirmed); a re-processed run in a newer release must be told apart from the older one |
+| D-XEN-6 | v1 and 5K panels are both first-class; a gene not on a panel is NA | Both are in the atlas (confirmed); a 0 for "not measured" would bias every comparison across panels |
 
 ## References
 
