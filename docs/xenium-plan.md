@@ -49,8 +49,11 @@ software versions (XOA and Xenium Ranger are numbered 1.x–3.x). So:
 - **Re-processing:** a run re-processed in a newer release must not silently replace the
   older one.
 
-Still to learn in X0: whether the atlas distributes the full XOA output or a reduced form
-(for example only cells and counts, or SpatialData).
+**The form of the data (answered 2026-11-29):** the atlas distributes the **XOA output** as 10x
+documents it in [XOA output at a glance](https://www.10xgenomics.com/support/software/xenium-onboard-analysis/latest/analysis/xoa-output-at-a-glance). So the reader opens the
+standard XOA bundle. X0 takes the file list, formats and version notes from that page, which
+has not yet been read for this plan, and from bundles of the atlas's releases. Section 2A's
+table is therefore provisional until X0.
 
 **The two panel families** differ in ways the reader and the analyses must handle:
 
