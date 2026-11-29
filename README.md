@@ -85,6 +85,10 @@ Cellpose from a [facility GPU server](docs/facility-server.md) or a
   each lineage. Built on [vtea-core](https://github.com/winfrees/vtea-python). See
   [docs/cytometry.md](docs/cytometry.md); analyses across many datasets (atlas /
   cohort) are planned in [docs/trajectory-atlas-plan.md](docs/trajectory-atlas-plan.md).
+- **Planned:** counting RNA in situ dots (RNAscope and similar), with cluster
+  decomposition, ACD scores and controls ([docs/rnascope-plan.md](docs/rnascope-plan.md)),
+  and opening processed 10x Xenium runs, with re-segmentation and post-Xenium stains
+  ([docs/xenium-plan.md](docs/xenium-plan.md)).
 - **Save workspace**: **Save workspace…** keeps everything to come back to or share in
   one `.ibif` folder: all layers with their display settings, the view and the
   measurement tables. Microscope files (ND2 / CZI / LIF) are referenced, not copied, and
