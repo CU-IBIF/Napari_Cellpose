@@ -27,18 +27,34 @@ IBIF napari cannot open these bundles yet. This plan adds the following:
    (re-)segmented cells, counts, phenotypes and positions. metaatlas then reads it as a
    `xenium` dataset (MetaAnalysis `docs/plans/xenium.md`).
 
-**Status:** a plan for review. The file formats below are as documented by 10x for XOA
-1.x–3.x. Milestone X0 pins them against public datasets before any code depends on them.
+**Status:** a plan, with the requester's first answers recorded (§0, 2026-11-29). The file
+formats below are as documented by 10x for XOA 1.x–3.x. Milestone X0 pins them against the
+data the requester actually uses before any code depends on them.
 
-## 0. Questions for the requester
+## 0. Questions for the requester, and answers
 
-| # | Question | Why it matters |
-|---|---|---|
-| Q1 | Which XOA / Xenium Ranger versions produced the data; panels (predesigned, add-on, 5K / Prime); multimodal cell segmentation (XOA 2.0 and later) or nucleus expansion only | Formats and the morphology channels to expect |
-| Q2 | Is H&E or IF done on the same section after the run? Are alignments from Xenium Explorer available? | Post-Xenium registration (X5) |
-| Q3 | Typical section size and transcript count (10⁷–10⁹) | Performance design (NF-XEN-01, 02) |
-| Q4 | Is re-segmentation wanted (for example Cellpose on the boundary stain), or are the instrument's cells used as they are? | Whether X4 comes before X5 |
-| Q5 | Which annotations should travel with the cells (Xenium's graph-based clusters, a Seurat / scanpy annotation, IBIF napari phenotypes)? | Export to metaatlas (X6) |
+| # | Question | Answer (2026-11-29) | What it changes |
+|---|---|---|---|
+| Q1 | Which XOA / Xenium Ranger versions and panels? | **Quarterly platform releases v6 through v22.1**, whose web portal, Explorer and Spatial Viewer follow sequential version numbers for quarterly data drops (v20 in Q4 2025, v21 in Q1 2026, v22.1 in August 2026) | See the note below. X0 must find out which XOA / Xenium Ranger versions, file layouts and panels the bundles of each release contain, and the reader must cover all of them. Each dataset keeps the release it came from (RQ-XEN-18) |
+| Q2 | Is H&E or IF done on the same section after the run? | **Yes** | Post-Xenium registration and measurement is required, and moves before re-segmentation: it is now X4, and re-segmentation X5 |
+| Q3 | Section size and transcript count | Open | NF-XEN-01, 02 keep their draft budgets |
+| Q4 | Re-segmentation wanted? | Open | Kept, after post-Xenium stains |
+| Q5 | Which annotations travel with the cells? | Open | Export keeps every annotation column; the default `cell_type` is chosen at export |
+
+**A note on Q1 (to confirm).** These release numbers do not look like 10x's software
+versions: XOA and Xenium Ranger are numbered 1.x–3.x, and Xenium Explorer separately. They read
+as the **data releases of a data portal** with an Explorer and a Spatial Viewer; the KPMP Kidney
+Tissue Atlas, for example, publishes such quarterly releases. If so, the plan is:
+- **Reading:** read the Xenium bundles as the portal distributes them, in whatever XOA
+  versions they were made with.
+- **Provenance:** record the portal release beside the software versions.
+- **Changes between releases:** handle files that change between releases. A newer release
+  may re-process a run (for example a newer XOA or re-segmentation), and the newer version
+  must not silently replace the older one.
+
+The requester is asked to confirm the portal, and whether the bundles are downloaded as the
+full XOA output or in a portal-specific form (for example only cells and counts, or
+SpatialData).
 
 ## 1. User needs → requirements
 
@@ -51,6 +67,7 @@ IBIF napari cannot open these bundles yet. This plan adds the following:
 | UN-5 | Better cells than the instrument's. | **RQ-XEN-11** Cells may be re-segmented in the Segmentation section on the morphology image: Cellpose with nuclei and boundary channels, or Threshold + watershed, then Secondary objects (expand, whole cells). **RQ-XEN-12** Transcripts shall then be **re-assigned** to the new labels by position, in 2D or 3D, giving a new cell × gene count matrix and `cells` table. Transcripts outside every cell are counted as unassigned, as Xenium does. The new and the instrument's assignments can be compared cell by cell, with matched cells, split and merged cells, and the change in counts. **RQ-XEN-13** The re-segmentation shall be exportable as Xenium Ranger's `import-segmentation` input (label image or polygons), so the official pipeline can be re-run with it. |
 | UN-6 | Stains done after the run. | **RQ-XEN-14** An H&E or IF image of the same section shall be registered to the Xenium morphology image. Three ways: <ol><li>import Xenium Explorer's alignment (the transform matrix it exports);</li><li>landmarks clicked in both images;</li><li>automatic registration on DAPI or hematoxylin, using the Processing section's affine and non-rigid registration.</li></ol>It then opens in µm on top of the Xenium layers. **RQ-XEN-15** Its channels are measured in the Xenium (or re-segmented) cells like any image, so protein and RNA of the same cell sit in one row. |
 | UN-7 | Take the results to metaatlas and other tools. | **RQ-XEN-16** **Export** the cells to AnnData (`.h5ad`) or SpatialData (Zarr). The export holds:<ul><li>counts (sparse) with gene names and feature types;</li><li>`obs`: cell id, centroid (µm), area, phenotypes and clusters as categories with a `cell_type` column, and the segmentation source;</li><li>`obsm["spatial"]` (µm);</li><li>`uns`: the panel and versions.</li></ul>metaatlas reads this AnnData as is (its `anndata` adapter). **RQ-XEN-17** The workspace shall save links to the bundle (not copies), the re-segmentation, phenotypes and the registration. Reopening on another computer with the bundle at another path asks for its location. |
+| UN-8 | Know where the data came from. | **RQ-XEN-18** Each opened bundle shall record its provenance: the portal and its release (e.g. v21) when it came from one, the XOA / Xenium Ranger versions, the panel, and a checksum of its key files. The provenance is shown in the chooser, kept in the workspace and written into the export (`uns`). Opening a bundle of the same run from a newer release shall say what differs: files, versions, cell count. |
 
 ### Non-functional requirements
 
@@ -58,7 +75,7 @@ IBIF napari cannot open these bundles yet. This plan adds the following:
 |---|---|
 | NF-XEN-01 | Opening a 1 cm² section (about 10⁸ transcripts, 5 × 10⁵ cells) shall show the image and cells in under 30 s; panning and zooming with one gene of transcripts shown stays interactive (draft). |
 | NF-XEN-02 | Rasterising 5 × 10⁵ cell polygons shall take under 2 min and run tile by tile (memory independent of section size). |
-| NF-XEN-03 | Reading needs pandas with pyarrow, h5py and the existing TIFF readers; spatialdata-io is optional (Q-decision D-XEN-2). |
+| NF-XEN-03 | Reading needs pandas with pyarrow, h5py and the existing TIFF readers; spatialdata-io is optional (decision D-XEN-2). |
 
 ## 2. Design
 
@@ -118,12 +135,12 @@ detection as in the V&V segmentation metrics.
 
 | # | Milestone | Deliverables | Exit criteria |
 |---|---|---|---|
-| **X0** | Formats pinned | Format notes per XOA version; small public bundles (or crops) as test fixtures, by checksum; the synthetic bundle writer (§5.1) | Fixtures for XOA 1.x and ≥ 2 open in a test script |
+| **X0** | Formats pinned | A table of the portal's releases (v6–v22.1) against the XOA / Xenium Ranger versions and file layouts of their bundles; format notes per layout; small fixtures (crops) for each layout, by checksum; the synthetic bundle writer (§5.1) | Every layout found in the releases opens in a test script |
 | **X1** | Open a bundle (0.4x.0) | Reader and chooser; multiscale morphology; boundaries as Labels (tiled rasterisation); transcripts as Points with gene picker and `qv` filter, region-limited reading; V&V VV-XEN-01…03 | RQ-XEN-01…07 pass; NF-XEN-01, 02 measured |
 | **X2** | Measurements and Cytometry (0.4x.x) | Cell table and gene counts in Measurements; counts scaling and normalise/log1p clustering in Cytometry; Xenium clusters and UMAP imported; V&V VV-XEN-04, 05 | RQ-XEN-08…10 pass |
 | **X3** | Export (0.4x.x) | AnnData and SpatialData export; workspace links; V&V VV-XEN-06 | RQ-XEN-16, 17 pass; metaatlas ingests the export as a `xenium` dataset |
-| **X4** | Re-segmentation and re-assignment | Re-assignment from any label layer; comparison with the instrument's cells; `import-segmentation` export; V&V VV-XEN-07, 08 | RQ-XEN-11…13 pass |
-| **X5** | Post-Xenium H&E / IF | Alignment import, landmarks, automatic registration; measuring the registered stains in Xenium cells; V&V VV-XEN-09 | RQ-XEN-14, 15 pass |
+| **X4** | Post-Xenium H&E / IF (required, Q2) | Alignment import, landmarks, automatic registration; measuring the registered stains in Xenium cells; protein and RNA of the same cell in one row, exported to metaatlas; V&V VV-XEN-09 | RQ-XEN-14, 15 pass |
+| **X5** | Re-segmentation and re-assignment | Re-assignment from any label layer; comparison with the instrument's cells; `import-segmentation` export; V&V VV-XEN-07, 08 | RQ-XEN-11…13 pass |
 | **X6** | Real-data testing and release | Requester's runs; manual chapter; `docs/vv/requirements.md` regenerated | §5.4 met; requester signs off |
 
 ## 4. Out of scope
@@ -156,7 +173,7 @@ when IBIF napari is installed (MetaAnalysis `docs/plans/xenium.md`).
 
 | ID | Kind | Check | Draft acceptance |
 |---|---|---|---|
-| VV-XEN-01 | verification | Every file of a synthetic bundle (both layouts) and the public fixtures open; the pixel size and channel names are read | Exact |
+| VV-XEN-01 | verification | Every file of a synthetic bundle (every layout) and the release fixtures open; the pixel size, channel names and provenance (release, versions) are read | Exact |
 | VV-XEN-02 | verification | Rasterised boundaries against the true labels | Cell IoU ≥ 0.98 (median), every `cell_id` present once |
 | VV-XEN-03 | verification | Transcripts drawn at the right place over the image (µm ↔ pixel); `qv` and gene filters | Position error ≤ 0.5 px; filters exact |
 | VV-XEN-04 | verification | Counts in Measurements equal the matrix; the matrix equals the transcripts with `qv ≥ 20` and assigned cells (synthetic, and on the public fixtures as XOA defines it) | Exact |
@@ -193,6 +210,8 @@ On the requester's runs:
 | D-XEN-1 | Boundaries become Labels (rasterised), not only Shapes | Measurements, Secondary objects and Cytometry work on Labels |
 | D-XEN-2 | A small own reader, with spatialdata-io as an optional alternative | Keeps dependencies light and region-limited reading under our control; spatialdata-io follows format changes quickly and is a useful cross-check |
 | D-XEN-3 | Exports are AnnData / SpatialData | What metaatlas, scanpy, Seurat (via conversion) and squidpy read |
+| D-XEN-4 | Post-Xenium H&E / IF comes before re-segmentation | The requester stains sections after the run (Q2); re-segmentation is not yet asked for |
+| D-XEN-5 | Every bundle records the portal release it came from | Data arrive as quarterly releases (Q1); a re-processed run in a newer release must be told apart from the older one |
 
 ## References
 
