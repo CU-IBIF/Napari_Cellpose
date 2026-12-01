@@ -28,10 +28,19 @@ def main(argv=None):
         action="store_true",
         help="download the Cellpose model weights and exit (run once after installing)",
     )
+    parser.add_argument(
+        "--download-stardist-models",
+        nargs="*",
+        metavar="MODEL",
+        help="download StarDist's pretrained models and exit (default: 2D_versatile_fluo; "
+             "'all' for every one); needs the optional StarDist install",
+    )
     args = parser.parse_args(argv)
 
     if args.download_models:
         return download_models(args.model)
+    if args.download_stardist_models is not None:
+        return download_stardist_models(args.download_stardist_models)
 
     # Show Cellpose's own messages (model loading, 3D progress) in the terminal.
     handler = logging.StreamHandler()
@@ -64,6 +73,22 @@ def download_models(model=None):
     for name in names:
         for message in _cellpose.load_model(name, gpu=False):
             print(message, flush=True)
+    print("Done.")
+    return 0
+
+
+def download_stardist_models(names=None):
+    from . import _stardist
+
+    ok, why = _stardist.available()
+    if not ok:
+        print(why, file=sys.stderr)
+        return 1
+    failed = _stardist.download(names or None)
+    if failed:
+        print("Could not download: " + ", ".join(failed) + ". See the user guide, section 7.7, for "
+              "downloading them by hand.", file=sys.stderr)
+        return 1
     print("Done.")
     return 0
 

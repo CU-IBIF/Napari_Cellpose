@@ -128,6 +128,9 @@ pip install "git+https://github.com/CU-IBIF/Napari_Cellpose"
 ibif-napari --download-models     # fetch the Cellpose weights once (about 1.2 GB)
 ```
 
+For the optional **StarDist** tab, also run `pip install "ibif-napari[stardist]"` and
+`ibif-napari --download-stardist-models` ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)).
+
 **NVIDIA GPU (optional, strongly recommended for 3D).** On Windows and Linux, `pip` installs
 a version of PyTorch from PyPI that may not use your GPU. Install the CUDA build of PyTorch
 *before* IBIF napari, choosing the command for your system at
@@ -557,9 +560,49 @@ large, so it is an optional install:
 
 ```bash
 pip install "ibif-napari[stardist]"     # or: pip install stardist tensorflow
+ibif-napari --download-stardist-models  # fetch 2D_versatile_fluo once (about 10 MB)
 ```
 
-Without it, the tab says so and its **Run** button is off. StarDist runs on this computer, in
+Without it, the tab says so and its **Run** button is off.
+
+**Getting the models.** StarDist's pretrained models download by themselves the first time
+you use them (the status line says *Loading StarDist model…*), from StarDist's model
+releases on GitHub. They are kept in Keras's model folder, `~/.keras/models/StarDist2D/<model>`
+(`StarDist3D` for 3D; on Windows `C:\Users\<you>\.keras\models`, or under `KERAS_HOME` if
+that is set), so each is downloaded once. To fetch them in advance, for example before working
+offline or on a computer whose network is restricted:
+
+```bash
+ibif-napari --download-stardist-models                      # 2D_versatile_fluo (the default)
+ibif-napari --download-stardist-models 2D_versatile_he      # one or more by name
+ibif-napari --download-stardist-models all                  # every pretrained model
+```
+
+Each prints where the model was saved. **If the download is blocked** (a firewall or proxy,
+or no internet), download the model by hand on another computer and use it as a model
+folder:
+
+1. Download the zip of the model you need:
+   - 2D_versatile_fluo: <https://github.com/stardist/stardist-models/releases/download/v0.1/python_2D_versatile_fluo.zip>
+   - 2D_versatile_he: <https://github.com/stardist/stardist-models/releases/download/v0.1/python_2D_versatile_he.zip>
+   - 2D_paper_dsb2018: <https://github.com/stardist/stardist-models/releases/download/v0.1/python_2D_paper_dsb2018.zip>
+   - 3D_demo: <https://github.com/stardist/stardist-models/releases/download/v0.1/python_3D_demo.zip>
+2. Unzip it into a folder of its own, for example `Documents/stardist/2D_versatile_fluo`. The
+   folder must hold `config.json` and `weights_best.h5` (and usually `thresholds.json`, the
+   model's optimised thresholds).
+3. In the StarDist tab (or Secondary objects, **StarDist model**), click **Browse…** and choose
+   that folder; or type its path under **Model**.
+
+A facility can put such folders on a shared drive, or copy a whole `~/.keras/models` folder
+from a computer that has downloaded them.
+
+**3D models.** There is no general pretrained 3D model (3D_demo is trained on synthetic
+data). To segment in true 3D, either train a StarDist 3D model on a few annotated stacks of
+your own (StarDist's documentation and example notebooks show how; training needs a GPU to be
+practical) and choose the model folder it saves (`models/<name>`, with `config.json` and
+`weights_best.h5`), or use a 3D StarDist model shared by a colleague or published with a
+paper, in the same form. Models in other formats (for example other frameworks in the
+BioImage Model Zoo) cannot be used here; a folder without trained weights is refused. StarDist runs on this computer, in
 a process of its own, so **Cancel** stops it at once.
 
 - **Model**: a pretrained model, or a model folder (**Browse…**: a folder with `config.json`
@@ -685,7 +728,8 @@ Its settings:
     **StarDist model** (pretrained, or a folder of a model trained on your structures, which
     gives the best results), **StarDist probability** and **StarDist scale** (above 1 for
     structures smaller than the model's training objects: 2D_versatile_fluo was trained on
-    nuclei). **StarDist in 3D**: per plane and stitched, or true 3D with a 3D model.
+    nuclei; in the V&V suite, spots about 9 pixels across were found best at a scale of 2).
+    **StarDist in 3D**: per plane and stitched, or true 3D with a 3D model.
   - **Cellpose** (Spots only): Cellpose finds the spots, with the model and on the computer set in
     **Segmentation → Cellpose** (this computer, a facility server or a cluster; the line
     **Cellpose** says which). **Spot diameter** is the typical spot diameter;
@@ -1468,6 +1512,7 @@ ibif-napari-vv all vv --backend classic
 | Single inclusions cut in two | Raise **Inclusion diameter**, or use **Watershed (intensity)** for spots brightest in the middle. |
 | Spots by **Cellpose** take very long | Try **Cellpose scaling: No rescaling** (check it still finds your spots), keep **Cellpose in 3D** on *2D per plane, stitched*, use a GPU or the facility server, or process the current time point first. The status line gives the size Cellpose works on: small spots are enlarged until they are about 30 pixels across. |
 | The **StarDist** tab or Method is greyed out | StarDist is not installed: `pip install "ibif-napari[stardist]"`, then restart. |
+| StarDist fails while *Loading StarDist model* (no internet, proxy, firewall) | Run `ibif-napari --download-stardist-models` where the internet can be reached, or download the model's zip by hand, unzip it and choose the folder with **Browse…** ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). |
 | StarDist refuses the model ("a 2D model", "a 3D model") | Per plane needs a 2D model; True 3D needs a 3D model folder. There is no general pretrained 3D model. |
 | **Cellpose** is greyed out under Method (spots) | Its tooltip says why: Cellpose is not installed here and no server is chosen in Segmentation → Cellpose, or the cluster there is not connected. |
 | A registered layer still moves | Try **Rigid** or **Non-rigid**, a little **Smoothing**, or **Mean of the first frames** as reference; along Z use **Previous frame**. Frames marked *registered: False* in the transforms moved more than **Maximum shift**. |

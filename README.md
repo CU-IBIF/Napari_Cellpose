@@ -50,7 +50,8 @@ Cellpose from a [facility GPU server](docs/facility-server.md) or a
   distance or intensity watershed, or plain connected components. *Preview threshold* shows
   the foreground before running. Use it to test a workflow without a GPU, or for bright,
   separated objects such as nuclei.
-  A third tab, **StarDist** (optional install: `pip install "ibif-napari[stardist]"`),
+  A third tab, **StarDist** (optional install: `pip install "ibif-napari[stardist]"`, then
+  `ibif-napari --download-stardist-models` to fetch its pretrained models; see the user guide, 7.7),
   segments star-convex objects such as nuclei with StarDist's pretrained 2D models, per
   plane and stitched in Z stacks, or in true 3D with a 3D model folder of your own.
 - **Secondary objects**: builds on a first segmentation (e.g. Cellpose nuclei).

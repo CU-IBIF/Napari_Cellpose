@@ -178,3 +178,30 @@ def test_tab_without_stardist(qtbot, monkeypatch):
     w = StarDistWidget(ViewerModel())
     qtbot.addWidget(w)
     assert not w.run_btn.isEnabled() and "not installed" in w.status.text()
+
+
+def test_download_command(monkeypatch, capsys, tmp_path):
+    from ibif_napari import launcher
+
+    monkeypatch.setenv("KERAS_HOME", str(tmp_path))
+    loaded = []
+    monkeypatch.setattr(_stardist, "available", lambda: (True, ""))
+    monkeypatch.setattr(_stardist, "get_model", lambda name, gpu=False: loaded.append(name))
+    assert launcher.main(["--download-stardist-models"]) == 0
+    assert loaded == ["2D_versatile_fluo"]
+    out = capsys.readouterr().out
+    assert "python_2D_versatile_fluo.zip" in out and str(tmp_path / "models" / "StarDist2D" / "2D_versatile_fluo") in out
+    assert launcher.main(["--download-stardist-models", "all"]) == 0
+    assert loaded[1:] == _stardist.builtin_models()
+    assert _stardist.cache_folder("3D_demo") == tmp_path / "models" / "StarDist3D" / "3D_demo"
+
+    def offline(name, gpu=False):
+        raise OSError("no internet")
+
+    monkeypatch.setattr(_stardist, "get_model", offline)
+    assert launcher.main(["--download-stardist-models", "2D_versatile_he", "nope"]) == 1
+    captured = capsys.readouterr()
+    assert "failed: no internet" in captured.out and "not a pretrained StarDist model" in captured.out
+    assert "section 7.7" in captured.err
+    monkeypatch.setattr(_stardist, "available", lambda: (False, "StarDist is not installed"))
+    assert launcher.main(["--download-stardist-models"]) == 1
