@@ -19,6 +19,7 @@ from qtpy.QtWidgets import (
 )
 
 from ._util import axis_labels_for, current_volume, layer_axes
+from ._util import on_rename
 
 
 class DimensionsWidget(QWidget):
@@ -102,6 +103,7 @@ class DimensionsWidget(QWidget):
         dims.events.range.connect(self._rebuild)
         dims.events.current_step.connect(self._sync_from_viewer)
         self.viewer.layers.events.inserted.connect(self._on_layers_changed)
+        on_rename(self.viewer, lambda: self._on_layers_changed())  # names in the lists follow renamed layers
         self.viewer.layers.events.removed.connect(self._on_layers_changed)
         self._on_layers_changed()
 

@@ -23,6 +23,7 @@ from qtpy.QtWidgets import (
 )
 
 from . import _measure
+from ._util import on_rename
 
 COMBINED = "All objects (one row per label)"
 
@@ -118,6 +119,7 @@ class MeasureWidget(QWidget):
         for ev in (self.viewer.layers.events.inserted, self.viewer.layers.events.removed,
                    self.viewer.layers.events.reordered):
             ev.connect(self._refresh)
+        on_rename(self.viewer, lambda: self._refresh())  # names in the lists follow renamed layers
         self._refresh()
         self._enable_saving()
         _measure.listen(self.viewer, self.set_tables)  # tables from a reopened workspace

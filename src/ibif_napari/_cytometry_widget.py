@@ -24,6 +24,7 @@ from qtpy.QtWidgets import (
 from . import _cytometry as cy
 from . import _measure
 from ._measure_widget import COMBINED
+from ._util import on_rename
 
 COMING = ("In the workbench: clustering, spatial features, neighbourhoods, classification and "
           "trajectories. Coming next: more classification models, and analyses across many "
@@ -92,6 +93,7 @@ class CytometryWidget(QWidget):
 
         for ev in (self.viewer.layers.events.inserted, self.viewer.layers.events.removed):
             ev.connect(self._fill_layers)
+        on_rename(self.viewer, lambda: self._fill_layers())  # names in the lists follow renamed layers
         self._used = None  # the Measurements table in use (to notice it being measured again)
         _measure.watch(self.viewer, lambda tables: self._tables_changed())
         self.table_box.currentTextChanged.connect(self._guess_layer)
