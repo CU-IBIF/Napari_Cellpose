@@ -55,6 +55,7 @@ class StarDistWidget(QWidget):
         self._cancelling = False
         self._region_syncs = []
         self.process = _stardist.get_process()
+        self.device = ""  # where TensorFlow runs StarDist (after a model is loaded)
         layout = QVBoxLayout(self)
         intro = QLabel("StarDist finds star-convex objects such as nuclei (Schmidt et al. 2018; "
                        "Weigert et al. 2020). Its pretrained models are 2D: a Z stack is segmented plane "
@@ -167,20 +168,37 @@ class StarDistWidget(QWidget):
         @thread_worker
         def fetch():
             yield f"Downloading StarDist's default model ({_stardist.DEFAULT_MODEL}, about 10 MB)…"
-            for message in process.load(_stardist.DEFAULT_MODEL, False):
-                if message:
-                    yield message
+            return (yield from self._load(_stardist.DEFAULT_MODEL, process))
 
         worker = fetch()
-        worker.yielded.connect(lambda m: self._worker is None and self.status.setText(m))
-        worker.returned.connect(lambda _: self._worker is None and self.status.setText(
-            f"StarDist's default model ({_stardist.DEFAULT_MODEL}) is ready."))
+        worker.yielded.connect(lambda m: self._worker is None and m and self.status.setText(m))
+        worker.returned.connect(lambda m: self._worker is None and self.status.setText(
+            f"StarDist's default model is downloaded. {m}"))
         worker.errored.connect(lambda e: self.status.setText(
             f"Could not download StarDist's default model ({e}). Run ibif-napari --download-stardist-models "
             f"where the internet can be reached, or see the user guide, section 7.7."))
         self._download_worker = worker
         worker.start()
         return worker
+
+    def _load(self, model, process=None):
+        """Generator: load `model` in StarDist's process, then ask where TensorFlow runs it.
+        Returns (and remembers in `device`) a line such as "Model '…' ready on GPU (…)"."""
+        process = process or self.process
+        for message in process.load(model, False):
+            if message:
+                yield message
+        try:
+            info = yield from process.call("info")
+        except Exception:  # an older process: the device is not known
+            info = {}
+        self.device = (info or {}).get("device", "")
+        line = f"Model '{model}' ready" + (f" on {self.device}" if self.device else "")
+        if info and info.get("tensorflow"):
+            line += f" (TensorFlow {info['tensorflow']})"
+        if self.device == "CPU":
+            line += ". No GPU found for TensorFlow: see the user guide, 7.7, to use one."
+        return line
 
     # ---- settings ----------------------------------------------------------------------------
 
@@ -327,7 +345,7 @@ class StarDistWidget(QWidget):
         @thread_worker
         def work():
             try:
-                yield from self.process.load(req["params"]["model"], False)
+                yield (yield from self._load(req["params"]["model"]))
                 yield f"StarDist on {vol.shape} ({'per plane' if vol.ndim == 3 and req['params']['mode'] == 'planes' else f'{vol.ndim}D'})…"
                 return (yield from self._segment(vol, req))
             except Cancelled:
@@ -347,7 +365,7 @@ class StarDistWidget(QWidget):
         @thread_worker
         def work():
             try:
-                yield from self.process.load(req["params"]["model"], False)
+                yield (yield from self._load(req["params"]["model"]))
                 labels = np.zeros(out_shape, dtype=np.uint32)
                 positions = list(np.ndindex(*outer_shape))
                 for n, pos in enumerate(positions):
@@ -374,7 +392,8 @@ class StarDistWidget(QWidget):
                     "ibif_segmentation": "stardist", "ibif_stardist": dict(req["params"])}
             name = f"{layer.name} stardist {tag}".strip()
             self.viewer.add_labels(labels, name=name, scale=scale, translate=translate, metadata=meta)
-            self.status.setText(f"{name}: {int(labels.max())} objects (max label).")
+            on = f" StarDist ran on {self.device}." if self.device else ""
+            self.status.setText(f"{name}: {int(labels.max())} objects (max label).{on}")
 
         return add
 

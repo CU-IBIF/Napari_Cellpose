@@ -39,6 +39,8 @@ def _serve(conn, backend):
                 result = None
             elif op == "segment":
                 result = module.segment(*args, **kwargs)
+            elif op == "info":  # where it runs (device, versions), if the back-end says
+                result = module.info() if hasattr(module, "info") else {}
             elif op == "process":  # a Processing pipeline (whatever the Cellpose back-end)
                 from ._processing.remote import run_payload
 
@@ -149,7 +151,9 @@ class CellposeProcess:
 
     def load(self, name, gpu=False):
         if (name, bool(gpu)) not in self.loaded:
-            yield f"Loading {self.label} model '{name}' ({'GPU' if gpu else 'CPU'})…"
+            # Cellpose is told GPU or CPU; others (StarDist: TensorFlow) choose for themselves.
+            where = f" ({'GPU' if gpu else 'CPU'})" if self.label == "Cellpose" else ""
+            yield f"Loading {self.label} model '{name}'{where}…"
             yield from self.call("load", name, gpu)
 
     def cancel(self):
