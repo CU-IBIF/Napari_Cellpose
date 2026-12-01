@@ -1,8 +1,36 @@
 # Plan: deep-learning deconvolution and restoration in Processing
 
-Status: **draft for review**. Builds on the Processing framework (M4–M7 of
+Status: **reviewed (D0 done, 2026-12-01)**; D1 next. Builds on the Processing framework (M4–M7 of
 `processing-and-inclusions-plan.md`) and replaces the *Deconvolution (Richardson–Lucy)*
 stub in `src/ibif_napari/_processing/stubs.py`.
+
+## Decisions (from review, 2026-12-01)
+
+1. **Where**: build it in Napari_Cellpose. Keep the restoration code (PSF, R–L,
+   networks, training, model registry) in Qt-free modules with a small public API, so it
+   can later be split into a separate package that vtea-python or others can use.
+2. **First modalities**: **confocal and spinning-disk confocal**. The first PSF models,
+   the first bundled model and the real-data tests target these. Widefield, two-photon
+   and light sheet follow.
+3. **Paired data**: none exists yet, but the requester **can acquire it**. 3D RCAN stays
+   in D5, with an acquisition protocol written in D3 (§2, *Paired data*).
+4. **Reuse the group's code where the licence allows** (see *Licences* below for what
+   was found).
+5. **Measurement guard**: **warn**, do not block.
+6. **Training**: on the facility GPU server, the cluster, **and locally** when a GPU
+   is present.
+
+### Licences of the reference code (checked 2026-12-01)
+
+| Code | Licence | Consequence |
+|---|---|---|
+| RLN (`MeatyPlus/Richardson-Lucy-Net`) | **No licence file**: all rights reserved by default. TensorFlow 1.14; phantom generator in MATLAB. | Cannot be copied or redistributed as is. **Re-implement in PyTorch from the paper**, and ask the authors for a licence (an open-source licence would let us port it more closely and credit it). Their code can still be run separately to cross-check our outputs (VV-DL-06). |
+| 3D RCAN (`AiviaCommunity/3D-RCAN`) | **CC BY-NC 4.0** (SVision Technologies). TensorFlow/Keras. | Non-commercial only, and not a software licence that fits an open-source package. **Re-implement in PyTorch from the paper**; do not copy code or weights. |
+| Wiener–Butterworth R–L (Guo et al. 2020) | MATLAB, to be checked in D1 | The back projector is a short formula from the paper; implement it directly. |
+
+So in practice "reuse" means following the published architectures and training
+recipes closely, and using the original code as an independent reference in V&V, not
+copying it.
 
 ## 1. Background: the Shroff group's approach
 
@@ -31,20 +59,26 @@ re-implementing from the papers is the fallback, as was done for IMART.
 Three steps in the Processing library, category *Restoration*, built in this order:
 
 1. **Deconvolution (Richardson–Lucy)**: fills the existing stub. Model PSF
-   (widefield Gibson–Lanni / confocal / two-photon) from NA, λ, refractive index and the
+   (**confocal and spinning disk first**: excitation × emission PSF with the pinhole
+   size in Airy units, and the spinning disk's pinhole size and spacing; widefield
+   Gibson–Lanni and two-photon after) from NA, λ, refractive index and the
    layer's voxel size; classic R–L **or** the Wiener–Butterworth back projector; optional
    TV regularisation; PyTorch on GPU (already a dependency through Cellpose), CPU
    fallback; tiled with overlap for large volumes. This is the baseline every network
    is measured against, and it generates training targets.
 2. **Deep-learning deconvolution (RLN)**: runs a trained RLN model. Parameters: model
    (choice from the installed model registry), tile size, overlap, normalisation
-   percentiles, GPU on/off. The step warns, before running, when the image's voxel
+   percentiles, GPU on/off. The first bundled model is for **confocal / spinning disk,
+   60×/1.4 oil, ~520 nm emission**; a second for a 40×/1.15–1.3 water or silicone
+   objective follows if the requester's instruments need it. The step warns, before running, when the image's voxel
    size, NA or wavelength differ from the model card by more than a set tolerance.
 3. **Deep-learning denoising (3D RCAN)**: for groups that can acquire paired low/high
    SNR data. Same interface as RLN; different architecture.
 
 Plus a **training tool** (`ibif-napari-train-restoration`, CLI and a Processing dialog)
-that runs locally, on the facility server or as a Slurm job:
+that runs **locally when a GPU is detected** (CUDA or Apple MPS; CPU only for the tiny
+test models), on the **facility GPU server**, or as a **Slurm job on the cluster**,
+through the same *Run on* choice as segmentation and processing:
 
 - **Synthetic mode (default, RLN)**: generate 3D phantoms (dots, lines, shells, blobs,
   as in Li et al.), blur with the model PSF at the user's voxel size, add Poisson +
@@ -53,6 +87,12 @@ that runs locally, on the facility server or as a Slurm job:
   Wiener–Butterworth R–L output as target. Use when synthetic phantoms do not look
   enough like the sample.
 - **Paired mode (RCAN)**: user-supplied aligned low/high quality pairs.
+  *Paired data* protocol (written in D3, acquired by the requester): the same field
+  imaged at low and high quality back to back, by (a) low vs high laser power or
+  exposure, or (b) a single scan vs line/frame averaging (8–16×). Fixed samples, the
+  first target modalities (confocal and spinning disk), several structure types
+  (nuclei, membranes, puncta, filaments); 20–50 volumes per condition; registered with
+  the existing Registration step before training.
 - **Fine-tune**: start from a synthetic RLN and continue on deconvolved targets.
 
 Each training run writes a **model card** with the weights: architecture, PSF
@@ -72,7 +112,8 @@ RQ-PROC-08's rule.
 | RQ-DL-02 | A model registry (user folder + facility folder) lists installed models with their model card. The step refuses a model whose card is missing or unreadable, and warns on a voxel size / NA / wavelength mismatch. |
 | RQ-DL-03 | Training in synthetic, deconvolved-target, paired and fine-tune modes, locally, on the server or on the cluster; cancellable, with loss curves and a validation preview. |
 | RQ-DL-04 | Output layers record the model name, card hash and settings in `metadata["ibif_processing"]`, and the workspace saves them. |
-| RQ-DL-05 | **Measurement guard**: Measurements and Cytometry default to the raw (or R–L) channel, not the network output, and say so. Network output is for segmentation and display; intensities from it are flagged as not quantitative. |
+| RQ-DL-05 | **Measurement guard (warn, not block)**: Measurements and Cytometry default to the raw (or R–L) channel, not the network output. Choosing a network-output layer for intensity measurements shows a warning (once per session, and in the run log) and is allowed; the exported table's data dictionary flags those columns as from a restored image. Network output is meant for segmentation and display. |
+| RQ-DL-07 | Restoration code (PSF, R–L, networks, training, registry) has no Qt or napari imports and a documented API, so it can become a separate package later. |
 | RQ-DL-06 | Server and cluster accept the steps by key and model **name**; models are installed on the server by the facility, not uploaded with the request. |
 
 ## 4. Milestones
@@ -82,7 +123,7 @@ RQ-PROC-08's rule.
 | **D0** | Plan review | This document with the open questions answered | Decisions recorded |
 | **D1** | PSF + R–L baseline | `_processing/psf.py` (Gibson–Lanni, confocal, 2P; measured PSF loader); `deconvolution.py` (classic + Wiener–Butterworth, TV, torch GPU/CPU, tiling); stub promoted to available; V&V | RQ-DEC-01…03; VV-DEC-01…04 |
 | **D2** | RLN inference | `_restoration/` package: RLN module (PyTorch), tiled inference, normalisation, model registry and cards; Processing step; one bundled synthetic model for a common objective (e.g. 60×/1.4 oil, 520 nm) | RQ-DL-01, 02, 04; VV-DL-01, 02, 04 |
-| **D3** | Training | Phantom generator, synthetic and deconvolved-target modes, CLI and dialog, Slurm job template | RQ-DL-03 (two modes); VV-DL-03 |
+| **D3** | Training | Phantom generator (Python port of the published recipe), synthetic and deconvolved-target modes, CLI and dialog; local GPU, server and Slurm; paired-data acquisition protocol | RQ-DL-03 (two modes, three places); VV-DL-03, 06 |
 | **D4** | Server, cluster, measurement guard | Server registry of models, `/status` lists them; guard in Measurements/Cytometry | RQ-DL-05, 06; VV-DL-05 |
 | **D5** | 3D RCAN + paired / fine-tune modes | RCAN module, paired training, fine-tuning | RQ-DL-01/03 complete |
 | **D6** | Real-data acceptance | Requester's datasets: widefield and confocal, a thick tissue stack | §5.3 met; sign-off |
@@ -105,6 +146,7 @@ can start once the PSF code exists.
 | VV-DL-02 | validation | **Hallucination check**: an empty (noise-only) volume, and a phantom with one structure removed | No structure appears above 3σ of the noise; residual in the removed region ≤ the R–L result's |
 | VV-DL-03 | verification | Training is reproducible: same seed, same data → same weights on CPU | Bit-identical on CPU; validation loss within 2 % on GPU |
 | VV-DL-04 | validation | Mismatch: model trained at one NA / voxel size, applied to another | The step warns; the degradation is measured and reported in the model card |
+| VV-DL-06 | verification | Our PyTorch RLN vs the authors' TensorFlow RLN, trained on the same phantoms and PSF (run separately; their code is not distributed) | SSIM ≥ 0.95 between outputs on held-out phantoms |
 | VV-DL-05 | validation | Downstream: Cellpose on raw, R–L and RLN output of synthetic dense nuclei / spots | Segmentation F1 with RLN ≥ raw; reported against R–L |
 
 ### 5.2 Tests
@@ -116,7 +158,7 @@ Network tests use a 2-layer RLN on 32³ volumes on CPU so CI stays fast.
 
 ### 5.3 Real-data acceptance
 
-Bead stacks for FWHM before and after; a fixed sample imaged at low and high
+Confocal and spinning-disk data first. Bead stacks for FWHM before and after; a fixed sample imaged at low and high
 exposure (paired) to score RLN and RCAN against the high-exposure image; Cellpose F1
 on hand-annotated planes with and without restoration; a reviewer's side-by-side check
 for artefacts (ringing, invented puncta, edge seams).
@@ -129,23 +171,20 @@ for artefacts (ringing, invented puncta, edge seams).
 - **PSF mismatch** (spherical aberration with depth, refractive index mismatch). Use
   measured PSFs where possible; the DeAbe approach is the later answer for thick tissue.
 - **GPU memory** for 3D volumes: tiling is required from D1.
-- **Licences** of the reference implementations: check before reuse.
+- **Licences**: RLN has no licence and 3D RCAN is non-commercial, so both are
+  re-implemented (Decisions, *Licences*). Ask the RLN authors for a licence.
+- **Spinning-disk PSF**: pinhole crosstalk makes it wider than a point-scanning
+  confocal's; check the model against measured bead PSFs early in D1.
 - **Model sprawl**: one model per objective × wavelength × modality. The facility
   registry and model cards keep this manageable.
 
-## 7. Open questions for review
+## 7. Open questions
 
-1. **Which repository first?** The stub and the Processing framework are here
-   (Napari_Cellpose). Should vtea-core (`vtea_core.imageprocessing`) get the same
-   functions, by depending on a small shared package, or by a separate port later?
-2. **Which microscopes and modalities first** (widefield, spinning disk, point-scanning
-   confocal, two-photon, light sheet)? This sets the PSF models and the first bundled
-   model.
-3. **Is paired data available** (low/high exposure, or before/after expansion)? If not,
-   RCAN (D5) moves to later.
-4. **Reuse or re-implement** the group's RLN / RCAN code, depending on their licences?
-5. **Measurement guard**: block measuring network output, or warn only?
-6. **Where training runs**: facility GPU server, cluster, or both.
+All six review questions are answered (Decisions, top of this file). Still open:
+
+1. Will the RLN authors grant a licence? (Asked by the requester; not blocking.)
+2. Which objectives are on the confocal and spinning disk(s) to be supported first?
+   This fixes the PSF parameters of the bundled models.
 
 ## References
 
