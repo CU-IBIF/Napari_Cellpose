@@ -33,6 +33,10 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-PROC-06 | Processing | Registration takes the drift out of segmented cell tracks | Processing section: Stack registration + Segmentation (Threshold + watershed) + Measurements | validation |
 | VV-PROC-07 | Processing | Registration keeps intensities | Processing section: Stack registration, Interpolation: Linear | verification |
 | VV-PROC-08 | Processing | A pipeline gives the same result on a server | Processing section: Run on (a server or a connected cluster) | verification |
+| VV-DEC-01 | Processing | The computed PSF is the diffraction model | Processing section: Deconvolution (objective, microscope, wavelengths, pinhole) | verification |
+| VV-DEC-02 | Processing | Deconvolution sharpens beads and keeps their intensities | Processing section: Deconvolution (Richardson–Lucy) | validation |
+| VV-DEC-03 | Processing | Wiener–Butterworth needs fewer iterations | Processing section: Deconvolution, Method: Wiener–Butterworth (fast) | verification |
+| VV-DEC-04 | Processing | Tiles and the GPU give the same deconvolution | Processing section: Deconvolution, Tile size, Use the GPU | verification |
 | VV-MEAS-01 | Measurements | Object size in µm² / µm³ | Measurements section: area / volume, equivalent diameter | verification |
 | VV-MEAS-02 | Measurements | Object centroids in µm | Measurements section: centroid Z/Y/X (µm), click a row to go to the object | verification |
 | VV-MEAS-03 | Measurements | Intensity statistics per object | Measurements section: <channel> mean / median / min / max / std / sum | validation |
@@ -453,6 +457,61 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - largest difference between the images == 0
 - records identical
 - positions sent separately and put back in place
+
+## VV-DEC-01: The computed PSF is the diffraction model
+
+**Requirement.** The PSF model shall reproduce the closed forms of scalar diffraction (the Airy pattern in focus, the on-axis intensity through focus at high NA), and the textbook widths of widefield and confocal PSFs; a confocal PSF with a closed pinhole shall be the product of the excitation and emission PSFs.
+
+**Feature.** Processing section: Deconvolution (objective, microscope, wavelengths, pinhole)
+
+**Method.** Test: the field of `_restoration.psf` against [2 J1(v)/v]² (NA 0.5, in focus) and against the closed-form integral of the on-axis field (NA 1.4 oil, ±1.5 µm), both without apodisation; lateral FWHM at 520 nm, NA 1.4 vs 0.51 λ/NA (widefield) and 0.37 λ/NA (confocal, closed pinhole, equal wavelengths); closed-pinhole confocal vs excitation × emission.
+
+**Acceptance criteria.**
+
+- largest difference from the closed forms <= 0.002 of the peak
+- FWHM within 10% of the textbook values
+- closed pinhole: within 3 % of the peak of excitation × emission
+
+## VV-DEC-02: Deconvolution sharpens beads and keeps their intensities
+
+**Requirement.** Deconvolution (Richardson–Lucy, default settings) shall make sub-resolution beads narrower, laterally and axially, and keep each bead's total intensity, for the confocal and spinning-disk microscopes and the 60×/1.4 oil and 20×/0.75 air objectives.
+
+**Feature.** Processing section: Deconvolution (Richardson–Lucy)
+
+**Method.** Test: lattices of 108 point beads of random brightness (500–2000) spaced 6 lateral and 4 axial FWHM apart, blurred with the model PSF (sample index 1.45), with Poisson noise at a peak SNR of 10 and 30; 60× at 0.065 / 0.2 µm voxels, 20× at 0.2 / 0.8 µm. Widths are the median FWHM through each bead; intensity the sum around each bead over its true value.
+
+**Acceptance criteria.**
+
+- lateral FWHM after / before <= 0.7 in every case
+- axial FWHM after / before <= 0.85 in every case
+- |median bead intensity / truth - 1| <= 0.03 in every case
+- spread (CV) of bead intensity / truth no larger after than before
+
+## VV-DEC-03: Wiener–Butterworth needs fewer iterations
+
+**Requirement.** Deconvolution with the Wiener–Butterworth back projector (Guo et al. 2020) shall reach in 2 iterations the sharpness that classic Richardson–Lucy reaches in several.
+
+**Feature.** Processing section: Deconvolution, Method: Wiener–Butterworth (fast)
+
+**Method.** Test: the VV-DEC-02 60× scenes at SNR 30 (confocal and spinning disk); the number of classic iterations whose lateral bead FWHM is no larger than Wiener–Butterworth's with 2.
+
+**Acceptance criteria.**
+
+- classic iterations needed >= 4 in each case
+
+## VV-DEC-04: Tiles and the GPU give the same deconvolution
+
+**Requirement.** A volume deconvolved in tiles shall equal the volume deconvolved whole, and the PyTorch (GPU) code shall give the NumPy (CPU) result.
+
+**Feature.** Processing section: Deconvolution, Tile size, Use the GPU
+
+**Method.** Test: a 60× confocal bead scene (SNR 30) deconvolved whole and in 40-pixel tiles (both methods), and with NumPy and PyTorch (the best device PyTorch finds, or its CPU).
+
+**Acceptance criteria.**
+
+- tiled vs whole, Richardson–Lucy: largest difference <= 0.0001 of the range
+- tiled vs whole, Wiener–Butterworth: largest difference <= 0.001 of the range
+- PyTorch vs NumPy: largest difference <= 0.0001 of the brightest voxel (when PyTorch is installed)
 
 ## VV-MEAS-01: Object size in µm² / µm³
 

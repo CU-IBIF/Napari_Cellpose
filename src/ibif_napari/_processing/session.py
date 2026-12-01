@@ -66,11 +66,14 @@ def stack_from_layers(viewer, layers, reference=None, scope=SCOPE_ALL):
                 index[i] = current[i]
     kept = "".join(a for a, ix in zip(axes, index) if isinstance(ix, slice))
     spacing = {a: float(s) for a, s, ix in zip(axes, first.scale, index) if isinstance(ix, slice) and a in SPATIAL}
-    channels = {}
+    channels, emission = {}, {}
     for layer in layers:
         data = layer.data[0] if isinstance(layer.data, list) else layer.data  # multiscale: full size
         channels[layer.name] = np.asarray(data[tuple(index)])
-    return Stack(channels, kept, spacing, reference or first.name), tuple(index)
+        nm = (layer.metadata or {}).get("ibif_emission_nm")
+        if isinstance(nm, (int, float)) and not isinstance(nm, bool) and nm > 0:
+            emission[layer.name] = float(nm)
+    return Stack(channels, kept, spacing, reference or first.name, emission), tuple(index)
 
 
 def add_result_layers(viewer, layers, result, index):

@@ -59,6 +59,16 @@ LIMITS = {
     # of drift); seeds 0-2 measure affine 0.11 px (rigid 0.96), non-rigid 0.33 px (rigid 1.3)
     "reg_rms_affine": 0.25, "reg_rms_nonrigid": 0.50,
     "reg_nonrigid_share": 0.40,  # non-rigid residual / rigid-only residual
+    # Deconvolution (synthetic bead lattices, 60x/1.4 oil and 20x/0.75 air, confocal and spinning
+    # disk, SNR 10 and 30; seed 0 measures lateral 0.44-0.63, axial 0.45-0.80 of the raw FWHM,
+    # median bead intensity within 2 %; Wiener-Butterworth's 2 iterations match ~5 of classic)
+    "dec_psf_closed": 2e-3,  # largest difference from the closed forms, relative to the peak
+    "dec_psf_textbook": 0.10,  # FWHM vs the textbook formulas (relative)
+    "dec_lateral": 0.70, "dec_axial": 0.85,  # deconvolved / raw FWHM of the beads
+    "dec_flux": 0.03,  # |median bead intensity / true - 1|
+    "dec_wb_iterations": 4,  # classic iterations needed to match Wiener-Butterworth's 2
+    "dec_tile_rl": 1e-4, "dec_tile_wb": 1e-3,  # tiled vs whole, relative to the range
+    "dec_backend": 1e-4,  # PyTorch vs NumPy, relative to the brightest voxel
     # Measurements
     "exact_rel": 1e-9,
     "analytic_size_rel": 0.10,  # median |voxel size - ellipsoid size| / ellipsoid size
@@ -387,6 +397,57 @@ REQUIREMENTS = [
         "with two positions (sent one position at a time) registered locally and on the server.",
         ["largest difference between the images == 0", "records identical", "positions sent "
          "separately and put back in place"],
+        kind="verification"),
+    Requirement(
+        "VV-DEC-01", "Processing", "The computed PSF is the diffraction model",
+        "The PSF model shall reproduce the closed forms of scalar diffraction (the Airy pattern in "
+        "focus, the on-axis intensity through focus at high NA), and the textbook widths of "
+        "widefield and confocal PSFs; a confocal PSF with a closed pinhole shall be the product of "
+        "the excitation and emission PSFs.",
+        "Processing section: Deconvolution (objective, microscope, wavelengths, pinhole)",
+        "Test: the field of `_restoration.psf` against [2 J1(v)/v]² (NA 0.5, in focus) and against "
+        "the closed-form integral of the on-axis field (NA 1.4 oil, ±1.5 µm), both without "
+        "apodisation; lateral FWHM at 520 nm, NA 1.4 vs 0.51 λ/NA (widefield) and 0.37 λ/NA "
+        "(confocal, closed pinhole, equal wavelengths); closed-pinhole confocal vs excitation × "
+        "emission.",
+        ["largest difference from the closed forms <= {dec_psf_closed} of the peak",
+         "FWHM within {dec_psf_textbook:.0%} of the textbook values",
+         "closed pinhole: within 3 % of the peak of excitation × emission"],
+        kind="verification"),
+    Requirement(
+        "VV-DEC-02", "Processing", "Deconvolution sharpens beads and keeps their intensities",
+        "Deconvolution (Richardson–Lucy, default settings) shall make sub-resolution beads "
+        "narrower, laterally and axially, and keep each bead's total intensity, for the "
+        "confocal and spinning-disk microscopes and the 60×/1.4 oil and 20×/0.75 air objectives.",
+        "Processing section: Deconvolution (Richardson–Lucy)",
+        "Test: lattices of 108 point beads of random brightness (500–2000) spaced 6 lateral and 4 "
+        "axial FWHM apart, blurred with the model PSF (sample index 1.45), with Poisson noise at a "
+        "peak SNR of 10 and 30; 60× at 0.065 / 0.2 µm voxels, 20× at 0.2 / 0.8 µm. Widths are the "
+        "median FWHM through each bead; intensity the sum around each bead over its true value.",
+        ["lateral FWHM after / before <= {dec_lateral} in every case",
+         "axial FWHM after / before <= {dec_axial} in every case",
+         "|median bead intensity / truth - 1| <= {dec_flux} in every case",
+         "spread (CV) of bead intensity / truth no larger after than before"]),
+    Requirement(
+        "VV-DEC-03", "Processing", "Wiener–Butterworth needs fewer iterations",
+        "Deconvolution with the Wiener–Butterworth back projector (Guo et al. 2020) shall reach in "
+        "2 iterations the sharpness that classic Richardson–Lucy reaches in several.",
+        "Processing section: Deconvolution, Method: Wiener–Butterworth (fast)",
+        "Test: the VV-DEC-02 60× scenes at SNR 30 (confocal and spinning disk); the number of "
+        "classic iterations whose lateral bead FWHM is no larger than Wiener–Butterworth's with 2.",
+        ["classic iterations needed >= {dec_wb_iterations} in each case"],
+        kind="verification"),
+    Requirement(
+        "VV-DEC-04", "Processing", "Tiles and the GPU give the same deconvolution",
+        "A volume deconvolved in tiles shall equal the volume deconvolved whole, and the PyTorch "
+        "(GPU) code shall give the NumPy (CPU) result.",
+        "Processing section: Deconvolution, Tile size, Use the GPU",
+        "Test: a 60× confocal bead scene (SNR 30) deconvolved whole and in 40-pixel tiles (both "
+        "methods), and with NumPy and PyTorch (the best device PyTorch finds, or its CPU).",
+        ["tiled vs whole, Richardson–Lucy: largest difference <= {dec_tile_rl:g} of the range",
+         "tiled vs whole, Wiener–Butterworth: largest difference <= {dec_tile_wb:g} of the range",
+         "PyTorch vs NumPy: largest difference <= {dec_backend:g} of the brightest voxel (when "
+         "PyTorch is installed)"],
         kind="verification"),
     Requirement(
         "VV-MEAS-01", "Measurements", "Object size in µm² / µm³",

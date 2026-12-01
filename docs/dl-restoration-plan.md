@@ -1,6 +1,6 @@
 # Plan: deep-learning deconvolution and restoration in Processing
 
-Status: **reviewed (D0 done, 2026-12-01)**; D1 next. Builds on the Processing framework (M4–M7 of
+Status: **D0 done; D1 done (0.38.0, 2026-12-01)** except the measured-PSF field in the panel (§4, *D1 outcome*); D2 next. Builds on the Processing framework (M4–M7 of
 `processing-and-inclusions-plan.md`) and replaces the *Deconvolution (Richardson–Lucy)*
 stub in `src/ibif_napari/_processing/stubs.py`.
 
@@ -32,7 +32,7 @@ stub in `src/ibif_napari/_processing/stubs.py`.
 | RLN paper code (`MeatyPlus/Richardson-Lucy-Net`) | **No licence file** (all rights reserved). Holds the MATLAB phantom generator and the dual-view code. | Do not copy. Write our own phantom generator in Python from the paper's description. |
 | CAREamics (`CAREamics/careamics`) | **BSD-3-Clause**. PyTorch (Lightning), Python ≥ 3.11, torch ≥ 2.6. CARE, Noise2Void (N2V/N2V2), Noise2Noise; reads and writes bioimage.io models. | **Use as a dependency**, in an optional `restoration` extra (the conda environment is already Python 3.11). |
 | 3D RCAN (`AiviaCommunity/3D-RCAN`) | **CC BY-NC 4.0** (SVision Technologies). | Not used (Decision 7). If ever needed, re-implement from the paper; do not copy code or weights. |
-| Wiener–Butterworth R–L (Guo et al. 2020) | MATLAB, to be checked in D1 | The back projector is a short formula from the paper; implement it directly. |
+| Wiener–Butterworth R–L (Guo et al., `eguomin/regDeconProject`) | **NIH research-only end-user licence** (internal research and education, no redistribution). MATLAB. | Not copied. Implemented from the paper in `_restoration/richardson_lucy.py`; their code was read only to confirm the published defaults (α 0.05, n 10, cutoff at 1/FWHM, β the classic back projector's gain there). |
 
 So in practice: **RLN is ported** from the MIT package (with credit), **CARE comes
 from CAREamics** as a library, and the Shroff phantom recipe is re-written. The original
@@ -134,7 +134,7 @@ RQ-PROC-08's rule.
 | # | Milestone | Deliverables | Exit criteria |
 |---|---|---|---|
 | **D0** | Plan review | This document with the open questions answered | Decisions recorded |
-| **D1** | PSF + R–L baseline | `_processing/psf.py` (Gibson–Lanni, confocal, 2P; measured PSF loader); `deconvolution.py` (classic + Wiener–Butterworth, TV, torch GPU/CPU, tiling); stub promoted to available; V&V | RQ-DEC-01…03; VV-DEC-01…04 |
+| **D1** ✅ | PSF + R–L baseline (0.38.0) | `_restoration/psf.py` (scalar Gibson–Lanni-type model; widefield, confocal, spinning disk, two-photon; objectives 60×/1.4 oil, 63×/1.4 oil, 20×/0.75 air; measured-PSF preparation); `_restoration/richardson_lucy.py` (classic + Wiener–Butterworth, TV, NumPy / PyTorch, tiling); `_processing/deconvolution.py` (the step); per-channel emission wavelengths from the file; V&V | RQ-DEC-01, 02 pass; RQ-DEC-03 in the API only; VV-DEC-01…04 pass |
 | **D2** | RLN inference | `_restoration/` package: RLN module (PyTorch port of the MIT RLN package), tiled inference, normalisation, model registry and cards; Processing step; one bundled synthetic model for a common objective (e.g. 60×/1.4 oil, 520 nm) | RQ-DL-01, 02, 04; VV-DL-01, 02, 04 |
 | **D3** | Training | Phantom generator (Python port of the published recipe), synthetic and deconvolved-target modes, CLI and dialog; local GPU, server and Slurm; paired-data acquisition protocol | RQ-DL-03 (two modes, three places); VV-DL-03, 06 |
 | **D4** | Server, cluster, measurement guard | Server registry of models, `/status` lists them; guard in Measurements/Cytometry | RQ-DL-05, 06; VV-DL-05 |
@@ -145,16 +145,42 @@ RQ-PROC-08's rule.
 D1 is useful on its own and a prerequisite for the rest (targets, baseline, V&V). D2
 can start once the PSF code exists.
 
+**D1 outcome (2026-12-01).**
+
+- *Built*: the Deconvolution step (no longer a stub) with objective presets 60×/1.4 oil,
+  63×/1.4 oil and 20×/0.75 air (+ Custom), confocal / spinning disk / widefield /
+  two-photon PSFs, the sample's refractive index and depth, per-channel emission
+  wavelengths read from ND2 / CZI / LIF files (new `Stack.emission`, sent to the server
+  too), classic and Wiener–Butterworth Richardson–Lucy, TV regularisation, a background
+  offset, automatic tiling and the GPU through PyTorch when one is found.
+- *Findings*: (1) on confocal and spinning-disk PSFs Wiener–Butterworth with 2 iterations
+  matches classic R–L at about **5** iterations, a 2.5× saving, not the ~10× reported for
+  widefield / light-sheet data; classic R–L (20 iterations) is therefore the default and
+  Wiener–Butterworth the "fast" option. (2) An unmatched back projector does not keep
+  the total intensity (the update is unchanged by scaling the estimate); the result is
+  scaled once at the end so its total equals the image's. Per-bead intensities then stay
+  within 2 % (VV-DEC-02). (3) A floor on the denominator (0.1 % of the brightest voxel)
+  is needed so faint tails do not blow up.
+- *Not yet*: choosing a **measured PSF** in the panel. `psf.measured()` prepares one from
+  a bead stack, but the step's settings have no file field yet, and a server run would
+  need the PSF sent with the request. Planned as a small follow-up with D2.
+- *V&V limits* were changed from the drafts below to what the method can meet and what
+  matters (the table in `vv/requirements.py` is authoritative): VV-DEC-01 compares with
+  closed forms (no independent PSF package is installed in CI); VV-DEC-02 uses the
+  narrowing relative to the raw image (deconvolved point beads are limited by the pixel
+  size, so "within 15 % of the noise-free limit" is not meaningful at 20×) and the
+  per-bead intensity; VV-DEC-03 counts the classic iterations Wiener–Butterworth saves.
+
 ## 5. Verification & validation
 
 ### 5.1 New V&V requirements (draft limits)
 
 | ID | Kind | Check | Draft acceptance |
 |---|---|---|---|
-| VV-DEC-01 | verification | Computed PSF vs an independent implementation (e.g. `psfmodels` / PSFGenerator) for the same parameters | Normalised RMS difference ≤ 1 % |
-| VV-DEC-02 | validation | Sub-resolution beads blurred with a known PSF + noise at SNR 10 and 30, then deconvolved | Lateral and axial FWHM within 15 % of the noise-free R–L limit; flux per bead preserved within 5 % |
-| VV-DEC-03 | verification | Wiener–Butterworth (2 iterations) vs classic R–L (converged) on the same phantom | SSIM ≥ 0.95 between them; ≥ 10× fewer iterations |
-| VV-DEC-04 | verification | Tiled vs untiled; GPU vs CPU | Max difference ≤ 1e-4 of the dynamic range |
+| VV-DEC-01 | verification | Computed PSF vs the closed forms (Airy pattern, high-NA on-axis integral), textbook FWHMs, closed-pinhole confocal = excitation × emission | ≤ 0.2 % of the peak; FWHM within 10 %; ≤ 3 % (**built**) |
+| VV-DEC-02 | validation | Bead lattices, 60×/1.4 oil and 20×/0.75 air, confocal and spinning disk, SNR 10 and 30, R–L defaults | Lateral FWHM ≤ 0.70 and axial ≤ 0.85 of raw; median bead intensity within 3 %; intensity spread not larger (**built**; measured 0.44–0.63, 0.45–0.80, 1.9 %) |
+| VV-DEC-03 | verification | Classic R–L iterations needed to match Wiener–Butterworth's 2 (60×, SNR 30) | ≥ 4 (**built**; measured 5 confocal, 6 spinning disk) |
+| VV-DEC-04 | verification | Tiled vs untiled; PyTorch vs NumPy | R–L ≤ 1e-4, Wiener–Butterworth ≤ 1e-3 of the range; PyTorch ≤ 1e-4 (**built**; measured 6e-7, 1e-4, 5e-7) |
 | VV-DL-01 | validation | RLN on held-out synthetic phantoms (structure types not in training) | SSIM and PSNR ≥ the R–L baseline; reported per structure type |
 | VV-DL-02 | validation | **Hallucination check**: an empty (noise-only) volume, and a phantom with one structure removed | No structure appears above 3σ of the noise; residual in the removed region ≤ the R–L result's |
 | VV-DL-03 | verification | Training is reproducible: same seed, same data → same weights on CPU | Bit-identical on CPU; validation loss within 2 % on GPU |

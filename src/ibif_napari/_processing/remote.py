@@ -40,7 +40,7 @@ def encode_request(stack, pipeline):
     pipe = pipeline.to_dict() if isinstance(pipeline, Pipeline) else dict(pipeline)
     names = list(stack.channels)
     manifest = {"op": OP, "channels": names, "axes": stack.axes, "spacing": dict(stack.spacing),
-                "reference": stack.reference, "pipeline": pipe}
+                "reference": stack.reference, "emission": dict(stack.emission), "pipeline": pipe}
     arrays = {f"channel_{i}": np.ascontiguousarray(stack.channels[n]) for i, n in enumerate(names)}
     buf = io.BytesIO()
     np.savez_compressed(buf, manifest=_json_array(manifest), **arrays)
@@ -88,7 +88,13 @@ def check_request(arrays, max_bytes):
     pipeline = Pipeline.from_dict(manifest.get("pipeline"))  # refuses unknown steps and stubs
     if not len(pipeline) or not any(s.enabled for s in pipeline):
         raise ValueError("the pipeline has no enabled steps")
-    stack = Stack(channels, axes, {k: float(v) for k, v in spacing.items()}, manifest.get("reference"))
+    emission = manifest.get("emission") or {}
+    if not isinstance(emission, dict) or not all(
+            k in channels and isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+            for k, v in emission.items()):
+        raise ValueError("bad emission wavelengths")
+    stack = Stack(channels, axes, {k: float(v) for k, v in spacing.items()}, manifest.get("reference"),
+                  {k: float(v) for k, v in emission.items()})
     return stack, pipeline
 
 
@@ -103,7 +109,7 @@ def run_payload(stack_dict, pipeline_dict):
 def payload(stack, pipeline):
     """What the server hands its worker process (plain, picklable)."""
     return ({"channels": stack.channels, "axes": stack.axes, "spacing": stack.spacing,
-             "reference": stack.reference}, pipeline.to_dict())
+             "reference": stack.reference, "emission": dict(stack.emission)}, pipeline.to_dict())
 
 
 def encode_result(channels, steps):
@@ -149,7 +155,7 @@ def series(stack):
 def sub_stack(stack, index):
     axes = "".join(a for a, ix in zip(stack.axes, index) if isinstance(ix, slice))
     return Stack({n: np.asarray(a[index]) for n, a in stack.channels.items()}, axes, dict(stack.spacing),
-                 stack.reference)
+                 stack.reference, dict(stack.emission))
 
 
 def merge(stack, parts):

@@ -42,7 +42,10 @@ def library():
 
 
 def _load_builtin():
-    from . import registration, stubs  # noqa: F401  (they register themselves)
+    # They register themselves, in this order in the library.
+    from . import registration  # noqa: F401
+    from . import deconvolution  # noqa: F401
+    from . import stubs  # noqa: F401
 
 
 from .pipeline import Pipeline, PipelineStep, Result  # noqa: E402,F401

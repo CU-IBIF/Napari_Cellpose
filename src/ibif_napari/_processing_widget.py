@@ -1,5 +1,5 @@
-"""Processing section: an ordered pipeline of corrections (registration, and later
-illumination correction and deconvolution) run on the image before segmentation.
+"""Processing section: an ordered pipeline of corrections (registration, deconvolution,
+and later illumination correction) run on the image before segmentation.
 
 The library lists the routines; add one to the pipeline, order the pipeline (drag, or
 Up / Down), and select a step to see its settings below. Steps that are coming soon are
