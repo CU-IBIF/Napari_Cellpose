@@ -26,7 +26,8 @@ def main(argv=None):
     parser.add_argument(
         "--download-models",
         action="store_true",
-        help="download the Cellpose model weights and exit (run once after installing)",
+        help="download the Cellpose model weights (and StarDist's default model, when StarDist is "
+             "installed) and exit (run once after installing)",
     )
     parser.add_argument(
         "--download-stardist-models",
@@ -66,13 +67,20 @@ def main(argv=None):
 def download_models(model=None):
     from . import _cellpose
 
+    from . import _stardist
+
     names = [model] if model else _cellpose.builtin_models()[:1]
-    if not names:
+    stardist, _ = _stardist.available()
+    if not names and not stardist:
         print("Cellpose is not installed.", file=sys.stderr)
         return 1
     for name in names:
         for message in _cellpose.load_model(name, gpu=False):
             print(message, flush=True)
+    failed = _stardist.download() if stardist else []  # its default model, when it is installed
+    if failed:
+        print("Could not download StarDist's model; see the user guide, section 7.7.", file=sys.stderr)
+        return 1
     print("Done.")
     return 0
 

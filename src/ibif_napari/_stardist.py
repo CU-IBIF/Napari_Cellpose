@@ -189,6 +189,12 @@ def cache_folder(name):
     return home / "models" / ("StarDist3D" if name in PRETRAINED_3D else "StarDist2D") / name
 
 
+def is_downloaded(name=DEFAULT_MODEL):
+    """Whether a pretrained model is already in the cache (so using it needs no internet)."""
+    folder = cache_folder(name)
+    return folder.is_dir() and any(folder.rglob("config.json")) and any(folder.rglob("weights*.h5"))
+
+
 def download(names=None, report=print):
     """Download pretrained models (by default 2D_versatile_fluo) so they are ready offline;
     returns the names that failed. `names` may include "all"."""

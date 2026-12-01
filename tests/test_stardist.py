@@ -205,3 +205,55 @@ def test_download_command(monkeypatch, capsys, tmp_path):
     assert "section 7.7" in captured.err
     monkeypatch.setattr(_stardist, "available", lambda: (False, "StarDist is not installed"))
     assert launcher.main(["--download-stardist-models"]) == 1
+
+
+def test_default_model_is_fetched_when_missing(qtbot, monkeypatch, tmp_path):
+    """With StarDist installed, its default model is downloaded in the background when it is
+    not on the computer yet; not when it is, nor with --no-preload."""
+    from napari.components import ViewerModel
+
+    from ibif_napari import _cellpose
+    from ibif_napari._stardist_widget import StarDistWidget
+
+    process = FakeProcess()
+    monkeypatch.setenv("KERAS_HOME", str(tmp_path))
+    monkeypatch.setenv(_cellpose.PRELOAD_ENV, "")
+    monkeypatch.setattr(_stardist, "get_process", lambda: process)
+    monkeypatch.setattr(_stardist, "available", lambda: (True, ""))
+    w = StarDistWidget(ViewerModel())
+    qtbot.addWidget(w)
+    assert w._download_worker is not None
+    qtbot.waitUntil(lambda: "is ready" in w.status.text(), timeout=10000)
+    assert process.loaded == ["2D_versatile_fluo"]
+    # Already downloaded: nothing to do.
+    folder = tmp_path / "models" / "StarDist2D" / "2D_versatile_fluo" / "2D_versatile_fluo_extracted"
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_text("{}")
+    (folder / "weights_best.h5").write_bytes(b"")
+    assert _stardist.is_downloaded()
+    w2 = StarDistWidget(ViewerModel())
+    qtbot.addWidget(w2)
+    assert w2._download_worker is None and process.loaded == ["2D_versatile_fluo"]
+    # --no-preload
+    import shutil
+
+    shutil.rmtree(tmp_path / "models")
+    monkeypatch.setenv(_cellpose.PRELOAD_ENV, "0")
+    w3 = StarDistWidget(ViewerModel())
+    qtbot.addWidget(w3)
+    assert w3._download_worker is None
+
+
+def test_download_models_includes_stardist(monkeypatch, capsys):
+    from ibif_napari import _cellpose, launcher
+
+    monkeypatch.setattr(_cellpose, "builtin_models", lambda: ["cpsam"])
+    monkeypatch.setattr(_cellpose, "load_model", lambda name, gpu=False: iter([f"Cellpose {name} ready"]))
+    fetched = []
+    monkeypatch.setattr(_stardist, "available", lambda: (True, ""))
+    monkeypatch.setattr(_stardist, "download", lambda names=None, report=print: fetched.append(names) or [])
+    assert launcher.main(["--download-models"]) == 0
+    assert fetched == [None] and "Cellpose cpsam ready" in capsys.readouterr().out  # None = the default model
+    monkeypatch.setattr(_stardist, "available", lambda: (False, "not installed"))
+    fetched.clear()
+    assert launcher.main(["--download-models"]) == 0 and fetched == []

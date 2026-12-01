@@ -145,9 +145,42 @@ class StarDistWidget(QWidget):
             ev.connect(self._refresh_layers)
         self._refresh_layers()
         self.available, why = _stardist.available()
+        self._download_worker = None
         if not self.available:
             self.run_btn.setEnabled(False)
             self.status.setText(why)
+        else:
+            self.fetch_default_model()
+
+    def fetch_default_model(self):
+        """Download StarDist's default model in the background (in StarDist's own process)
+        when it is not on this computer yet, so the first run need not wait for it. Off
+        with --no-preload (as Cellpose's preloading)."""
+        import os
+
+        from ._cellpose import PRELOAD_ENV
+
+        if os.environ.get(PRELOAD_ENV) == "0" or _stardist.is_downloaded(_stardist.DEFAULT_MODEL):
+            return None
+        process = self.process
+
+        @thread_worker
+        def fetch():
+            yield f"Downloading StarDist's default model ({_stardist.DEFAULT_MODEL}, about 10 MB)…"
+            for message in process.load(_stardist.DEFAULT_MODEL, False):
+                if message:
+                    yield message
+
+        worker = fetch()
+        worker.yielded.connect(lambda m: self._worker is None and self.status.setText(m))
+        worker.returned.connect(lambda _: self._worker is None and self.status.setText(
+            f"StarDist's default model ({_stardist.DEFAULT_MODEL}) is ready."))
+        worker.errored.connect(lambda e: self.status.setText(
+            f"Could not download StarDist's default model ({e}). Run ibif-napari --download-stardist-models "
+            f"where the internet can be reached, or see the user guide, section 7.7."))
+        self._download_worker = worker
+        worker.start()
+        return worker
 
     # ---- settings ----------------------------------------------------------------------------
 

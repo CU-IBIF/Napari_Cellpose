@@ -128,8 +128,9 @@ pip install "git+https://github.com/CU-IBIF/Napari_Cellpose"
 ibif-napari --download-models     # fetch the Cellpose weights once (about 1.2 GB)
 ```
 
-For the optional **StarDist** tab, also run `pip install "ibif-napari[stardist]"` and
-`ibif-napari --download-stardist-models` ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)).
+For the optional **StarDist** tab, also run `pip install "ibif-napari[stardist]"` before
+`ibif-napari --download-models`, which then fetches StarDist's default model too
+([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)).
 
 **NVIDIA GPU (optional, strongly recommended for 3D).** On Windows and Linux, `pip` installs
 a version of PyTorch from PyPI that may not use your GPU. Install the CUDA build of PyTorch
@@ -560,14 +561,17 @@ large, so it is an optional install:
 
 ```bash
 pip install "ibif-napari[stardist]"     # or: pip install stardist tensorflow
-ibif-napari --download-stardist-models  # fetch 2D_versatile_fluo once (about 10 MB)
+ibif-napari --download-models           # Cellpose's model and, with StarDist, 2D_versatile_fluo
 ```
 
 Without it, the tab says so and its **Run** button is off.
 
-**Getting the models.** StarDist's pretrained models download by themselves the first time
-you use them (the status line says *Loading StarDist model…*), from StarDist's model
-releases on GitHub. They are kept in Keras's model folder, `~/.keras/models/StarDist2D/<model>`
+**Getting the models.** With StarDist installed, its default model (2D_versatile_fluo, about
+10 MB) is downloaded too: by `ibif-napari --download-models`, and otherwise in the background
+when IBIF napari starts, if it is not on the computer yet (the StarDist tab's status line says
+so; `ibif-napari --no-preload` turns this off). The other pretrained models download by
+themselves the first time you use them (the status line says *Loading StarDist model…*), from
+StarDist's model releases on GitHub. They are kept in Keras's model folder, `~/.keras/models/StarDist2D/<model>`
 (`StarDist3D` for 3D; on Windows `C:\Users\<you>\.keras\models`, or under `KERAS_HOME` if
 that is set), so each is downloaded once. To fetch them in advance, for example before working
 offline or on a computer whose network is restricted:
