@@ -333,9 +333,12 @@ def structures(parents, image, spacing=None, kind="spots", size=1.0, threshold="
 
 SPOT_MODES = ("planes", "3d")  # a stack: 2D per plane, stitched (default), or true 3D flows
 SPOT_STITCH = 0.25  # overlap (IoU) that joins a spot's masks on neighbouring planes
+# Cellpose rescales the image by 30 / diameter (pixels): a diameter of 30 leaves it as it is,
+# in Cellpose 3 and 4 alike (no diameter at all would make Cellpose 3 estimate one).
+NATIVE_DIAMETER = 30.0
 
 
-def cellpose_spot_params(spacing, diameter, model, gpu=False, cellprob=0.0, mode="planes"):
+def cellpose_spot_params(spacing, diameter, model, gpu=False, cellprob=0.0, mode="planes", rescale=True):
     """The Cellpose settings for spots (Structures inside each object, Method: Cellpose):
     `diameter` (µm) as pixels; masks of 3 pixels or more (the panel's own minimum size is
     applied afterwards). In a stack, `mode` "planes" segments each plane and stitches the
@@ -345,7 +348,11 @@ def cellpose_spot_params(spacing, diameter, model, gpu=False, cellprob=0.0, mode
     diameter), and for true 3D also stretches Z by the anisotropy and runs the network
     along all three axes. Spots a few pixels across therefore make the image it works on
     many times larger than for nuclei; per plane, Z is neither stretched nor run along,
-    which is far faster and suits spots, which span few planes."""
+    which is far faster and suits spots, which span few planes.
+
+    With `rescale` False the image is not enlarged at all (Cellpose runs at the image's own
+    size, as the Segmentation tab does with an automatic diameter): far faster, but spots
+    much smaller than Cellpose's usual 30 pixels may be missed."""
     spacing = tuple(float(s) for s in spacing)
     is_3d = len(spacing) == 3
     if mode not in SPOT_MODES:
@@ -353,7 +360,7 @@ def cellpose_spot_params(spacing, diameter, model, gpu=False, cellprob=0.0, mode
     true_3d = is_3d and mode == "3d"
     return dict(model=model, gpu=bool(gpu), do_3D=true_3d,
                 anisotropy=spacing[0] / spacing[-1] if true_3d else None,
-                diameter=float(diameter) / spacing[-1], flow_threshold=0.4,
+                diameter=float(diameter) / spacing[-1] if rescale else NATIVE_DIAMETER, flow_threshold=0.4,
                 cellprob_threshold=float(cellprob),
                 stitch_threshold=SPOT_STITCH if is_3d and not true_3d else 0.0, min_size=3)
 

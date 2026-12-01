@@ -769,6 +769,12 @@ def _cellpose_spots(ctx, res):
             start = time.time()
             masks = plan.unpack(_cellpose.segment(np.ascontiguousarray(plan.image), None, **params), 0.5)
             seconds = time.time() - start
+            # The same without rescaling (Cellpose scaling: No rescaling), for comparison.
+            start = time.time()
+            native_params = _secondary.cellpose_spot_params(sc.spacing, 2 * sc.radius, model, rescale=False)
+            native = plan.unpack(_cellpose.segment(np.ascontiguousarray(plan.image), None, **native_params), 0.5)
+            native_seconds = time.time() - start
+            _, native_single = _secondary.assign_to_parents(sc.cells, native, sc.spacing, 0.5)
             found, single = _secondary.assign_to_parents(sc.cells, masks, sc.spacing, 0.5)
             spanning += sum(len(np.unique(sc.cells[single == i])) != 1 for i in range(1, int(single.max()) + 1))
             m = metrics.match(sc.spots, single)
@@ -778,7 +784,8 @@ def _cellpose_spots(ctx, res):
                          "touching pairs": sc.touching, "found": int(single.max()), "F1 Cellpose": m["f1@0.5"],
                          "mean IoU": m["mean_iou"], "merges": m["merges"], "splits": m["splits"],
                          "F1 intensity + watershed": metrics.match(sc.spots, classic)["f1@0.5"],
-                         "seconds": seconds})
+                         "F1 no rescaling": metrics.match(sc.spots, native_single)["f1@0.5"],
+                         "seconds": seconds, "seconds no rescaling": native_seconds})
             if seed == seeds[0]:
                 res.figures.append((f"{ndim}D: truth spots and Cellpose's",
                                     seg_figure(sc.image, sc.spots, single, f"Cellpose spots {ndim}D seed {seed}")))
@@ -792,7 +799,8 @@ def _cellpose_spots(ctx, res):
     res.evidence.append(
         f"Cellpose model '{model}' on {len(rows)} scenes ({table['spots'].sum()} spots): mean F1 "
         f"{table['F1 Cellpose'].mean():.3f} (intensity + watershed {table['F1 intensity + watershed'].mean():.3f}), "
-        f"{table['seconds'].sum():.0f} s of Cellpose in all.")
+        f"{table['seconds'].sum():.0f} s of Cellpose in all. Without rescaling (shown, not a criterion): "
+        f"F1 {table['F1 no rescaling'].mean():.3f} in {table['seconds no rescaling'].sum():.0f} s.")
 
 
 @check("VV-SEC-06")
