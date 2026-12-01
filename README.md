@@ -50,6 +50,9 @@ Cellpose from a [facility GPU server](docs/facility-server.md) or a
   distance or intensity watershed, or plain connected components. *Preview threshold* shows
   the foreground before running. Use it to test a workflow without a GPU, or for bright,
   separated objects such as nuclei.
+  A third tab, **StarDist** (optional install: `pip install "ibif-napari[stardist]"`),
+  segments star-convex objects such as nuclei with StarDist's pretrained 2D models, per
+  plane and stitched in Z stacks, or in true 3D with a 3D model folder of your own.
 - **Secondary objects**: builds on a first segmentation (e.g. Cellpose nuclei).
   *Expand* grows every object by a distance without merging neighbours; *Ring* makes a
   band around each object (gap + width); *Rim* the band just inside its edge; *Whole cells
@@ -62,7 +65,8 @@ Cellpose from a [facility GPU server](docs/facility-server.md) or a
   forming object 17 (so nuclei -> cytoplasm -> vesicles link by number, and the
   measurements count the inclusions). Touching inclusions are split by a 2D / 3D
   watershed, and a second layer numbers them one by one with their object as `parent`.
-  Spots can also be found by Cellpose, wherever the Cellpose tab runs it.
+  Spots can also be found by Cellpose, wherever the Cellpose tab runs it, and spots or
+  round regions (nucleoli, droplets) by StarDist.
   Every new object keeps its seed's label number; distances are in µm using the real
   voxel size, so 3D stacks work too.
 - **Measurements**: tick objects layers (e.g. nuclei, cells, cytoplasm) and channels,

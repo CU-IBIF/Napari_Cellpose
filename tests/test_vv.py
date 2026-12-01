@@ -120,7 +120,7 @@ def test_suite_with_a_perfect_segmentation_passes_everything(quick_truth, tmp_pa
     allowed = {"PASS"}
     for e in summary["results"]:
         if e["status"] == "NOT RUN":  # e.g. pylibCZIrw or Cellpose (spots) not installed here
-            assert e["id"] in ("VV-IO-01", "VV-IO-02", "VV-SEC-07"), e
+            assert e["id"] in ("VV-IO-01", "VV-IO-02", "VV-SEC-07", "VV-SEG-10", "VV-SEC-08"), e
             allowed.add("NOT RUN")
     assert set(statuses.values()) <= allowed, {k: v for k, v in statuses.items() if v != "PASS"}
     html, md = build(tmp_path / "res")
@@ -223,3 +223,33 @@ def test_cellpose_spots_check_runs_with_a_stand_in(monkeypatch):
     assert not calls[2]["do_3D"] and calls[2]["stitch_threshold"] > 0  # 3D: per plane, stitched
     assert "F1 no rescaling" in res.tables["cellpose spots"]
     assert list(res.tables["cellpose spots"]["scene"]) == ["2D seed 0", "3D seed 0"]
+
+
+def test_stardist_checks_run_with_a_stand_in(monkeypatch, quick_truth):
+    """VV-SEG-10 and VV-SEC-08 need real StarDist (run in CI); here their code runs on a
+    stand-in that finds the bright connected areas."""
+    from types import SimpleNamespace
+
+    from scipy import ndimage as ndi
+
+    from ibif_napari import _stardist
+    from ibif_napari.vv import checks
+    from ibif_napari.vv.requirements import BY_ID, LIMITS
+
+    calls = []
+
+    def segment(image, **params):
+        calls.append(params)
+        smooth = ndi.gaussian_filter(np.asarray(image, float), 1)
+        return ndi.label(smooth > (smooth.min() + smooth.max()) / 2)[0]
+
+    monkeypatch.setattr(_stardist, "segment", segment)
+    monkeypatch.setattr(checks, "CELLPOSE_SPOT_SCENES", {2: (0,), 3: (0,)})
+    ctx = SimpleNamespace(limits=LIMITS, scene=lambda name: synth.load(quick_truth / name))
+    for rid, n in (("VV-SEG-10", 3), ("VV-SEC-08", 3)):
+        res = checks.Result(BY_ID[rid])
+        checks.CHECKS[rid](ctx, res)
+        res.finish()
+        assert res.status in ("PASS", "FAIL") and len(res.criteria) == n, rid
+    assert {c["model"] for c in calls} == {"2D_versatile_fluo"} and {c["mode"] for c in calls} == {"planes"}
+    assert {c.get("scale", 1.0) for c in calls} == {1.0, 2.0}

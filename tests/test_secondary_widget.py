@@ -216,7 +216,8 @@ def test_spots_by_cellpose_unavailable(qtbot, monkeypatch):
     item = w.finder.model().item(SPOT_METHODS.index(CELLPOSE))
     assert not item.isEnabled() and "not installed" in item.toolTip()
     w.structure.setCurrentText("Regions (organelles, any brighter area)")
-    assert not w.finder.isVisibleTo(w)  # Cellpose is for spots only
+    assert w.finder.isVisibleTo(w)  # Intensity + watershed or StarDist
+    assert not item.isEnabled() and "for spots" in item.toolTip()  # Cellpose is for spots only
 
 
 def test_spots_by_cellpose(qtbot, monkeypatch):
@@ -328,3 +329,47 @@ def test_spots_by_cellpose_true_3d(qtbot, monkeypatch):
     assert process.calls[-1][2]["diameter"] == 30.0  # Cellpose's 30 / diameter = 1: not enlarged
     assert any("not rescaled" in m for m in w._messages)
     assert [len(np.unique(v.layers["nuclei spots inclusions"].data[t])) - 1 for t in range(2)] == [3, 3]
+
+
+def test_regions_by_stardist(qtbot, monkeypatch):
+    """StarDist finds round regions (e.g. nucleoli) inside the objects: it is shown only the
+    objects, like Cellpose, and runs in its own process."""
+    from ibif_napari import _stardist
+    from ibif_napari._secondary_widget import STARDIST
+
+    process = FakeCellposeProcess()
+    monkeypatch.setattr(_stardist, "get_process", lambda: process)
+    monkeypatch.setattr(_stardist, "available", lambda: (True, ""))
+    v = _spots_viewer()
+    w = SecondaryWidget(v)
+    qtbot.addWidget(w)
+    _use_cellpose(w)
+    w.structure.setCurrentText("Regions (organelles, any brighter area)")
+    w.finder.setCurrentText(STARDIST)
+    assert w.sd_model.isVisibleTo(w) and w.cp_mode.isVisibleTo(w) and not w.cp_scaling.isVisibleTo(w)
+    assert w._rows[w.size].text() == "Object diameter" and w._rows[w.cp_mode].text() == "StarDist in 3D"
+    w.size.setValue(1.0)
+    run(w, qtbot)
+    assert process.loaded == [("2D_versatile_fluo", False)]
+    params = process.calls[0][2]
+    assert params["model"] == "2D_versatile_fluo" and params["mode"] == "planes"
+    assert np.sum(process.images[0] > 0.5) == 3 * 4  # only the spots in the nuclei were shown
+    single = v.layers["nuclei regions inclusions"]
+    assert [len(np.unique(single.data[t])) - 1 for t in range(2)] == [3, 3]
+    assert v.layers["nuclei regions"].metadata["ibif_found_by"] == "StarDist model '2D_versatile_fluo' on this computer"
+    # A 2D model cannot run in true 3D.
+    w.cp_mode.setCurrentText("True 3D")
+    w.run()
+    assert "2D model" in w.status.text() and w._worker is None
+
+
+def test_stardist_unavailable_is_greyed(qtbot, monkeypatch):
+    from ibif_napari import _stardist
+    from ibif_napari._secondary_widget import SPOT_METHODS, STARDIST
+
+    monkeypatch.setattr(_stardist, "available", lambda: (False, 'StarDist is not installed: pip install "ibif-napari[stardist]"'))
+    w = SecondaryWidget(_spots_viewer())
+    qtbot.addWidget(w)
+    _use_cellpose(w)
+    item = w.finder.model().item(SPOT_METHODS.index(STARDIST))
+    assert not item.isEnabled() and "not installed" in item.toolTip()
