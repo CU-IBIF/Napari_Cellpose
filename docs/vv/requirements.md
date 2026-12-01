@@ -229,8 +229,8 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 
 **Acceptance criteria.**
 
-- 2D: F1 at IoU 0.5 >= 0.85 and mean IoU >= 0.7
-- 3D per plane, stitched: F1 at IoU 0.5 >= 0.75
+- 2D: F1 at IoU 0.5 >= 0.9 and mean IoU >= 0.8
+- 3D per plane, stitched: F1 at IoU 0.5 >= 0.9
 
 *scenes: `nuclei_2d`, `nuclei_3d`; needs: stardist*
 

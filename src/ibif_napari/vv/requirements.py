@@ -46,10 +46,11 @@ LIMITS = {
     # Spots found by Cellpose (default built-in model, CPU): a draft, to be set from the
     # first runs as the other limits were
     "cp_spot_f1": 0.80,  # mean F1 at IoU 0.5, 2D and 3D
-    # StarDist (2D_versatile_fluo, CPU): drafts, to be set from the first runs
-    "sd2d_f1": 0.85, "sd2d_iou": 0.70,  # nuclei_2d
-    "sd3d_f1": 0.75,  # nuclei_3d, per plane and stitched
-    "sd_spot_f1": 0.70,  # inclusion scenes
+    # StarDist (2D_versatile_fluo, CPU). First run: nuclei_2d F1 1.00, mean IoU 0.90;
+    # nuclei_3d per plane F1 1.00; spots F1 1.00 (2D) and 0.78 (3D) at the better scale (2)
+    "sd2d_f1": 0.90, "sd2d_iou": 0.80,  # nuclei_2d
+    "sd3d_f1": 0.90,  # nuclei_3d, per plane and stitched
+    "sd_spot_f1": 0.70,  # inclusion scenes (3D: one scene, 0.78)
     # Stack registration (synthetic moving samples; residual = RMS distance, in pixels,
     # between what a registered frame and the reference read at each pixel). Seeds 0-3
     # measure 0.03 (SNR 8), 0.09 (SNR 4), 0.05 (3D), 0.06 (rigid); along Z 0.14 per plane.

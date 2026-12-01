@@ -26,12 +26,22 @@ def main(argv=None):
     parser.add_argument(
         "--download-models",
         action="store_true",
-        help="download the Cellpose model weights and exit (run once after installing)",
+        help="download the Cellpose model weights (and StarDist's default model, when StarDist is "
+             "installed) and exit (run once after installing)",
+    )
+    parser.add_argument(
+        "--download-stardist-models",
+        nargs="*",
+        metavar="MODEL",
+        help="download StarDist's pretrained models and exit (default: 2D_versatile_fluo; "
+             "'all' for every one); needs the optional StarDist install",
     )
     args = parser.parse_args(argv)
 
     if args.download_models:
         return download_models(args.model)
+    if args.download_stardist_models is not None:
+        return download_stardist_models(args.download_stardist_models)
 
     # Show Cellpose's own messages (model loading, 3D progress) in the terminal.
     handler = logging.StreamHandler()
@@ -57,13 +67,36 @@ def main(argv=None):
 def download_models(model=None):
     from . import _cellpose
 
+    from . import _stardist
+
     names = [model] if model else _cellpose.builtin_models()[:1]
-    if not names:
+    stardist, _ = _stardist.available()
+    if not names and not stardist:
         print("Cellpose is not installed.", file=sys.stderr)
         return 1
     for name in names:
         for message in _cellpose.load_model(name, gpu=False):
             print(message, flush=True)
+    failed = _stardist.download() if stardist else []  # its default model, when it is installed
+    if failed:
+        print("Could not download StarDist's model; see the user guide, section 7.7.", file=sys.stderr)
+        return 1
+    print("Done.")
+    return 0
+
+
+def download_stardist_models(names=None):
+    from . import _stardist
+
+    ok, why = _stardist.available()
+    if not ok:
+        print(why, file=sys.stderr)
+        return 1
+    failed = _stardist.download(names or None)
+    if failed:
+        print("Could not download: " + ", ".join(failed) + ". See the user guide, section 7.7, for "
+              "downloading them by hand.", file=sys.stderr)
+        return 1
     print("Done.")
     return 0
 

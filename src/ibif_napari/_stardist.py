@@ -174,6 +174,50 @@ def _trained_anisotropy(model):
         return 1.0
 
 
+RELEASES = "https://github.com/stardist/stardist-models/releases/download/v0.1/"
+
+
+def model_url(name):
+    """Where StarDist downloads a pretrained model from (a zip of its model folder)."""
+    return f"{RELEASES}python_{name}.zip"
+
+
+def cache_folder(name):
+    """Where a downloaded pretrained model is kept: Keras's cache (KERAS_HOME, by default
+    ~/.keras), under models/StarDist2D/<name> or models/StarDist3D/<name>."""
+    home = Path(os.environ.get("KERAS_HOME") or Path.home() / ".keras")
+    return home / "models" / ("StarDist3D" if name in PRETRAINED_3D else "StarDist2D") / name
+
+
+def is_downloaded(name=DEFAULT_MODEL):
+    """Whether a pretrained model is already in the cache (so using it needs no internet)."""
+    folder = cache_folder(name)
+    return folder.is_dir() and any(folder.rglob("config.json")) and any(folder.rglob("weights*.h5"))
+
+
+def download(names=None, report=print):
+    """Download pretrained models (by default 2D_versatile_fluo) so they are ready offline;
+    returns the names that failed. `names` may include "all"."""
+    names = list(names or [DEFAULT_MODEL])
+    if "all" in names:
+        names = builtin_models()
+    failed = []
+    for name in names:
+        if name not in PRETRAINED_2D + PRETRAINED_3D:
+            report(f"{name}: not a pretrained StarDist model ({', '.join(builtin_models())})")
+            failed.append(name)
+            continue
+        report(f"Downloading StarDist model {name} from {model_url(name)} …")
+        try:
+            get_model(name)
+        except Exception as e:  # no internet, a proxy, a firewall
+            report(f"  failed: {e}")
+            failed.append(name)
+            continue
+        report(f"  ready, in {cache_folder(name)}")
+    return failed
+
+
 _process = None
 
 
