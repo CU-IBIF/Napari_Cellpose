@@ -120,7 +120,10 @@ class FakeProcess:
         self.loaded.append(name)
         yield f"Loading StarDist model '{name}'…"
 
-    def call(self, op, image, nuclei=None, **params):
+    def call(self, op, image=None, nuclei=None, **params):
+        if op == "info":
+            yield None
+            return {"device": "CPU", "tensorflow": "2.99"}
         self.calls.append((image.shape, params))
         yield None
         return ndi.label(image > 0.5)[0].astype(np.uint32)
@@ -158,6 +161,7 @@ def test_tab_segments_per_plane_and_every_time_point(tab, qtbot):
     shape, params = process.calls[0]
     assert shape == (5, 40, 40) and params["model"] == "2D_versatile_fluo" and params["anisotropy"] == 4.0
     assert process.loaded == ["2D_versatile_fluo"]
+    assert w.device == "CPU" and "StarDist ran on CPU" in w.status.text()
 
 
 def test_tab_refuses_a_2d_model_in_true_3d(tab):
@@ -223,7 +227,8 @@ def test_default_model_is_fetched_when_missing(qtbot, monkeypatch, tmp_path):
     w = StarDistWidget(ViewerModel())
     qtbot.addWidget(w)
     assert w._download_worker is not None
-    qtbot.waitUntil(lambda: "is ready" in w.status.text(), timeout=10000)
+    qtbot.waitUntil(lambda: "is downloaded" in w.status.text(), timeout=10000)
+    assert "ready on CPU" in w.status.text() and "No GPU found" in w.status.text()
     assert process.loaded == ["2D_versatile_fluo"]
     # Already downloaded: nothing to do.
     folder = tmp_path / "models" / "StarDist2D" / "2D_versatile_fluo" / "2D_versatile_fluo_extracted"
@@ -257,3 +262,49 @@ def test_download_models_includes_stardist(monkeypatch, capsys):
     monkeypatch.setattr(_stardist, "available", lambda: (False, "not installed"))
     fetched.clear()
     assert launcher.main(["--download-models"]) == 0 and fetched == []
+
+
+# ---- pretrained models on Windows, where csbdeep's link to the unpacked model fails ----------
+
+class FakeCls:
+    def __init__(self, config, name=None, basedir=None):
+        self.name, self.basedir = name, basedir
+
+    pretrained_calls = 0
+    fail_with = None
+
+    @classmethod
+    def from_pretrained(cls, name):
+        cls.pretrained_calls += 1
+        root = _stardist.cache_folder(name)
+        folder = root / f"{name}_extracted"  # download and unpack, as csbdeep does
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "config.json").write_text("{}")
+        (folder / "weights_best.h5").write_bytes(b"")
+        if cls.fail_with:
+            raise cls.fail_with  # then the link to it fails
+        return cls(None, name=name, basedir=str(root))
+
+
+def test_pretrained_model_loads_although_windows_refuses_the_link(monkeypatch, tmp_path):
+    monkeypatch.setenv("KERAS_HOME", str(tmp_path))
+    FakeCls.pretrained_calls = 0
+    FakeCls.fail_with = OSError(1314, "A required privilege is not held by the client")
+    model = _stardist._load_pretrained(FakeCls, "2D_versatile_fluo")
+    folder = tmp_path / "models" / "StarDist2D" / "2D_versatile_fluo" / "2D_versatile_fluo_extracted"
+    assert (model.name, model.basedir) == (folder.name, str(folder.parent))
+    assert _stardist.is_downloaded("2D_versatile_fluo")
+    # Next time the unpacked folder is used directly: no download, no link.
+    model = _stardist._load_pretrained(FakeCls, "2D_versatile_fluo")
+    assert FakeCls.pretrained_calls == 1 and model.name == folder.name
+    # A real download failure (no folder unpacked) is still reported.
+    FakeCls.fail_with = OSError("no internet")
+    monkeypatch.setattr(FakeCls, "from_pretrained", classmethod(lambda cls, name: (_ for _ in ()).throw(OSError("no internet"))))
+    with pytest.raises(OSError, match="no internet"):
+        _stardist._load_pretrained(FakeCls, "2D_versatile_he")
+
+
+@pytest.mark.skipif(not _stardist.available()[0], reason="StarDist not installed")
+def test_device_info():
+    info = _stardist.info()
+    assert info["device"] == "CPU" or info["device"].startswith("GPU") and info["tensorflow"]

@@ -80,11 +80,60 @@ def get_model(name, gpu=False):
 
             cls = StarDist2D if model_dims(name) == 2 else StarDist3D
             if name in PRETRAINED_2D + PRETRAINED_3D:
-                _models[name] = cls.from_pretrained(name)
+                _models[name] = _load_pretrained(cls, name)
             else:
                 path = Path(name)
                 _models[name] = cls(None, name=path.name, basedir=str(path.parent))
         return _models[name]
+
+
+def _downloaded_folder(name):
+    """The unpacked folder of a downloaded pretrained model (config.json and weights), or
+    None. Keras 3.6+ unpacks into '<name>_extracted'; older Keras into '<name>'."""
+    root = cache_folder(name)
+    if not root.is_dir():
+        return None
+    for config in sorted(root.rglob("config.json")):
+        folder = config.parent
+        if any(folder.glob("weights*.h5")):
+            return folder
+    return None
+
+
+def _load_pretrained(cls, name):
+    """A pretrained model, from its downloaded folder when there is one.
+
+    StarDist (csbdeep) downloads and unpacks the model, then, with Keras 3.6 or later, links
+    '<name>' to the unpacked '<name>_extracted' folder. On Windows a link needs
+    administrator rights or Developer Mode ("WinError 1314: A required privilege is not held
+    by the client"), although the model is already there. So the unpacked folder is used
+    directly: before downloading when it is already on the computer, and after the download
+    if linking fails."""
+    folder = _downloaded_folder(name)
+    if folder is None:
+        try:
+            return cls.from_pretrained(name)
+        except OSError:  # e.g. WinError 1314: the link failed, the download did not
+            folder = _downloaded_folder(name)
+            if folder is None:
+                raise
+    return cls(None, name=folder.name, basedir=str(folder.parent))
+
+
+def info():
+    """Where StarDist runs (TensorFlow's device) and with which TensorFlow."""
+    import tensorflow as tf
+
+    gpus = tf.config.list_physical_devices("GPU")
+    if gpus:
+        try:
+            names = [tf.config.experimental.get_device_details(g).get("device_name") or g.name for g in gpus]
+        except Exception:
+            names = [g.name for g in gpus]
+        device = "GPU (" + ", ".join(names) + ")"
+    else:
+        device = "CPU"
+    return {"device": device, "tensorflow": tf.__version__}
 
 
 def _normalize(image):
@@ -191,8 +240,7 @@ def cache_folder(name):
 
 def is_downloaded(name=DEFAULT_MODEL):
     """Whether a pretrained model is already in the cache (so using it needs no internet)."""
-    folder = cache_folder(name)
-    return folder.is_dir() and any(folder.rglob("config.json")) and any(folder.rglob("weights*.h5"))
+    return _downloaded_folder(name) is not None
 
 
 def download(names=None, report=print):

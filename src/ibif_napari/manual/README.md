@@ -600,6 +600,22 @@ folder:
 A facility can put such folders on a shared drive, or copy a whole `~/.keras/models` folder
 from a computer that has downloaded them.
 
+**GPU.** StarDist runs on TensorFlow, which uses an NVIDIA GPU by itself when it can, and the
+CPU otherwise. After a model loads, the tab's status line says which (*Model '…' ready on GPU
+(…)* or *on CPU*), and so does the result of each run. To use a GPU:
+
+- **Linux** with an NVIDIA GPU: `pip install "tensorflow[and-cuda]"` in the same environment,
+  then restart.
+- **Windows**: TensorFlow has not supported GPUs on Windows itself since version 2.10, so
+  StarDist runs on the CPU there. For a GPU, run IBIF napari under WSL2 (Windows Subsystem for
+  Linux) and install as on Linux. Cellpose, which uses PyTorch, does use an NVIDIA GPU on
+  Windows ([section 3](#3-installing-and-starting)).
+- **Apple Silicon Macs**: TensorFlow uses the CPU; Apple's `tensorflow-metal` plugin may add the
+  GPU, but it has not been tested with IBIF napari.
+
+StarDist's 2D models are fast on a CPU for nuclei in a field of view; a GPU matters for large
+stacks, many time points, and true 3D.
+
 **3D models.** There is no general pretrained 3D model (3D_demo is trained on synthetic
 data). To segment in true 3D, either train a StarDist 3D model on a few annotated stacks of
 your own (StarDist's documentation and example notebooks show how; training needs a GPU to be
@@ -1516,6 +1532,8 @@ ibif-napari-vv all vv --backend classic
 | Single inclusions cut in two | Raise **Inclusion diameter**, or use **Watershed (intensity)** for spots brightest in the middle. |
 | Spots by **Cellpose** take very long | Try **Cellpose scaling: No rescaling** (check it still finds your spots), keep **Cellpose in 3D** on *2D per plane, stitched*, use a GPU or the facility server, or process the current time point first. The status line gives the size Cellpose works on: small spots are enlarged until they are about 30 pixels across. |
 | The **StarDist** tab or Method is greyed out | StarDist is not installed: `pip install "ibif-napari[stardist]"`, then restart. |
+| StarDist fails on Windows with *WinError 1314: A required privilege is not held by the client* | Fixed in 0.38.3: update IBIF napari. (StarDist's downloader links the model folder, which Windows allows only with administrator rights or Developer Mode; the model is used from its unpacked folder instead.) With an older version, choose the folder `…\.keras\models\StarDist2D\2D_versatile_fluo\2D_versatile_fluo_extracted` with **Browse…**. |
+| StarDist says *ready on CPU* although the computer has a GPU | On Windows TensorFlow cannot use the GPU (use WSL2); on Linux install `tensorflow[and-cuda]` ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). |
 | StarDist fails while *Loading StarDist model* (no internet, proxy, firewall) | Run `ibif-napari --download-stardist-models` where the internet can be reached, or download the model's zip by hand, unzip it and choose the folder with **Browse…** ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). |
 | StarDist refuses the model ("a 2D model", "a 3D model") | Per plane needs a 2D model; True 3D needs a 3D model folder. There is no general pretrained 3D model. |
 | **Cellpose** is greyed out under Method (spots) | Its tooltip says why: Cellpose is not installed here and no server is chosen in Segmentation → Cellpose, or the cluster there is not connected. |
