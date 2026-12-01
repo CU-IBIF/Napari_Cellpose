@@ -648,8 +648,12 @@ Its settings:
     **True 3D**. Cellpose enlarges the image until objects are about 30 pixels across, so
     spots a few pixels wide make it work on an image many times larger than for nuclei; true
     3D also stretches Z by the anisotropy and runs along all three axes, which for spots can
-    take a hundred times longer than per plane. The status line says how many million voxels
-    Cellpose will work on before it starts. The threshold, smoothing and split settings
+    take a hundred times longer than per plane. **Cellpose scaling**: **Enlarge to the spot
+    diameter** (the default) enlarges the image by 30 ÷ (spot diameter in pixels), for example
+    6× for 1 µm spots at 0.2 µm pixels; **No rescaling (faster)** runs Cellpose at the image's
+    own size, as the Segmentation tab does with an automatic diameter, which is many times
+    faster but may miss spots much smaller than 30 pixels: compare the two on a few cells.
+    The status line says how many million voxels Cellpose will work on before it starts. The threshold, smoothing and split settings
     do not apply. The option is greyed out, with the reason in its tooltip, when Cellpose
     cannot run (not installed here and no server chosen, or a cluster not connected).
     **Make objects** becomes **Cancel** while Cellpose runs. Cellpose's built-in models
@@ -1412,7 +1416,7 @@ ibif-napari-vv all vv --backend classic
 | A cell from a membrane stain spreads into the background | Its membrane has a gap. Increase **Smoothing** or lower **Threshold ×**, and set a **Max distance** ([section 8](#8-secondary-objects-cells-cytoplasm-rings-rims-and-inclusions)). |
 | Touching inclusions counted as one | Choose **Split touching: Watershed**, lower **Inclusion diameter**, and keep **Smoothing** well below the spot size (about 0.1 µm for spots 1 µm across). |
 | Single inclusions cut in two | Raise **Inclusion diameter**, or use **Watershed (intensity)** for spots brightest in the middle. |
-| Spots by **Cellpose** take very long | Keep **Cellpose in 3D** on *2D per plane, stitched*, use a GPU or the facility server, or process the current time point first. The status line gives the size Cellpose works on: small spots are enlarged until they are about 30 pixels across. |
+| Spots by **Cellpose** take very long | Try **Cellpose scaling: No rescaling** (check it still finds your spots), keep **Cellpose in 3D** on *2D per plane, stitched*, use a GPU or the facility server, or process the current time point first. The status line gives the size Cellpose works on: small spots are enlarged until they are about 30 pixels across. |
 | **Cellpose** is greyed out under Method (spots) | Its tooltip says why: Cellpose is not installed here and no server is chosen in Segmentation → Cellpose, or the cluster there is not connected. |
 | A registered layer still moves | Try **Rigid** or **Non-rigid**, a little **Smoothing**, or **Mean of the first frames** as reference; along Z use **Previous frame**. Frames marked *registered: False* in the transforms moved more than **Maximum shift**. |
 | Processing on a server reports it cannot run pipelines, or the image is too large | Update the server to 0.37 or later; for size, process fewer channels or the **Current position**, or run on this computer. |

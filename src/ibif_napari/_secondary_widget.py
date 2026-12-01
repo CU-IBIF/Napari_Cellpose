@@ -48,6 +48,7 @@ INTENSITY_WATERSHED = "Intensity + watershed"
 CELLPOSE = "Cellpose"
 SPOT_METHODS = (INTENSITY_WATERSHED, CELLPOSE)
 CP_MODES = {"2D per plane, stitched (faster)": "planes", "True 3D": "3d"}
+CP_SCALING = {"Enlarge to the spot diameter": True, "No rescaling (faster)": False}
 SPLITS = {
     "Watershed (distance)": "distance",
     "Watershed (intensity)": "intensity",
@@ -120,6 +121,14 @@ class SecondaryWidget(QWidget):
             "In a Z stack: segment each plane and join the planes (much faster for small spots), or "
             "Cellpose's true 3D flows, which stretch Z by the anisotropy and run along all three axes")
         form.addRow("Cellpose in 3D", self.cp_mode)
+        self.cp_scaling = QComboBox()
+        self.cp_scaling.addItems(list(CP_SCALING))
+        self.cp_scaling.setToolTip(
+            "Enlarge: Cellpose enlarges the image until spots of the Spot diameter are about 30 pixels "
+            "across (30 / diameter in pixels), which suits its models but is slow for small spots. "
+            "No rescaling: Cellpose runs at the image's own size, as the Segmentation tab does with an "
+            "automatic diameter; much faster, but small spots may be missed. Check on your images")
+        form.addRow("Cellpose scaling", self.cp_scaling)
         self.size = _spin(0.05, 1000, 1.0, SIZE_TIPS["spots"], step=0.1)
         form.addRow("Size", self.size)
         self.dark = QCheckBox("Darker than their surroundings (e.g. nucleoli in DAPI)")
@@ -173,7 +182,8 @@ class SecondaryWidget(QWidget):
             self.distance, self.gap, self.width, self.channels, self.kind, self.threshold,
             self.factor, self.manual, self.max_distance, self.smooth, self.add_cytoplasm,
             self.structure, self.size, self.dark, self.per_object, self.min_size, self.split,
-            self.diameter, self.finder, self.cellpose_info, self.cellprob, self.max_outside, self.cp_mode)}
+            self.diameter, self.finder, self.cellpose_info, self.cellprob, self.max_outside, self.cp_mode,
+            self.cp_scaling)}
         self.method.currentTextChanged.connect(self._update)
         self.kind.currentTextChanged.connect(self._update)
         self.structure.currentTextChanged.connect(self._update)
@@ -239,7 +249,7 @@ class SecondaryWidget(QWidget):
             and SPLITS[self.split.currentText()] != "none",
             self.finder: inner and structure == "spots",
             self.cellpose_info: cellpose, self.cellprob: cellpose, self.max_outside: cellpose,
-            self.cp_mode: cellpose and self._is_3d(),
+            self.cp_mode: cellpose and self._is_3d(), self.cp_scaling: cellpose,
         }
         self._rows[self.size].setText("Spot diameter" if cellpose else "Size")
         self._rows[self.channels].setText("Channels" if inner else "Cell channels")
@@ -339,7 +349,8 @@ class SecondaryWidget(QWidget):
             settings["cellpose"] = backend.describe()
             cp_params = _secondary.cellpose_spot_params(spacing, settings["size"], backend.model,
                                                         backend.gpu, settings["cellprob"],
-                                                        CP_MODES[self.cp_mode.currentText()])
+                                                        CP_MODES[self.cp_mode.currentText()],
+                                                        CP_SCALING[self.cp_scaling.currentText()])
             # Only the objects (and a spot's width around them) are shown to Cellpose.
             margin = [max(1, int(np.ceil(settings["size"] / s))) for s in spacing]
         try:  # check alignment now, so a mismatch is reported before any work
@@ -380,9 +391,10 @@ class SecondaryWidget(QWidget):
                     masks = np.zeros(seeds.shape, np.uint32)
                     if plan.pieces:
                         work, rescale = _secondary.cellpose_work(plan.image.shape, cp_params)
+                        scale = (f"enlarged {rescale:.1f}× for spots of {cp_params['diameter']:.1f} px"
+                                 if rescale != 1 else "not rescaled")
                         yield (f"Cellpose on {len(plan.pieces)} objects: {plan.size / seeds.size:.0%} of the "
-                               f"image{' (packed)' if plan.packed else ''}, enlarged {rescale:.1f}× for "
-                               f"spots of {cp_params['diameter']:.1f} px, so it works on "
+                               f"image{' (packed)' if plan.packed else ''}, {scale}, so it works on "
                                f"{work / 1e6:,.0f} million voxels" + (f" (position {n + 1} of {len(positions)})"
                                                                      if len(positions) > 1 else "") + "…")
                         try:

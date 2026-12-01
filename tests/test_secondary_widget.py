@@ -317,4 +317,14 @@ def test_spots_by_cellpose_true_3d(qtbot, monkeypatch):
     run(w, qtbot)
     params = process.calls[0][2]
     assert params["do_3D"] and params["anisotropy"] == 4 and params["stitch_threshold"] == 0
+    assert params["diameter"] == pytest.approx(2.0)  # enlarged to the spot diameter (the default)
+    w.cp_scaling.setCurrentText("No rescaling (faster)")
+    w._messages = []
+    from qtpy.QtWidgets import QLabel
+
+    original = QLabel.setText
+    w.status.setText = lambda text: (w._messages.append(text), original(w.status, text))[1]
+    run(w, qtbot)
+    assert process.calls[-1][2]["diameter"] == 30.0  # Cellpose's 30 / diameter = 1: not enlarged
+    assert any("not rescaled" in m for m in w._messages)
     assert [len(np.unique(v.layers["nuclei spots inclusions"].data[t])) - 1 for t in range(2)] == [3, 3]

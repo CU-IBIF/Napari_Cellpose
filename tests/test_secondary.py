@@ -501,3 +501,8 @@ def test_cellpose_settings_for_spots():
     assert w_3d / w_planes == pytest.approx(3 * 5 * 6)
     with pytest.raises(ValueError):
         cellpose_spot_params((0.2, 0.2), 1.0, "cpsam", mode="4d")
+    # No rescaling: a diameter of 30 px makes Cellpose's 30 / diameter exactly 1.
+    native = cellpose_spot_params((1.0, 0.2, 0.2), 1.0, "cpsam", rescale=False)
+    assert native["diameter"] == 30.0 and not native["do_3D"]
+    w_native, rescale = cellpose_work((30, 100, 100), native)
+    assert rescale == 1.0 and w_native == pytest.approx(30 * 100 * 100) and w_planes / w_native == pytest.approx(36)
