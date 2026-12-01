@@ -57,8 +57,9 @@ class CellposeProcess:
 
     poll_interval = 0.1
 
-    def __init__(self, backend=BACKEND):
+    def __init__(self, backend=BACKEND, label="Cellpose"):
         self.backend = backend
+        self.label = label  # what the messages call it (Cellpose, StarDist)
         self._proc = None
         self._conn = None
         # The request in progress. A token rather than a lock: a cancelled request's
@@ -102,7 +103,7 @@ class CellposeProcess:
                 if self._cancelled:
                     raise Cancelled() from None
                 raise RuntimeError(
-                    f"the Cellpose process stopped unexpectedly (exit code {proc.exitcode}); "
+                    f"the {self.label} process stopped unexpectedly (exit code {proc.exitcode}); "
                     "it may have run out of memory, try a smaller region") from None
             pending = conn
             while True:
@@ -127,7 +128,7 @@ class CellposeProcess:
                 if self._cancelled:
                     raise Cancelled()
                 raise RuntimeError(
-                    f"the Cellpose process stopped unexpectedly (exit code {proc.exitcode}); "
+                    f"the {self.label} process stopped unexpectedly (exit code {proc.exitcode}); "
                     "it may have run out of memory, try a smaller region"
                 )
             if status == "error":
@@ -148,7 +149,7 @@ class CellposeProcess:
 
     def load(self, name, gpu=False):
         if (name, bool(gpu)) not in self.loaded:
-            yield f"Loading Cellpose model '{name}' ({'GPU' if gpu else 'CPU'})…"
+            yield f"Loading {self.label} model '{name}' ({'GPU' if gpu else 'CPU'})…"
             yield from self.call("load", name, gpu)
 
     def cancel(self):

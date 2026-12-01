@@ -25,6 +25,7 @@ section.
 6. [Configuration: moving through time, positions and Z](#6-configuration-moving-through-time-positions-and-z)
    - [6.1 Processing: correcting the image before segmenting](#61-processing-correcting-the-image-before-segmenting)
 7. [Segmentation: Cellpose, or threshold + watershed](#7-segmentation-cellpose-or-threshold--watershed)
+   - [7.7 StarDist: star-convex nuclei in 2D and 3D](#77-stardist-star-convex-nuclei-in-2d-and-3d)
 8. [Secondary objects: cells, cytoplasm, rings, rims and inclusions](#8-secondary-objects-cells-cytoplasm-rings-rims-and-inclusions)
 9. [Measurements](#9-measurements)
 10. [Cytometry: gating, phenotypes and clustering](#10-cytometry-gating-phenotypes-and-clustering)
@@ -63,8 +64,8 @@ flowchart LR
 |---|---|---|
 | Configuration | Move through time points, stage positions and Z; turn channels on and off; 2D/3D view | — |
 | Processing | Correct the image before segmenting it: an ordered pipeline of steps | Stack registration (translation, rigid, affine, non-rigid; after IMART); illumination correction and deconvolution coming soon |
-| Segmentation | Find each nucleus or cell and give it a number | [Cellpose](https://www.cellpose.org) deep-learning segmentation, or a classical threshold + watershed (no GPU needed) |
-| Secondary objects | Build whole cells, cytoplasm, rings or rims from the first objects, and find inclusions (vesicles, puncta, nucleoli) inside them | Distance transforms, seeded watershed; spots by intensity + watershed or Cellpose |
+| Segmentation | Find each nucleus or cell and give it a number | [Cellpose](https://www.cellpose.org) or StarDist deep-learning segmentation, or a classical threshold + watershed (no GPU needed) |
+| Secondary objects | Build whole cells, cytoplasm, rings or rims from the first objects, and find inclusions (vesicles, puncta, nucleoli) inside them | Distance transforms, seeded watershed; inclusions by intensity + watershed, Cellpose or StarDist |
 | Measurements | Measure every object: size, position and intensity in every channel | Per-object statistics |
 | Cytometry | Classify objects into cell types by gating, clustering or a trained model; describe their surroundings and neighbourhoods; follow lineages | VTEA's methods: gating, UMAP / t-SNE / PCA, Leiden / Louvain / k-means, spatial features, neighbourhoods, deep-learning classification, Slingshot / tradeSeq trajectories |
 | Filament tracing | Trace and measure branched filaments (neurons, microtubules) | Multi-scale Hessian "tubeness", skeletonization |
@@ -364,7 +365,7 @@ file holds.
 
 ## 7. Segmentation: Cellpose, or threshold + watershed
 
-The **Segmentation** section has two tabs:
+The **Segmentation** section has three tabs:
 
 - **Cellpose**: deep-learning segmentation, on this computer or on a GPU server or cluster
   (sections 7.1 to 7.5). The best choice for most cells and nuclei.
@@ -372,8 +373,11 @@ The **Segmentation** section has two tabs:
   or server needed ([section 7.6](#76-threshold--watershed-segmentation-without-a-gpu)). Use it to
   test a workflow when no GPU can be reached, for bright and fairly separated objects such
   as nuclei or beads, or to compare with Cellpose.
+- **StarDist**: deep-learning segmentation of star-convex (roughly round) objects such as
+  nuclei, with StarDist's pretrained 2D models per plane or your own 3D model
+  ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). An optional install.
 
-Both make a labels layer that the other sections (Secondary objects, Measurements,
+All three make a labels layer that the other sections (Secondary objects, Measurements,
 Cytometry) use in the same way.
 
 ### 7.1 What Cellpose is
@@ -544,6 +548,44 @@ Secondary objects. In the V&V suite this tab finds every separated nucleus in 2D
 (F1 1.00), and splits touching nuclei that connected components merge (F1 0.97 against
 0.71 in 2D) ([section 15](#15-can-i-trust-the-numbers-verification-and-validation)).
 
+### 7.7 StarDist: star-convex nuclei in 2D and 3D
+
+StarDist (Schmidt et al. 2018; Weigert et al. 2020) describes each object by its distance to
+the edge along a set of rays from its centre, a *star-convex* shape. It suits round and
+oval objects such as nuclei, and separates touching ones well. It needs TensorFlow, which is
+large, so it is an optional install:
+
+```bash
+pip install "ibif-napari[stardist]"     # or: pip install stardist tensorflow
+```
+
+Without it, the tab says so and its **Run** button is off. StarDist runs on this computer, in
+a process of its own, so **Cancel** stops it at once.
+
+- **Model**: a pretrained model, or a model folder (**Browse…**: a folder with `config.json`
+  and the trained weights, as StarDist saves after training; 2D or 3D).
+  - **2D_versatile_fluo**: fluorescent nuclei. The usual choice.
+  - **2D_versatile_he**: nuclei in H&E-stained brightfield images.
+  - **2D_paper_dsb2018**: nuclei, the model of the StarDist paper.
+  - **3D_demo**: StarDist's only pretrained 3D model, trained on synthetic data. A
+    demonstration, not for real images.
+- **Z stacks**: **2D model per plane, stitched** segments every plane with a 2D model and gives
+  objects on neighbouring planes that overlap by at least the **Stitch threshold** (IoU) one
+  number, as Cellpose's 2D mode does. **True 3D (3D model)** needs a 3D model folder, trained
+  on images like yours; the voxel size is used, and Z is rescaled when your stack's anisotropy
+  differs from the one the model was trained on.
+- **Probability** and **Overlap**: the object probability and overlap (non-maximum
+  suppression) thresholds; *model's* uses the values optimised when the model was trained.
+  Raise Probability if noise is found; raise Overlap to keep more touching objects apart.
+- **Scale**: resizes the image first: above 1 for objects smaller than those the model was
+  trained on, below 1 for larger ones.
+- **Min size**, **Run on**, **Region**, **Z planes** and **Drop objects mostly outside the
+  painted area** work as in the other tabs.
+
+There is no general pretrained 3D model: for true 3D, train StarDist on your own stacks (see
+the StarDist documentation) or use a 3D model shared for StarDist, and choose its folder. The
+V&V suite checks the 2D model on synthetic nuclei, in 2D and per plane in 3D (VV-SEG-10).
+
 ---
 
 ## 8. Secondary objects: cells, cytoplasm, rings, rims and inclusions
@@ -633,10 +675,18 @@ Its settings:
     about **Size** wide. With Z steps at least twice the pixel size it works plane by plane.
   - **Regions (organelles, any brighter area)**: the smoothed intensity is thresholded as it
     is, for structures larger than spots, such as membranous organelles.
-- **Method** (Spots only):
+- **Method** (Spots and Regions):
   - **Intensity + watershed** (the default): the background subtraction, threshold and
     watershed described here, on this computer's CPU.
-  - **Cellpose**: Cellpose finds the spots, with the model and on the computer set in
+  - **StarDist** (Spots and Regions; needs the optional install, section 7.7): StarDist finds
+    round structures such as nucleoli, lipid droplets or larger vesicles. As for Cellpose, it
+    is shown only the objects (cut out with a margin of the **Object diameter**, the rest set to
+    background), and each structure goes to the object that holds most of it. Choose the
+    **StarDist model** (pretrained, or a folder of a model trained on your structures, which
+    gives the best results), **StarDist probability** and **StarDist scale** (above 1 for
+    structures smaller than the model's training objects: 2D_versatile_fluo was trained on
+    nuclei). **StarDist in 3D**: per plane and stitched, or true 3D with a 3D model.
+  - **Cellpose** (Spots only): Cellpose finds the spots, with the model and on the computer set in
     **Segmentation → Cellpose** (this computer, a facility server or a cluster; the line
     **Cellpose** says which). **Spot diameter** is the typical spot diameter;
     **Probability threshold** lower finds more (dimmer) spots. Cellpose is shown only the
@@ -1417,6 +1467,8 @@ ibif-napari-vv all vv --backend classic
 | Touching inclusions counted as one | Choose **Split touching: Watershed**, lower **Inclusion diameter**, and keep **Smoothing** well below the spot size (about 0.1 µm for spots 1 µm across). |
 | Single inclusions cut in two | Raise **Inclusion diameter**, or use **Watershed (intensity)** for spots brightest in the middle. |
 | Spots by **Cellpose** take very long | Try **Cellpose scaling: No rescaling** (check it still finds your spots), keep **Cellpose in 3D** on *2D per plane, stitched*, use a GPU or the facility server, or process the current time point first. The status line gives the size Cellpose works on: small spots are enlarged until they are about 30 pixels across. |
+| The **StarDist** tab or Method is greyed out | StarDist is not installed: `pip install "ibif-napari[stardist]"`, then restart. |
+| StarDist refuses the model ("a 2D model", "a 3D model") | Per plane needs a 2D model; True 3D needs a 3D model folder. There is no general pretrained 3D model. |
 | **Cellpose** is greyed out under Method (spots) | Its tooltip says why: Cellpose is not installed here and no server is chosen in Segmentation → Cellpose, or the cluster there is not connected. |
 | A registered layer still moves | Try **Rigid** or **Non-rigid**, a little **Smoothing**, or **Mean of the first frames** as reference; along Z use **Previous frame**. Frames marked *registered: False* in the transforms moved more than **Maximum shift**. |
 | Processing on a server reports it cannot run pipelines, or the image is too large | Update the server to 0.37 or later; for size, process fewer channels or the **Current position**, or run on this computer. |
@@ -1503,6 +1555,13 @@ ibif-napari-vv all vv --backend classic
 
 **Segmentation**
 
+- Schmidt U, Weigert M, Broaddus C, Myers G. Cell detection with star-convex polygons. In:
+  *Medical Image Computing and Computer Assisted Intervention – MICCAI 2018*, LNCS 11071:265–273
+  (2018). [doi:10.1007/978-3-030-00934-2_30](https://doi.org/10.1007/978-3-030-00934-2_30)
+- Weigert M, Schmidt U, Haase R, Sugawara K, Myers G. Star-convex polyhedra for 3D object
+  detection and segmentation in microscopy. *Proc. IEEE Winter Conference on Applications of
+  Computer Vision (WACV)*, 3655–3662 (2020).
+  [doi:10.1109/WACV45572.2020.9093435](https://doi.org/10.1109/WACV45572.2020.9093435)
 - Stringer C, Wang T, Michaelos M, Pachitariu M. Cellpose: a generalist algorithm for cellular
   segmentation. *Nat Methods* 18:100–106 (2021). [doi:10.1038/s41592-020-01018-x](https://doi.org/10.1038/s41592-020-01018-x)
 - Pachitariu M, Stringer C. Cellpose 2.0: how to train your own model. *Nat Methods*

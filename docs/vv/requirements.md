@@ -17,6 +17,7 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-SEG-06 | Segmentation | Segmenting a painted region | Segmentation section: Region, Draw…, Drop cells mostly outside the painted area | validation |
 | VV-SEG-07 | Segmentation | Threshold + watershed does each step as specified | Segmentation section, Threshold + watershed tab | verification |
 | VV-SEG-08 | Segmentation | Threshold + watershed finds nuclei in 2D and 3D | Segmentation section, Threshold + watershed tab (3D, and 2D per plane + stitch) | validation |
+| VV-SEG-10 | Segmentation | StarDist finds nuclei in 2D and per plane in 3D | Segmentation section, StarDist tab (2D_versatile_fluo; Z stacks: 2D model per plane, stitched) | validation |
 | VV-SEG-09 | Segmentation | Touching nuclei are split by the watershed | Segmentation section, Threshold + watershed tab: Split touching objects | validation |
 | VV-SEC-01 | Secondary objects | Expand grows objects by the set distance | Secondary objects section: Expand | verification |
 | VV-SEC-02 | Secondary objects | Rings and rims have the set gap and width | Secondary objects section: Ring, Rim | verification |
@@ -33,6 +34,7 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-PROC-06 | Processing | Registration takes the drift out of segmented cell tracks | Processing section: Stack registration + Segmentation (Threshold + watershed) + Measurements | validation |
 | VV-PROC-07 | Processing | Registration keeps intensities | Processing section: Stack registration, Interpolation: Linear | verification |
 | VV-PROC-08 | Processing | A pipeline gives the same result on a server | Processing section: Run on (a server or a connected cluster) | verification |
+| VV-SEC-08 | Secondary objects | Spots found by StarDist | Secondary objects section: Structures inside each object, Method: StarDist | validation |
 | VV-MEAS-01 | Measurements | Object size in µm² / µm³ | Measurements section: area / volume, equivalent diameter | verification |
 | VV-MEAS-02 | Measurements | Object centroids in µm | Measurements section: centroid Z/Y/X (µm), click a row to go to the object | verification |
 | VV-MEAS-03 | Measurements | Intensity statistics per object | Measurements section: <channel> mean / median / min / max / std / sum | validation |
@@ -216,6 +218,21 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - 3D by 2D planes + stitching: F1 at IoU 0.5 >= 0.85
 
 *scenes: `nuclei_2d`, `snr_4`, `nuclei_3d`*
+
+## VV-SEG-10: StarDist finds nuclei in 2D and per plane in 3D
+
+**Requirement.** The StarDist tab shall segment nuclei with StarDist's pretrained fluorescence model in 2D, and in a Z stack plane by plane with the planes stitched.
+
+**Feature.** Segmentation section, StarDist tab (2D_versatile_fluo; Z stacks: 2D model per plane, stitched)
+
+**Method.** Test on nuclei_2d and nuclei_3d with real StarDist on the CPU and the tab's defaults (the model's own probability and overlap thresholds, scale 1, stitch threshold 0.3).
+
+**Acceptance criteria.**
+
+- 2D: F1 at IoU 0.5 >= 0.85 and mean IoU >= 0.7
+- 3D per plane, stitched: F1 at IoU 0.5 >= 0.75
+
+*scenes: `nuclei_2d`, `nuclei_3d`; needs: stardist*
 
 ## VV-SEG-09: Touching nuclei are split by the watershed
 
@@ -453,6 +470,21 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - largest difference between the images == 0
 - records identical
 - positions sent separately and put back in place
+
+## VV-SEC-08: Spots found by StarDist
+
+**Requirement.** Structures inside each object shall find spots with StarDist and give each to the object it lies in.
+
+**Feature.** Secondary objects section: Structures inside each object, Method: StarDist
+
+**Method.** Test on the VV-SEC-05 scenes (4 in 2D, 1 in 3D per plane; SNR 8) with real StarDist (2D_versatile_fluo) on the CPU, shown only the objects as the panel does; scales 1 and 2 (the spots are smaller than the nuclei the model was trained on). Reported per scale.
+
+**Acceptance criteria.**
+
+- mean F1 at IoU 0.5 at the better scale >= 0.7 in 2D and in 3D
+- every spot kept lies in a single object
+
+*needs: stardist*
 
 ## VV-MEAS-01: Object size in µm² / µm³
 
