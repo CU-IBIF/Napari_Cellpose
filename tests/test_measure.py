@@ -103,3 +103,38 @@ def test_count_pieces_is_kept_as_an_alias():
 
     assert _secondary.count_pieces is _secondary.count_inclusions
     assert measure_block(np.ones((3, 3), np.uint8), pieces=True)["inclusions"].tolist() == [1]
+
+
+def test_inclusions_summarised_in_their_objects():
+    from ibif_napari._measure import summarise_inclusions
+
+    cells = pd.DataFrame({"T": [0, 0, 1], "label": [1, 2, 1], "area (µm²)": [100.0, 50.0, 80.0]})
+    inc = pd.DataFrame({"T": [0, 0, 0, 1, 0], "label": [1, 2, 3, 1, 4], "parent": [1, 1, 2, 1, 0],
+                        "area (µm²)": [2.0, 4.0, 5.0, 8.0, 9.0], "GFP mean": [10.0, 20.0, 30.0, 40.0, 99.0],
+                        "GFP sum": [20.0, 80.0, 150.0, 320.0, 99.0]})
+    out = summarise_inclusions(cells, inc, "vesicles")
+    row = out[(out["T"] == 0) & (out["label"] == 1)].iloc[0]
+    assert row["vesicles count"] == 2 and row["vesicles mean area (µm²)"] == 3.0
+    assert row["vesicles median area (µm²)"] == 3.0 and row["vesicles sd area (µm²)"] == pytest.approx(np.sqrt(2))
+    assert row["vesicles total area (µm²)"] == 6.0 and row["vesicles area fraction"] == pytest.approx(0.06)
+    assert row["vesicles GFP mean"] == 15.0 and row["vesicles GFP total"] == 100.0
+    assert out[(out["T"] == 1)]["vesicles count"].tolist() == [1]  # time points kept apart
+    lone = out[(out["T"] == 0) & (out["label"] == 2)].iloc[0]
+    assert lone["vesicles count"] == 1 and np.isnan(lone["vesicles sd area (µm²)"])  # one inclusion: no spread
+    empty = summarise_inclusions(cells.assign(label=[5, 6, 7]), inc, "vesicles")
+    assert list(empty["vesicles count"]) == [0, 0, 0] and list(empty["vesicles total area (µm²)"]) == [0, 0, 0]
+    assert np.isnan(empty["vesicles GFP mean"]).all() and list(empty["vesicles area fraction"]) == [0, 0, 0]
+    again = summarise_inclusions(out, inc, "vesicles")  # no duplicated columns
+    assert list(again.columns) == list(out.columns)
+    with pytest.raises(ValueError, match="no 'parent'"):
+        summarise_inclusions(cells, inc.drop(columns="parent"), "vesicles")
+
+
+def test_parent_is_the_object_holding_most_of_an_inclusion():
+    objects = np.zeros((10, 10), np.uint16)
+    objects[:, :5], objects[:, 5:] = 1, 2
+    inclusions = np.zeros_like(objects)
+    inclusions[2:4, 3:6] = 1  # 4 px in object 1, 2 in object 2
+    inclusions[8, 8] = 2
+    table = measure_block(inclusions, parents=objects)
+    assert list(table["parent"]) == [1, 2]

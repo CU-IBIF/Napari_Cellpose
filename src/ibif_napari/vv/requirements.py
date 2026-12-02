@@ -462,6 +462,18 @@ REQUIREMENTS = [
         needs=["segmentation"], scenes=["nuclei_3d"]),
     # ---- saving --------------------------------------------------------------------------
     Requirement(
+        "VV-MEAS-06", "Measurements", "Inclusions summarised in the objects around them",
+        "For objects holding inclusions, the measurements shall give the number of inclusions, "
+        "their mean, median, sd and total size, the fraction of the object they cover, and per "
+        "channel their mean and total intensity.",
+        "Measurements section: Summarise the inclusions inside each object (<inclusions> count, "
+        "mean / median / sd / total area or volume, fraction, <channel> mean / total)",
+        "Test on the VV-SEC-05 scenes (2D and 3D) with their true spots as the inclusions, against "
+        "a calculation of the same values straight from the arrays.",
+        ["largest relative difference over every object and summary column <= {exact_rel}",
+         "objects with a wrong count: 0"],
+        kind="verification"),
+    Requirement(
         "VV-WS-01", "Saving", "A saved workspace reopens exactly",
         "Saving the workspace and opening it again shall restore every image and labels "
         "layer bit for bit, with its voxel size, offset and the measurement tables.",

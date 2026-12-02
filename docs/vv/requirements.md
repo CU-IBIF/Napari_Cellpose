@@ -40,6 +40,7 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-MEAS-03 | Measurements | Intensity statistics per object | Measurements section: <channel> mean / median / min / max / std / sum | validation |
 | VV-MEAS-04 | Measurements | Time series and joined tables | Measurements section: T column, All objects (one row per label) | validation |
 | VV-MEAS-05 | Measurements | Measurements on segmented nuclei are accurate | Segmentation section + Measurements section | validation |
+| VV-MEAS-06 | Measurements | Inclusions summarised in the objects around them | Measurements section: Summarise the inclusions inside each object (<inclusions> count, mean / median / sd / total area or volume, fraction, <channel> mean / total) | verification |
 | VV-WS-01 | Saving | A saved workspace reopens exactly | Save workspace section: Save workspace / Open workspace | verification |
 | VV-SPA-01 | Spatial hierarchy | Neighbourhoods are drawn around every object and overlap | Cytometry workbench, Neighbourhoods tab: Run, Make a level from this (memberships column) | verification |
 | VV-SPA-02 | Spatial hierarchy | Neighbourhood types and regions recover known tissue structure | Neighbourhoods tab at two levels (cells, then their windows), Make regions… | validation |
@@ -561,6 +562,19 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - median relative mean-intensity error <= 10%
 
 *scenes: `nuclei_3d`; needs: segmentation*
+
+## VV-MEAS-06: Inclusions summarised in the objects around them
+
+**Requirement.** For objects holding inclusions, the measurements shall give the number of inclusions, their mean, median, sd and total size, the fraction of the object they cover, and per channel their mean and total intensity.
+
+**Feature.** Measurements section: Summarise the inclusions inside each object (<inclusions> count, mean / median / sd / total area or volume, fraction, <channel> mean / total)
+
+**Method.** Test on the VV-SEC-05 scenes (2D and 3D) with their true spots as the inclusions, against a calculation of the same values straight from the arrays.
+
+**Acceptance criteria.**
+
+- largest relative difference over every object and summary column <= 1e-09
+- objects with a wrong count: 0
 
 ## VV-WS-01: A saved workspace reopens exactly
 

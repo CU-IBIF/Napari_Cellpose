@@ -117,3 +117,41 @@ def test_renamed_layers_can_still_be_measured(qtbot):
     assert list(measure_layer(v, v.layers["vesicles each"])["parent"]) == [1, 1, 2]
     # Counted by the inclusions layer (the touching pair is two), not by connected pieces.
     assert list(measure_layer(v, v.layers["vesicles"])["inclusions"]) == [2, 1]
+
+
+def test_inclusions_are_summarised_in_the_objects_around_them(qtbot):
+    """Vesicles found in the cytoplasm are summarised in the cells (which hold them) and in
+    the nuclei (which do not); the inclusion layers themselves get no summary."""
+    from napari.components import ViewerModel
+
+    v = ViewerModel()
+    w = MeasureWidget(v)
+    qtbot.addWidget(w)
+    cells = np.zeros((40, 60), np.uint16)
+    cells[2:38, 2:29], cells[2:38, 31:58] = 1, 2
+    nuclei = np.zeros_like(cells)
+    nuclei[15:25, 10:20], nuclei[15:25, 40:50] = 1, 2
+    single = np.zeros(cells.shape, np.uint32)
+    single[4:6, 4:6], single[30:34, 4:8], single[4:7, 34:37] = 1, 2, 3  # 4 + 16 px in cell 1, 9 in cell 2
+    gfp = np.where(single > 0, 100.0, 1.0).astype(np.float32)
+    v.add_image(gfp, name="GFP")
+    v.add_labels(cells, name="cells")
+    v.add_labels(nuclei, name="nuclei")
+    v.add_labels(single, name="vesicles", metadata={"ibif_inclusion_ids": True, "ibif_seeds": "cytoplasm"})
+    assert w.summarise.isChecked()
+    w.check(objects=["cells", "nuclei"], channels=["GFP"])
+    w.measure()
+    qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
+    c = w.tables["cells"].set_index("label")
+    assert list(c["vesicles count"]) == [2, 1]
+    assert c.loc[1, "vesicles mean area (px²)"] == 10 and c.loc[1, "vesicles total area (px²)"] == 20
+    assert c.loc[1, "vesicles area fraction"] == pytest.approx(20 / (36 * 27))
+    assert c.loc[2, "vesicles GFP mean"] == 100 and c.loc[2, "vesicles GFP total"] == 900
+    assert list(w.tables["nuclei"]["vesicles count"]) == [0, 0]
+    assert "cells: vesicles count" in w.tables[COMBINED]
+    assert "Inclusions summarised: vesicles in cells; vesicles in nuclei" in w.status.text()
+    # Off: no summary columns.
+    w.summarise.setChecked(False)
+    w.measure()
+    qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
+    assert "vesicles count" not in w.tables["cells"]
