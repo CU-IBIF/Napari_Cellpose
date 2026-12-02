@@ -138,9 +138,14 @@ def tab(qtbot, monkeypatch):
 
     from ibif_napari._stardist_widget import StarDistWidget
 
+    from ibif_napari import _cellpose
+
     process = FakeProcess()
     monkeypatch.setattr(_stardist, "get_process", lambda: process)
     monkeypatch.setattr(_stardist, "available", lambda: (True, ""))
+    # No background download of the default model (--no-preload): these tests count loads,
+    # and on a computer without the model (CI) it would add one.
+    monkeypatch.setenv(_cellpose.PRELOAD_ENV, "0")
     v = ViewerModel()
     data = np.stack([_blobs(), _blobs()])  # T Z Y X
     v.add_image(data, name="DAPI", scale=(1, 2.0, 0.5, 0.5), metadata={"ibif_axes": "TZYX"})
