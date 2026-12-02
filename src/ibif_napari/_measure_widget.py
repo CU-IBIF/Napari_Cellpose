@@ -8,6 +8,7 @@ from napari.layers import Image, Labels
 from napari.qt.threading import thread_worker
 from qtpy.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt
 from qtpy.QtWidgets import (
+    QCheckBox,
     QAbstractItemView,
     QComboBox,
     QFileDialog,
@@ -79,6 +80,14 @@ class MeasureWidget(QWidget):
         self.objects = self._checklist(lists, "Objects")
         self.channels = self._checklist(lists, "Channels")
         layout.addLayout(lists)
+        self.summarise = QCheckBox("Summarise the inclusions inside each object")
+        self.summarise.setChecked(True)
+        self.summarise.setToolTip(
+            "For objects that hold inclusions (Secondary objects → Structures inside each object), add "
+            "their count, mean / median / sd / total size, the fraction of the object they cover, and "
+            "per channel their mean and total intensity. Works for any objects layer on the same grid "
+            "(e.g. cells, for vesicles found in the cytoplasm)")
+        layout.addWidget(self.summarise)
         self.measure_btn = QPushButton("Measure")
         self.measure_btn.clicked.connect(self.measure)
         layout.addWidget(self.measure_btn)
@@ -180,12 +189,23 @@ class MeasureWidget(QWidget):
             self.status.setText(str(e))
             return
 
+        summarise = self.summarise.isChecked()
+        pairs = [(layer, source) for layer in layers for source in _measure.inclusion_layers(viewer, layer)] \
+            if summarise else []
+        steps = len(layers) + len(pairs)
+
         @thread_worker
         def work():
             tables = {}
             for k, layer in enumerate(layers):
-                yield (k, len(layers))
+                yield (k, steps)
                 tables[layer.name] = _measure.measure_layer(viewer, layer, images)
+            for k, (layer, source) in enumerate(pairs, start=len(layers)):
+                yield (k, steps)
+                # Each inclusion is given to the object of `layer` holding most of it.
+                inclusions = _measure.measure_layer(viewer, source, images, parents_layer=layer)
+                tables[layer.name] = _measure.summarise_inclusions(tables[layer.name], inclusions, source.name)
+            self._summarised = [(layer.name, source.name) for layer, source in pairs]
             return tables
 
         worker = work()
@@ -225,7 +245,10 @@ class MeasureWidget(QWidget):
         self.view.blockSignals(False)
         self._show(self.view.currentText())
         counts = ", ".join(f"{n}: {len(t)}" for n, t in tables.items())
-        self.status.setText(f"Measured {counts} objects.")
+        summarised = getattr(self, "_summarised", [])
+        extra = "" if not summarised else " Inclusions summarised: " + "; ".join(
+            f"{source} in {layer}" for layer, source in summarised) + "."
+        self.status.setText(f"Measured {counts} objects.{extra}")
         self._enable_saving()
 
     def set_tables(self, tables):

@@ -935,6 +935,46 @@ def _reg_series(scene, model="translation", reference="first", smooth=0.0):
     return R.register_frames(scene.frames, model, reference, spacing=spacing, smooth=smooth)
 
 
+@check("VV-MEAS-06")
+def _inclusion_summary(ctx, res):
+    from .. import _measure
+
+    worst, wrong, n_obj = 0.0, 0, 0
+    for ndim, seeds in INCLUSION_SCENES.items():
+        for seed in seeds[:2]:
+            sc = synth.inclusion_scene(ndim, seed)
+            sp = np.asarray(sc.spacing)
+            voxel = float(np.prod(sp))
+            image = sc.image.astype(np.float64)
+            cells = _measure.measure_block(sc.cells, {"img": image}, sc.spacing)
+            spots = _measure.measure_block(sc.spots, {"img": image}, sc.spacing, parents=sc.cells)
+            out = _measure.summarise_inclusions(cells, spots, "spots").set_index("label")
+            kind = "volume" if ndim == 3 else "area"
+            unit = "(µm³)" if ndim == 3 else "(µm²)"
+            for cell in range(1, int(sc.cells.max()) + 1):
+                n_obj += 1
+                mine = [s for s, p in sc.parent.items() if p == cell and (sc.spots == s).any()]
+                wrong += int(out.loc[cell, "spots count"] != len(mine))
+                if not mine:
+                    continue
+                sizes = np.array([(sc.spots == s).sum() * voxel for s in mine])
+                means = np.array([image[sc.spots == s].mean() for s in mine])
+                sums = np.array([image[sc.spots == s].sum() for s in mine])
+                expected = {f"spots mean {kind} {unit}": sizes.mean(), f"spots median {kind} {unit}": np.median(sizes),
+                            f"spots total {kind} {unit}": sizes.sum(),
+                            f"spots {kind} fraction": sizes.sum() / ((sc.cells == cell).sum() * voxel),
+                            "spots img mean": means.mean(), "spots img total": sums.sum()}
+                if len(mine) > 1:
+                    expected[f"spots sd {kind} {unit}"] = sizes.std(ddof=1)
+                for col, value in expected.items():
+                    worst = max(worst, abs(out.loc[cell, col] - value) / max(abs(value), 1e-12))
+    res.check("largest relative difference", worst, "<=", ctx.limits["exact_rel"])
+    res.check("objects with a wrong count", wrong, "==", 0, "{:.0f}")
+    res.metrics = {"objects": n_obj, "largest relative difference": worst}
+    res.evidence.append(f"{n_obj} cells of 4 synthetic scenes (2D and 3D): the inclusion summaries match a direct "
+                        f"calculation from the arrays (largest relative difference {worst:.1e}); every count is right.")
+
+
 @check("VV-PROC-01")
 def _pipeline_order(ctx, res):
     from .._processing import Pipeline, Stack

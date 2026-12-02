@@ -836,7 +836,14 @@ row. Click a column header to sort; click a row to go to that object.*
 
 1. Tick the **Objects** layers to measure (for example nuclei, cells and cytoplasm) and the
    **Channels**.
-2. Click **Measure**. Every time point and position of the labels layers is measured. Tables
+2. Click **Measure**. Every time point and position of the labels layers is measured. With
+   **Summarise the inclusions inside each object** ticked (the default), every objects layer
+   also gets summary columns of the inclusions inside its objects (count, size, the fraction
+   they cover, intensities; see the table below), from each layer of inclusions numbered one
+   by one (*… inclusions*, made by Secondary objects → Structures inside each object) on the
+   same pixel grid, ticked or not. An inclusion counts for the object that holds most of it, so
+   vesicles found in the cytoplasm are summarised in the cells (and nuclei, cytoplasm…) too, and
+   the summaries join the **All objects** table and Cytometry like any other measurement. Tables
    are named after the layers when they are measured: after renaming a layer, measure again to
    have its new name in the tables, and in Cytometry choose the new table with **Use these
    objects**.
@@ -859,6 +866,10 @@ For each object (and time point / position) the table has:
 | `<channel> sum` | Integrated intensity (sum over the object's voxels) |
 | `parent` | Layers of inclusions numbered one by one (*… inclusions*) only: the number of the object each inclusion is in |
 | `inclusions` | Layers from **Structures inside each object** only: the number of separate inclusions (e.g. vesicles) that make up the object. Called `pieces` before version 0.33; older workspaces are renamed when they open |
+| `<inclusions> count` | With **Summarise the inclusions inside each object**: how many inclusions of the layer `<inclusions>` (e.g. *vesicles*) lie in the object; 0 when none |
+| `<inclusions> mean / median / sd / total area (µm²)` (volume in 3D) | The size of those inclusions: average, median, spread (needs two or more) and total |
+| `<inclusions> area fraction` (volume in 3D) | The share of the object they cover: their total size divided by the object's |
+| `<inclusions> <channel> mean`, `<inclusions> <channel> total` | Per channel: the average of their mean intensities, and their integrated intensity (the sum of their sums) |
 
 **Interpreting intensities.** Intensity measurements are only as good as the acquisition
 (Waters 2009):
