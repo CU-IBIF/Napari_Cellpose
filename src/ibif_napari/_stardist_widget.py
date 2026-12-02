@@ -24,6 +24,7 @@ from ._classic_widget import _crop_translate, _float_spin, _index_tag
 from ._process import Cancelled
 from ._region import add_region_layer, keep_inside, painted_mask, region_crop
 from ._util import current_volume, layer_axes
+from ._util import on_rename
 
 MODE_PLANES = "2D model per plane, stitched"
 MODE_3D = "True 3D (3D model)"
@@ -144,6 +145,7 @@ class StarDistWidget(QWidget):
         for ev in (self.viewer.layers.events.inserted, self.viewer.layers.events.removed,
                    self.viewer.layers.events.reordered):
             ev.connect(self._refresh_layers)
+        on_rename(self.viewer, lambda: self._refresh_layers())  # names in the lists follow renamed layers
         self._refresh_layers()
         self.available, why = _stardist.available()
         self._download_worker = None

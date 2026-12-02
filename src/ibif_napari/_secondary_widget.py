@@ -23,6 +23,7 @@ from qtpy.QtWidgets import (
 from . import _secondary
 from ._process import Cancelled
 from ._util import aligned_image, spatial_ndim  # noqa: F401  (aligned_image is re-exported)
+from ._util import on_rename
 
 EXPAND = "Expand (dilate)"
 RING = "Ring around each object"
@@ -235,6 +236,7 @@ class SecondaryWidget(QWidget):
         for ev in (self.viewer.layers.events.inserted, self.viewer.layers.events.removed,
                    self.viewer.layers.events.reordered):
             ev.connect(self._refresh)
+        on_rename(self.viewer, lambda: self._refresh())  # names in the lists follow renamed layers
         self._refresh()
 
     # ---- choices --------------------------------------------------------------------------

@@ -806,8 +806,10 @@ Two layers are made, named after the objects and what was found:
   Measurements table has one row per inclusion, with a `parent` column: the number of the
   object it is in. It is not joined into **All objects**, whose rows are matched by number.
 
-Rename them in the layer list if you like (for example *vesicles*). The count uses the second
-layer while it keeps its name; renamed, the count falls back to connected pieces.
+Rename them in the layer list if you like (for example *vesicles*): the panels' lists and the
+links between the layers follow the new names, so the counts and the `parent` column stay
+right. (Before version 0.38.4 a renamed layer stayed under its old name in the Measurements
+list and could not be measured; update, or measure before renaming.)
 
 > **Check the result.** Show the structures over their channel. If noise is found, raise
 > **Threshold ×**, **Smoothing** or **Smallest inclusion**; if structures are missed, lower
@@ -834,7 +836,10 @@ row. Click a column header to sort; click a row to go to that object.*
 
 1. Tick the **Objects** layers to measure (for example nuclei, cells and cytoplasm) and the
    **Channels**.
-2. Click **Measure**. Every time point and position of the labels layers is measured.
+2. Click **Measure**. Every time point and position of the labels layers is measured. Tables
+   are named after the layers when they are measured: after renaming a layer, measure again to
+   have its new name in the tables, and in Cytometry choose the new table with **Use these
+   objects**.
 3. **Show** chooses the table: one per objects layer, plus **All objects (one row per
    label)**, which joins objects with the same number into one row. Its columns are
    prefixed with the layer name, for example `nuclei: DAPI mean`.
@@ -1533,6 +1538,7 @@ ibif-napari-vv all vv --backend classic
 | Spots by **Cellpose** take very long | Try **Cellpose scaling: No rescaling** (check it still finds your spots), keep **Cellpose in 3D** on *2D per plane, stitched*, use a GPU or the facility server, or process the current time point first. The status line gives the size Cellpose works on: small spots are enlarged until they are about 30 pixels across. |
 | The **StarDist** tab or Method is greyed out | StarDist is not installed: `pip install "ibif-napari[stardist]"`, then restart. |
 | StarDist fails on Windows with *WinError 1314: A required privilege is not held by the client* | Fixed in 0.38.3: update IBIF napari. (StarDist's downloader links the model folder, which Windows allows only with administrator rights or Developer Mode; the model is used from its unpacked folder instead.) With an older version, choose the folder `…\.keras\models\StarDist2D\2D_versatile_fluo\2D_versatile_fluo_extracted` with **Browse…**. |
+| A renamed layer is missing from Measurements (or cannot be measured) | Fixed in 0.38.4: update. With an older version, measure before renaming, or reopen the section. |
 | StarDist says *ready on CPU* although the computer has a GPU | On Windows TensorFlow cannot use the GPU (use WSL2); on Linux install `tensorflow[and-cuda]` ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). |
 | StarDist fails while *Loading StarDist model* (no internet, proxy, firewall) | Run `ibif-napari --download-stardist-models` where the internet can be reached, or download the model's zip by hand, unzip it and choose the folder with **Browse…** ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). |
 | StarDist refuses the model ("a 2D model", "a 3D model") | Per plane needs a 2D model; True 3D needs a 3D model folder. There is no general pretrained 3D model. |

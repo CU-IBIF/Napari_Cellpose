@@ -78,3 +78,42 @@ def test_inclusions_numbered_one_by_one_are_not_joined(qtbot):
     assert list(combined.dropna(subset=["spots: inclusions"])["spots: inclusions"]) == [2, 2]
     per = w.tables["spots inclusions"]
     assert list(per["parent"]) == [1, 1, 1, 1] and list(per["label"]) == [1, 2, 1, 2]
+
+
+def test_renamed_layers_can_still_be_measured(qtbot):
+    """Renaming layers (e.g. 'DAPI stardist' to 'nuclei') updates the panels' lists and the
+    links between layers, so they can still be ticked and measured, with their parent and
+    inclusion counts."""
+    from napari.components import ViewerModel
+
+    from ibif_napari._measure import measure_layer
+
+    v = ViewerModel()
+    w = MeasureWidget(v)
+    qtbot.addWidget(w)
+    nuclei = np.zeros((40, 40), np.uint16)
+    nuclei[5:20, 5:20], nuclei[22:38, 22:38] = 1, 2
+    spots = np.zeros_like(nuclei)
+    single = np.zeros(nuclei.shape, np.uint32)
+    for k, (y, x, parent) in enumerate(((8, 8, 1), (9, 10, 1), (30, 30, 2)), start=1):
+        spots[y:y + 2, x:x + 2], single[y:y + 2, x:x + 2] = parent, k  # two touching spots in nucleus 1
+    v.add_image(np.random.rand(40, 40).astype(np.float32), name="GFP")
+    v.add_labels(nuclei, name="DAPI stardist")
+    v.add_labels(single, name="DAPI stardist spots inclusions",
+                 metadata={"ibif_inclusion_ids": True, "ibif_seeds": "DAPI stardist"})
+    v.add_labels(spots, name="DAPI stardist spots", metadata={
+        "ibif_inclusions": True, "ibif_inclusion_layer": "DAPI stardist spots inclusions",
+        "ibif_seeds": "DAPI stardist"})
+    v.layers["DAPI stardist"].name = "nuclei"
+    v.layers["DAPI stardist spots inclusions"].name = "vesicles each"
+    v.layers["DAPI stardist spots"].name = "vesicles"
+    assert [w.objects.item(i).text() for i in range(w.objects.count())] == ["nuclei", "vesicles each", "vesicles"]
+    assert v.layers["vesicles"].metadata["ibif_inclusion_layer"] == "vesicles each"
+    assert v.layers["vesicles each"].metadata["ibif_seeds"] == "nuclei"
+    w.check(objects=["nuclei", "vesicles", "vesicles each"], channels=["GFP"])
+    w.measure()
+    qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
+    assert w.status.text().startswith("Measured nuclei: 2, vesicles each: 3, vesicles: 2")
+    assert list(measure_layer(v, v.layers["vesicles each"])["parent"]) == [1, 1, 2]
+    # Counted by the inclusions layer (the touching pair is two), not by connected pieces.
+    assert list(measure_layer(v, v.layers["vesicles"])["inclusions"]) == [2, 1]
