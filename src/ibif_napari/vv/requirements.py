@@ -46,6 +46,11 @@ LIMITS = {
     # Spots found by Cellpose (default built-in model, CPU): a draft, to be set from the
     # first runs as the other limits were
     "cp_spot_f1": 0.80,  # mean F1 at IoU 0.5, 2D and 3D
+    # StarDist (2D_versatile_fluo, CPU). First run: nuclei_2d F1 1.00, mean IoU 0.90;
+    # nuclei_3d per plane F1 1.00; spots F1 1.00 (2D) and 0.78 (3D) at the better scale (2)
+    "sd2d_f1": 0.90, "sd2d_iou": 0.80,  # nuclei_2d
+    "sd3d_f1": 0.90,  # nuclei_3d, per plane and stitched
+    "sd_spot_f1": 0.70,  # inclusion scenes (3D: one scene, 0.78)
     # Stack registration (synthetic moving samples; residual = RMS distance, in pixels,
     # between what a registered frame and the reference read at each pixel). Seeds 0-3
     # measure 0.03 (SNR 8), 0.09 (SNR 4), 0.05 (3D), 0.06 (rigid); along Z 0.14 per plane.
@@ -210,6 +215,16 @@ REQUIREMENTS = [
          "3D by 2D planes + stitching: F1 at IoU 0.5 >= {classic3d_f1}"],
         scenes=["nuclei_2d", "snr_4", "nuclei_3d"]),
     Requirement(
+        "VV-SEG-10", "Segmentation", "StarDist finds nuclei in 2D and per plane in 3D",
+        "The StarDist tab shall segment nuclei with StarDist's pretrained fluorescence model in 2D, "
+        "and in a Z stack plane by plane with the planes stitched.",
+        "Segmentation section, StarDist tab (2D_versatile_fluo; Z stacks: 2D model per plane, stitched)",
+        "Test on nuclei_2d and nuclei_3d with real StarDist on the CPU and the tab's defaults "
+        "(the model's own probability and overlap thresholds, scale 1, stitch threshold 0.3).",
+        ["2D: F1 at IoU 0.5 >= {sd2d_f1} and mean IoU >= {sd2d_iou}",
+         "3D per plane, stitched: F1 at IoU 0.5 >= {sd3d_f1}"],
+        needs=["stardist"], scenes=["nuclei_2d", "nuclei_3d"]),
+    Requirement(
         "VV-SEG-09", "Segmentation", "Touching nuclei are split by the watershed",
         "Nuclei that touch shall be separated by the watershed rather than merged as one "
         "connected component.",
@@ -309,8 +324,9 @@ REQUIREMENTS = [
         "Secondary objects section: Structures inside each object, Find: Spots, Method: Cellpose",
         "Test on the VV-SEC-05 scenes (4 in 2D, 1 in 3D; SNR 8) with real Cellpose on the CPU, the "
         "panel's settings (spot diameter 0.9 µm, probability threshold 0, at most 50 % outside the "
-        "object, Cellpose shown only the objects, 3D per plane and stitched). Intensity + watershed "
-        "on the same scenes is shown for comparison.",
+        "object, Cellpose shown only the objects, 3D per plane and stitched, enlarged to the spot "
+        "diameter). Intensity + watershed, and Cellpose without rescaling, on the same scenes are "
+        "shown for comparison.",
         ["mean F1 at IoU 0.5 >= {cp_spot_f1} in 2D and in 3D",
          "every spot kept lies in a single object"],
         needs=["cellpose"]),
@@ -450,6 +466,17 @@ REQUIREMENTS = [
          "PyTorch is installed)"],
         kind="verification"),
     Requirement(
+        "VV-SEC-08", "Secondary objects", "Spots found by StarDist",
+        "Structures inside each object shall find spots with StarDist and give each to the object "
+        "it lies in.",
+        "Secondary objects section: Structures inside each object, Method: StarDist",
+        "Test on the VV-SEC-05 scenes (4 in 2D, 1 in 3D per plane; SNR 8) with real StarDist "
+        "(2D_versatile_fluo) on the CPU, shown only the objects as the panel does; scales 1 and 2 "
+        "(the spots are smaller than the nuclei the model was trained on). Reported per scale.",
+        ["mean F1 at IoU 0.5 at the better scale >= {sd_spot_f1} in 2D and in 3D",
+         "every spot kept lies in a single object"],
+        needs=["stardist"]),
+    Requirement(
         "VV-MEAS-01", "Measurements", "Object size in µm² / µm³",
         "The measured area or volume shall equal the voxel count times the voxel size, and "
         "agree with the true shape's analytic size.",
@@ -495,6 +522,18 @@ REQUIREMENTS = [
          "median relative mean-intensity error <= {e2e_mean_rel:.0%}"],
         needs=["segmentation"], scenes=["nuclei_3d"]),
     # ---- saving --------------------------------------------------------------------------
+    Requirement(
+        "VV-MEAS-06", "Measurements", "Inclusions summarised in the objects around them",
+        "For objects holding inclusions, the measurements shall give the number of inclusions, "
+        "their mean, median, sd and total size, the fraction of the object they cover, and per "
+        "channel their mean and total intensity.",
+        "Measurements section: Summarise the inclusions inside each object (<inclusions> count, "
+        "mean / median / sd / total area or volume, fraction, <channel> mean / total)",
+        "Test on the VV-SEC-05 scenes (2D and 3D) with their true spots as the inclusions, against "
+        "a calculation of the same values straight from the arrays.",
+        ["largest relative difference over every object and summary column <= {exact_rel}",
+         "objects with a wrong count: 0"],
+        kind="verification"),
     Requirement(
         "VV-WS-01", "Saving", "A saved workspace reopens exactly",
         "Saving the workspace and opening it again shall restore every image and labels "

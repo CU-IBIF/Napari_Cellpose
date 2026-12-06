@@ -27,6 +27,7 @@ from . import _filaments
 from ._cellpose_widget import WHOLE_IMAGE, _crop_translate, _float_spin, _index_tag
 from ._region import add_region_layer, region_crop
 from ._util import current_data_index, current_volume, layer_axes
+from ._util import on_rename
 
 CLICK_SIZE, POINT_SIZE = 5, 6  # pixels
 POINT_COLORS = {"root": "yellow", "branch": "magenta", "terminal": "cyan"}
@@ -167,6 +168,7 @@ class FilamentWidget(QWidget):
         self.z_first.valueChanged.connect(self._sync_region_ranges)
         self.z_last.valueChanged.connect(self._sync_region_ranges)
         self.viewer.layers.events.inserted.connect(self._refresh_layers)
+        on_rename(self.viewer, lambda: self._refresh_layers())  # names in the lists follow renamed layers
         self.viewer.layers.events.removed.connect(self._refresh_layers)
         self.viewer.layers.events.reordered.connect(self._refresh_layers)
         self._refresh_layers()

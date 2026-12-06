@@ -25,6 +25,7 @@ section.
 6. [Configuration: moving through time, positions and Z](#6-configuration-moving-through-time-positions-and-z)
    - [6.1 Processing: correcting the image before segmenting](#61-processing-correcting-the-image-before-segmenting)
 7. [Segmentation: Cellpose, or threshold + watershed](#7-segmentation-cellpose-or-threshold--watershed)
+   - [7.7 StarDist: star-convex nuclei in 2D and 3D](#77-stardist-star-convex-nuclei-in-2d-and-3d)
 8. [Secondary objects: cells, cytoplasm, rings, rims and inclusions](#8-secondary-objects-cells-cytoplasm-rings-rims-and-inclusions)
 9. [Measurements](#9-measurements)
 10. [Cytometry: gating, phenotypes and clustering](#10-cytometry-gating-phenotypes-and-clustering)
@@ -63,8 +64,8 @@ flowchart LR
 |---|---|---|
 | Configuration | Move through time points, stage positions and Z; turn channels on and off; 2D/3D view | — |
 | Processing | Correct the image before segmenting it: an ordered pipeline of steps | Stack registration (translation, rigid, affine, non-rigid; after IMART); deconvolution (Richardson–Lucy, or Wiener–Butterworth after Guo et al. 2020) with a computed PSF; illumination correction coming soon |
-| Segmentation | Find each nucleus or cell and give it a number | [Cellpose](https://www.cellpose.org) deep-learning segmentation, or a classical threshold + watershed (no GPU needed) |
-| Secondary objects | Build whole cells, cytoplasm, rings or rims from the first objects, and find inclusions (vesicles, puncta, nucleoli) inside them | Distance transforms, seeded watershed; spots by intensity + watershed or Cellpose |
+| Segmentation | Find each nucleus or cell and give it a number | [Cellpose](https://www.cellpose.org) or StarDist deep-learning segmentation, or a classical threshold + watershed (no GPU needed) |
+| Secondary objects | Build whole cells, cytoplasm, rings or rims from the first objects, and find inclusions (vesicles, puncta, nucleoli) inside them | Distance transforms, seeded watershed; inclusions by intensity + watershed, Cellpose or StarDist |
 | Measurements | Measure every object: size, position and intensity in every channel | Per-object statistics |
 | Cytometry | Classify objects into cell types by gating, clustering or a trained model; describe their surroundings and neighbourhoods; follow lineages | VTEA's methods: gating, UMAP / t-SNE / PCA, Leiden / Louvain / k-means, spatial features, neighbourhoods, deep-learning classification, Slingshot / tradeSeq trajectories |
 | Filament tracing | Trace and measure branched filaments (neurons, microtubules) | Multi-scale Hessian "tubeness", skeletonization |
@@ -126,6 +127,10 @@ conda activate ibif-napari
 pip install "git+https://github.com/CU-IBIF/Napari_Cellpose"
 ibif-napari --download-models     # fetch the Cellpose weights once (about 1.2 GB)
 ```
+
+For the optional **StarDist** tab, also run `pip install "ibif-napari[stardist]"` before
+`ibif-napari --download-models`, which then fetches StarDist's default model too
+([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)).
 
 **NVIDIA GPU (optional, strongly recommended for 3D).** On Windows and Linux, `pip` installs
 a version of PyTorch from PyPI that may not use your GPU. Install the CUDA build of PyTorch
@@ -406,7 +411,7 @@ file holds.
 
 ## 7. Segmentation: Cellpose, or threshold + watershed
 
-The **Segmentation** section has two tabs:
+The **Segmentation** section has three tabs:
 
 - **Cellpose**: deep-learning segmentation, on this computer or on a GPU server or cluster
   (sections 7.1 to 7.5). The best choice for most cells and nuclei.
@@ -414,8 +419,11 @@ The **Segmentation** section has two tabs:
   or server needed ([section 7.6](#76-threshold--watershed-segmentation-without-a-gpu)). Use it to
   test a workflow when no GPU can be reached, for bright and fairly separated objects such
   as nuclei or beads, or to compare with Cellpose.
+- **StarDist**: deep-learning segmentation of star-convex (roughly round) objects such as
+  nuclei, with StarDist's pretrained 2D models per plane or your own 3D model
+  ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). An optional install.
 
-Both make a labels layer that the other sections (Secondary objects, Measurements,
+All three make a labels layer that the other sections (Secondary objects, Measurements,
 Cytometry) use in the same way.
 
 ### 7.1 What Cellpose is
@@ -586,6 +594,103 @@ Secondary objects. In the V&V suite this tab finds every separated nucleus in 2D
 (F1 1.00), and splits touching nuclei that connected components merge (F1 0.97 against
 0.71 in 2D) ([section 15](#15-can-i-trust-the-numbers-verification-and-validation)).
 
+### 7.7 StarDist: star-convex nuclei in 2D and 3D
+
+StarDist (Schmidt et al. 2018; Weigert et al. 2020) describes each object by its distance to
+the edge along a set of rays from its centre, a *star-convex* shape. It suits round and
+oval objects such as nuclei, and separates touching ones well. It needs TensorFlow, which is
+large, so it is an optional install:
+
+```bash
+pip install "ibif-napari[stardist]"     # or: pip install stardist tensorflow
+ibif-napari --download-models           # Cellpose's model and, with StarDist, 2D_versatile_fluo
+```
+
+Without it, the tab says so and its **Run** button is off.
+
+**Getting the models.** With StarDist installed, its default model (2D_versatile_fluo, about
+10 MB) is downloaded too: by `ibif-napari --download-models`, and otherwise in the background
+when IBIF napari starts, if it is not on the computer yet (the StarDist tab's status line says
+so; `ibif-napari --no-preload` turns this off). The other pretrained models download by
+themselves the first time you use them (the status line says *Loading StarDist model…*), from
+StarDist's model releases on GitHub. They are kept in Keras's model folder, `~/.keras/models/StarDist2D/<model>`
+(`StarDist3D` for 3D; on Windows `C:\Users\<you>\.keras\models`, or under `KERAS_HOME` if
+that is set), so each is downloaded once. To fetch them in advance, for example before working
+offline or on a computer whose network is restricted:
+
+```bash
+ibif-napari --download-stardist-models                      # 2D_versatile_fluo (the default)
+ibif-napari --download-stardist-models 2D_versatile_he      # one or more by name
+ibif-napari --download-stardist-models all                  # every pretrained model
+```
+
+Each prints where the model was saved. **If the download is blocked** (a firewall or proxy,
+or no internet), download the model by hand on another computer and use it as a model
+folder:
+
+1. Download the zip of the model you need:
+   - 2D_versatile_fluo: <https://github.com/stardist/stardist-models/releases/download/v0.1/python_2D_versatile_fluo.zip>
+   - 2D_versatile_he: <https://github.com/stardist/stardist-models/releases/download/v0.1/python_2D_versatile_he.zip>
+   - 2D_paper_dsb2018: <https://github.com/stardist/stardist-models/releases/download/v0.1/python_2D_paper_dsb2018.zip>
+   - 3D_demo: <https://github.com/stardist/stardist-models/releases/download/v0.1/python_3D_demo.zip>
+2. Unzip it into a folder of its own, for example `Documents/stardist/2D_versatile_fluo`. The
+   folder must hold `config.json` and `weights_best.h5` (and usually `thresholds.json`, the
+   model's optimised thresholds).
+3. In the StarDist tab (or Secondary objects, **StarDist model**), click **Browse…** and choose
+   that folder; or type its path under **Model**.
+
+A facility can put such folders on a shared drive, or copy a whole `~/.keras/models` folder
+from a computer that has downloaded them.
+
+**GPU.** StarDist runs on TensorFlow, which uses an NVIDIA GPU by itself when it can, and the
+CPU otherwise. After a model loads, the tab's status line says which (*Model '…' ready on GPU
+(…)* or *on CPU*), and so does the result of each run. To use a GPU:
+
+- **Linux** with an NVIDIA GPU: `pip install "tensorflow[and-cuda]"` in the same environment,
+  then restart.
+- **Windows**: TensorFlow has not supported GPUs on Windows itself since version 2.10, so
+  StarDist runs on the CPU there. For a GPU, run IBIF napari under WSL2 (Windows Subsystem for
+  Linux) and install as on Linux. Cellpose, which uses PyTorch, does use an NVIDIA GPU on
+  Windows ([section 3](#3-installing-and-starting)).
+- **Apple Silicon Macs**: TensorFlow uses the CPU; Apple's `tensorflow-metal` plugin may add the
+  GPU, but it has not been tested with IBIF napari.
+
+StarDist's 2D models are fast on a CPU for nuclei in a field of view; a GPU matters for large
+stacks, many time points, and true 3D.
+
+**3D models.** There is no general pretrained 3D model (3D_demo is trained on synthetic
+data). To segment in true 3D, either train a StarDist 3D model on a few annotated stacks of
+your own (StarDist's documentation and example notebooks show how; training needs a GPU to be
+practical) and choose the model folder it saves (`models/<name>`, with `config.json` and
+`weights_best.h5`), or use a 3D StarDist model shared by a colleague or published with a
+paper, in the same form. Models in other formats (for example other frameworks in the
+BioImage Model Zoo) cannot be used here; a folder without trained weights is refused. StarDist runs on this computer, in
+a process of its own, so **Cancel** stops it at once.
+
+- **Model**: a pretrained model, or a model folder (**Browse…**: a folder with `config.json`
+  and the trained weights, as StarDist saves after training; 2D or 3D).
+  - **2D_versatile_fluo**: fluorescent nuclei. The usual choice.
+  - **2D_versatile_he**: nuclei in H&E-stained brightfield images.
+  - **2D_paper_dsb2018**: nuclei, the model of the StarDist paper.
+  - **3D_demo**: StarDist's only pretrained 3D model, trained on synthetic data. A
+    demonstration, not for real images.
+- **Z stacks**: **2D model per plane, stitched** segments every plane with a 2D model and gives
+  objects on neighbouring planes that overlap by at least the **Stitch threshold** (IoU) one
+  number, as Cellpose's 2D mode does. **True 3D (3D model)** needs a 3D model folder, trained
+  on images like yours; the voxel size is used, and Z is rescaled when your stack's anisotropy
+  differs from the one the model was trained on.
+- **Probability** and **Overlap**: the object probability and overlap (non-maximum
+  suppression) thresholds; *model's* uses the values optimised when the model was trained.
+  Raise Probability if noise is found; raise Overlap to keep more touching objects apart.
+- **Scale**: resizes the image first: above 1 for objects smaller than those the model was
+  trained on, below 1 for larger ones.
+- **Min size**, **Run on**, **Region**, **Z planes** and **Drop objects mostly outside the
+  painted area** work as in the other tabs.
+
+There is no general pretrained 3D model: for true 3D, train StarDist on your own stacks (see
+the StarDist documentation) or use a 3D model shared for StarDist, and choose its folder. The
+V&V suite checks the 2D model on synthetic nuclei, in 2D and per plane in 3D (VV-SEG-10).
+
 ---
 
 ## 8. Secondary objects: cells, cytoplasm, rings, rims and inclusions
@@ -675,10 +780,19 @@ Its settings:
     about **Size** wide. With Z steps at least twice the pixel size it works plane by plane.
   - **Regions (organelles, any brighter area)**: the smoothed intensity is thresholded as it
     is, for structures larger than spots, such as membranous organelles.
-- **Method** (Spots only):
+- **Method** (Spots and Regions):
   - **Intensity + watershed** (the default): the background subtraction, threshold and
     watershed described here, on this computer's CPU.
-  - **Cellpose**: Cellpose finds the spots, with the model and on the computer set in
+  - **StarDist** (Spots and Regions; needs the optional install, section 7.7): StarDist finds
+    round structures such as nucleoli, lipid droplets or larger vesicles. As for Cellpose, it
+    is shown only the objects (cut out with a margin of the **Object diameter**, the rest set to
+    background), and each structure goes to the object that holds most of it. Choose the
+    **StarDist model** (pretrained, or a folder of a model trained on your structures, which
+    gives the best results), **StarDist probability** and **StarDist scale** (above 1 for
+    structures smaller than the model's training objects: 2D_versatile_fluo was trained on
+    nuclei; in the V&V suite, spots about 9 pixels across were found best at a scale of 2).
+    **StarDist in 3D**: per plane and stitched, or true 3D with a 3D model.
+  - **Cellpose** (Spots only): Cellpose finds the spots, with the model and on the computer set in
     **Segmentation → Cellpose** (this computer, a facility server or a cluster; the line
     **Cellpose** says which). **Spot diameter** is the typical spot diameter;
     **Probability threshold** lower finds more (dimmer) spots. Cellpose is shown only the
@@ -690,8 +804,12 @@ Its settings:
     **True 3D**. Cellpose enlarges the image until objects are about 30 pixels across, so
     spots a few pixels wide make it work on an image many times larger than for nuclei; true
     3D also stretches Z by the anisotropy and runs along all three axes, which for spots can
-    take a hundred times longer than per plane. The status line says how many million voxels
-    Cellpose will work on before it starts. The threshold, smoothing and split settings
+    take a hundred times longer than per plane. **Cellpose scaling**: **Enlarge to the spot
+    diameter** (the default) enlarges the image by 30 ÷ (spot diameter in pixels), for example
+    6× for 1 µm spots at 0.2 µm pixels; **No rescaling (faster)** runs Cellpose at the image's
+    own size, as the Segmentation tab does with an automatic diameter, which is many times
+    faster but may miss spots much smaller than 30 pixels: compare the two on a few cells.
+    The status line says how many million voxels Cellpose will work on before it starts. The threshold, smoothing and split settings
     do not apply. The option is greyed out, with the reason in its tooltip, when Cellpose
     cannot run (not installed here and no server chosen, or a cluster not connected).
     **Make objects** becomes **Cancel** while Cellpose runs. Cellpose's built-in models
@@ -730,8 +848,10 @@ Two layers are made, named after the objects and what was found:
   Measurements table has one row per inclusion, with a `parent` column: the number of the
   object it is in. It is not joined into **All objects**, whose rows are matched by number.
 
-Rename them in the layer list if you like (for example *vesicles*). The count uses the second
-layer while it keeps its name; renamed, the count falls back to connected pieces.
+Rename them in the layer list if you like (for example *vesicles*): the panels' lists and the
+links between the layers follow the new names, so the counts and the `parent` column stay
+right. (Before version 0.38.4 a renamed layer stayed under its old name in the Measurements
+list and could not be measured; update, or measure before renaming.)
 
 > **Check the result.** Show the structures over their channel. If noise is found, raise
 > **Threshold ×**, **Smoothing** or **Smallest inclusion**; if structures are missed, lower
@@ -758,7 +878,17 @@ row. Click a column header to sort; click a row to go to that object.*
 
 1. Tick the **Objects** layers to measure (for example nuclei, cells and cytoplasm) and the
    **Channels**.
-2. Click **Measure**. Every time point and position of the labels layers is measured.
+2. Click **Measure**. Every time point and position of the labels layers is measured. With
+   **Summarise the inclusions inside each object** ticked (the default), every objects layer
+   also gets summary columns of the inclusions inside its objects (count, size, the fraction
+   they cover, intensities; see the table below), from each layer of inclusions numbered one
+   by one (*… inclusions*, made by Secondary objects → Structures inside each object) on the
+   same pixel grid, ticked or not. An inclusion counts for the object that holds most of it, so
+   vesicles found in the cytoplasm are summarised in the cells (and nuclei, cytoplasm…) too, and
+   the summaries join the **All objects** table and Cytometry like any other measurement. Tables
+   are named after the layers when they are measured: after renaming a layer, measure again to
+   have its new name in the tables, and in Cytometry choose the new table with **Use these
+   objects**.
 3. **Show** chooses the table: one per objects layer, plus **All objects (one row per
    label)**, which joins objects with the same number into one row. Its columns are
    prefixed with the layer name, for example `nuclei: DAPI mean`.
@@ -778,6 +908,10 @@ For each object (and time point / position) the table has:
 | `<channel> sum` | Integrated intensity (sum over the object's voxels) |
 | `parent` | Layers of inclusions numbered one by one (*… inclusions*) only: the number of the object each inclusion is in |
 | `inclusions` | Layers from **Structures inside each object** only: the number of separate inclusions (e.g. vesicles) that make up the object. Called `pieces` before version 0.33; older workspaces are renamed when they open |
+| `<inclusions> count` | With **Summarise the inclusions inside each object**: how many inclusions of the layer `<inclusions>` (e.g. *vesicles*) lie in the object; 0 when none |
+| `<inclusions> mean / median / sd / total area (µm²)` (volume in 3D) | The size of those inclusions: average, median, spread (needs two or more) and total |
+| `<inclusions> area fraction` (volume in 3D) | The share of the object they cover: their total size divided by the object's |
+| `<inclusions> <channel> mean`, `<inclusions> <channel> total` | Per channel: the average of their mean intensities, and their integrated intensity (the sum of their sums) |
 
 **Interpreting intensities.** Intensity measurements are only as good as the acquisition
 (Waters 2009):
@@ -1454,7 +1588,14 @@ ibif-napari-vv all vv --backend classic
 | A cell from a membrane stain spreads into the background | Its membrane has a gap. Increase **Smoothing** or lower **Threshold ×**, and set a **Max distance** ([section 8](#8-secondary-objects-cells-cytoplasm-rings-rims-and-inclusions)). |
 | Touching inclusions counted as one | Choose **Split touching: Watershed**, lower **Inclusion diameter**, and keep **Smoothing** well below the spot size (about 0.1 µm for spots 1 µm across). |
 | Single inclusions cut in two | Raise **Inclusion diameter**, or use **Watershed (intensity)** for spots brightest in the middle. |
-| Spots by **Cellpose** take very long | Keep **Cellpose in 3D** on *2D per plane, stitched*, use a GPU or the facility server, or process the current time point first. The status line gives the size Cellpose works on: small spots are enlarged until they are about 30 pixels across. |
+| Spots by **Cellpose** take very long | Try **Cellpose scaling: No rescaling** (check it still finds your spots), keep **Cellpose in 3D** on *2D per plane, stitched*, use a GPU or the facility server, or process the current time point first. The status line gives the size Cellpose works on: small spots are enlarged until they are about 30 pixels across. |
+| The **StarDist** tab or Method is greyed out | StarDist is not installed: `pip install "ibif-napari[stardist]"`, then restart. |
+| StarDist fails on Windows with *WinError 1314: A required privilege is not held by the client* | Fixed in 0.38.3: update IBIF napari. (StarDist's downloader links the model folder, which Windows allows only with administrator rights or Developer Mode; the model is used from its unpacked folder instead.) With an older version, choose the folder `…\.keras\models\StarDist2D\2D_versatile_fluo\2D_versatile_fluo_extracted` with **Browse…**. |
+| Saving a workspace on another drive than the data fails on Windows (*path is on mount 'C:', start on mount 'D:'*) | Fixed in 0.39.1: update. With an older version, save the workspace on the same drive as the microscope files, or tick **Include copies of the images**. |
+| A renamed layer is missing from Measurements (or cannot be measured) | Fixed in 0.38.4: update. With an older version, measure before renaming, or reopen the section. |
+| StarDist says *ready on CPU* although the computer has a GPU | On Windows TensorFlow cannot use the GPU (use WSL2); on Linux install `tensorflow[and-cuda]` ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). |
+| StarDist fails while *Loading StarDist model* (no internet, proxy, firewall) | Run `ibif-napari --download-stardist-models` where the internet can be reached, or download the model's zip by hand, unzip it and choose the folder with **Browse…** ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). |
+| StarDist refuses the model ("a 2D model", "a 3D model") | Per plane needs a 2D model; True 3D needs a 3D model folder. There is no general pretrained 3D model. |
 | **Cellpose** is greyed out under Method (spots) | Its tooltip says why: Cellpose is not installed here and no server is chosen in Segmentation → Cellpose, or the cluster there is not connected. |
 | A registered layer still moves | Try **Rigid** or **Non-rigid**, a little **Smoothing**, or **Mean of the first frames** as reference; along Z use **Previous frame**. Frames marked *registered: False* in the transforms moved more than **Maximum shift**. |
 | Processing on a server reports it cannot run pipelines, or the image is too large | Update the server to 0.37 or later; for size, process fewer channels or the **Current position**, or run on this computer. |
@@ -1550,6 +1691,13 @@ ibif-napari-vv all vv --backend classic
 
 **Segmentation**
 
+- Schmidt U, Weigert M, Broaddus C, Myers G. Cell detection with star-convex polygons. In:
+  *Medical Image Computing and Computer Assisted Intervention – MICCAI 2018*, LNCS 11071:265–273
+  (2018). [doi:10.1007/978-3-030-00934-2_30](https://doi.org/10.1007/978-3-030-00934-2_30)
+- Weigert M, Schmidt U, Haase R, Sugawara K, Myers G. Star-convex polyhedra for 3D object
+  detection and segmentation in microscopy. *Proc. IEEE Winter Conference on Applications of
+  Computer Vision (WACV)*, 3655–3662 (2020).
+  [doi:10.1109/WACV45572.2020.9093435](https://doi.org/10.1109/WACV45572.2020.9093435)
 - Stringer C, Wang T, Michaelos M, Pachitariu M. Cellpose: a generalist algorithm for cellular
   segmentation. *Nat Methods* 18:100–106 (2021). [doi:10.1038/s41592-020-01018-x](https://doi.org/10.1038/s41592-020-01018-x)
 - Pachitariu M, Stringer C. Cellpose 2.0: how to train your own model. *Nat Methods*

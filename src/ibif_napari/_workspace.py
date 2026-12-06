@@ -111,7 +111,9 @@ def _layer_entry(layer, folder, n, include_images, notes):
         source = (layer.metadata or {}).get("ibif_source")
         if source and os.path.isabs(str(source)) and os.path.exists(source):
             entry["source"] = str(source)
-            entry["source_rel"] = os.path.relpath(source, folder)
+            rel = _relative(source, folder)
+            if rel is not None:  # lets the workspace find the file again if both are moved together
+                entry["source_rel"] = rel
         if include_images or "source" not in entry:
             entry["file"] = f"layers/{n:02d} {_safe(layer.name)}.tif"
     elif isinstance(layer, Labels):
@@ -219,6 +221,16 @@ def save_layers(layers, folder):
 
 
 # ---- opening ------------------------------------------------------------------------------
+
+
+def _relative(path, folder):
+    """`path` relative to `folder`, or None when there is no such path: on Windows, a file
+    on another drive (C: and D:) or network share than the workspace, where
+    os.path.relpath raises "path is on mount 'C:', start on mount 'D:'"."""
+    try:
+        return os.path.relpath(path, folder)
+    except ValueError:
+        return None
 
 
 def _find_source(entry, folder):

@@ -31,6 +31,7 @@ from ._process import Cancelled, get_process
 from ._remote import RemoteProcess, load_servers
 from ._region import add_region_layer, keep_inside, painted_mask, region_crop
 from ._util import current_volume, layer_axes
+from ._util import on_rename
 
 MODE_3D = "3D (true 3D flows)"
 MODE_STITCH = "2D per plane, stitched"
@@ -256,6 +257,7 @@ class CellposeWidget(QWidget):
         self.region.currentTextChanged.connect(self._update_enabled)
         self.image.currentTextChanged.connect(self._on_image_changed)
         self.viewer.layers.events.inserted.connect(self._refresh_layers)
+        on_rename(self.viewer, lambda: self._refresh_layers())  # names in the lists follow renamed layers
         self.viewer.layers.events.removed.connect(self._refresh_layers)
         self.viewer.layers.events.reordered.connect(self._refresh_layers)
         self._refresh_layers()

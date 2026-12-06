@@ -17,6 +17,7 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-SEG-06 | Segmentation | Segmenting a painted region | Segmentation section: Region, Draw…, Drop cells mostly outside the painted area | validation |
 | VV-SEG-07 | Segmentation | Threshold + watershed does each step as specified | Segmentation section, Threshold + watershed tab | verification |
 | VV-SEG-08 | Segmentation | Threshold + watershed finds nuclei in 2D and 3D | Segmentation section, Threshold + watershed tab (3D, and 2D per plane + stitch) | validation |
+| VV-SEG-10 | Segmentation | StarDist finds nuclei in 2D and per plane in 3D | Segmentation section, StarDist tab (2D_versatile_fluo; Z stacks: 2D model per plane, stitched) | validation |
 | VV-SEG-09 | Segmentation | Touching nuclei are split by the watershed | Segmentation section, Threshold + watershed tab: Split touching objects | validation |
 | VV-SEC-01 | Secondary objects | Expand grows objects by the set distance | Secondary objects section: Expand | verification |
 | VV-SEC-02 | Secondary objects | Rings and rims have the set gap and width | Secondary objects section: Ring, Rim | verification |
@@ -37,11 +38,13 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-DEC-02 | Processing | Deconvolution sharpens beads and keeps their intensities | Processing section: Deconvolution (Richardson–Lucy) | validation |
 | VV-DEC-03 | Processing | Wiener–Butterworth needs fewer iterations | Processing section: Deconvolution, Method: Wiener–Butterworth (fast) | verification |
 | VV-DEC-04 | Processing | Tiles and the GPU give the same deconvolution | Processing section: Deconvolution, Tile size, Use the GPU | verification |
+| VV-SEC-08 | Secondary objects | Spots found by StarDist | Secondary objects section: Structures inside each object, Method: StarDist | validation |
 | VV-MEAS-01 | Measurements | Object size in µm² / µm³ | Measurements section: area / volume, equivalent diameter | verification |
 | VV-MEAS-02 | Measurements | Object centroids in µm | Measurements section: centroid Z/Y/X (µm), click a row to go to the object | verification |
 | VV-MEAS-03 | Measurements | Intensity statistics per object | Measurements section: <channel> mean / median / min / max / std / sum | validation |
 | VV-MEAS-04 | Measurements | Time series and joined tables | Measurements section: T column, All objects (one row per label) | validation |
 | VV-MEAS-05 | Measurements | Measurements on segmented nuclei are accurate | Segmentation section + Measurements section | validation |
+| VV-MEAS-06 | Measurements | Inclusions summarised in the objects around them | Measurements section: Summarise the inclusions inside each object (<inclusions> count, mean / median / sd / total area or volume, fraction, <channel> mean / total) | verification |
 | VV-WS-01 | Saving | A saved workspace reopens exactly | Save workspace section: Save workspace / Open workspace | verification |
 | VV-SPA-01 | Spatial hierarchy | Neighbourhoods are drawn around every object and overlap | Cytometry workbench, Neighbourhoods tab: Run, Make a level from this (memberships column) | verification |
 | VV-SPA-02 | Spatial hierarchy | Neighbourhood types and regions recover known tissue structure | Neighbourhoods tab at two levels (cells, then their windows), Make regions… | validation |
@@ -221,6 +224,21 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 
 *scenes: `nuclei_2d`, `snr_4`, `nuclei_3d`*
 
+## VV-SEG-10: StarDist finds nuclei in 2D and per plane in 3D
+
+**Requirement.** The StarDist tab shall segment nuclei with StarDist's pretrained fluorescence model in 2D, and in a Z stack plane by plane with the planes stitched.
+
+**Feature.** Segmentation section, StarDist tab (2D_versatile_fluo; Z stacks: 2D model per plane, stitched)
+
+**Method.** Test on nuclei_2d and nuclei_3d with real StarDist on the CPU and the tab's defaults (the model's own probability and overlap thresholds, scale 1, stitch threshold 0.3).
+
+**Acceptance criteria.**
+
+- 2D: F1 at IoU 0.5 >= 0.9 and mean IoU >= 0.8
+- 3D per plane, stitched: F1 at IoU 0.5 >= 0.9
+
+*scenes: `nuclei_2d`, `nuclei_3d`; needs: stardist*
+
 ## VV-SEG-09: Touching nuclei are split by the watershed
 
 **Requirement.** Nuclei that touch shall be separated by the watershed rather than merged as one connected component.
@@ -339,7 +357,7 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 
 **Feature.** Secondary objects section: Structures inside each object, Find: Spots, Method: Cellpose
 
-**Method.** Test on the VV-SEC-05 scenes (4 in 2D, 1 in 3D; SNR 8) with real Cellpose on the CPU, the panel's settings (spot diameter 0.9 µm, probability threshold 0, at most 50 % outside the object, Cellpose shown only the objects, 3D per plane and stitched). Intensity + watershed on the same scenes is shown for comparison.
+**Method.** Test on the VV-SEC-05 scenes (4 in 2D, 1 in 3D; SNR 8) with real Cellpose on the CPU, the panel's settings (spot diameter 0.9 µm, probability threshold 0, at most 50 % outside the object, Cellpose shown only the objects, 3D per plane and stitched, enlarged to the spot diameter). Intensity + watershed, and Cellpose without rescaling, on the same scenes are shown for comparison.
 
 **Acceptance criteria.**
 
@@ -513,6 +531,21 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - tiled vs whole, Wiener–Butterworth: largest difference <= 0.001 of the range
 - PyTorch vs NumPy: largest difference <= 0.0001 of the brightest voxel (when PyTorch is installed)
 
+## VV-SEC-08: Spots found by StarDist
+
+**Requirement.** Structures inside each object shall find spots with StarDist and give each to the object it lies in.
+
+**Feature.** Secondary objects section: Structures inside each object, Method: StarDist
+
+**Method.** Test on the VV-SEC-05 scenes (4 in 2D, 1 in 3D per plane; SNR 8) with real StarDist (2D_versatile_fluo) on the CPU, shown only the objects as the panel does; scales 1 and 2 (the spots are smaller than the nuclei the model was trained on). Reported per scale.
+
+**Acceptance criteria.**
+
+- mean F1 at IoU 0.5 at the better scale >= 0.7 in 2D and in 3D
+- every spot kept lies in a single object
+
+*needs: stardist*
+
 ## VV-MEAS-01: Object size in µm² / µm³
 
 **Requirement.** The measured area or volume shall equal the voxel count times the voxel size, and agree with the true shape's analytic size.
@@ -588,6 +621,19 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - median relative mean-intensity error <= 10%
 
 *scenes: `nuclei_3d`; needs: segmentation*
+
+## VV-MEAS-06: Inclusions summarised in the objects around them
+
+**Requirement.** For objects holding inclusions, the measurements shall give the number of inclusions, their mean, median, sd and total size, the fraction of the object they cover, and per channel their mean and total intensity.
+
+**Feature.** Measurements section: Summarise the inclusions inside each object (<inclusions> count, mean / median / sd / total area or volume, fraction, <channel> mean / total)
+
+**Method.** Test on the VV-SEC-05 scenes (2D and 3D) with their true spots as the inclusions, against a calculation of the same values straight from the arrays.
+
+**Acceptance criteria.**
+
+- largest relative difference over every object and summary column <= 1e-09
+- objects with a wrong count: 0
 
 ## VV-WS-01: A saved workspace reopens exactly
 

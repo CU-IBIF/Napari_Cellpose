@@ -91,3 +91,49 @@ def aligned_image(viewer, image, labels, lead_index):
             index[ia] = i0
     data = image.data[0] if isinstance(image.data, list) else image.data
     return np.asarray(data[tuple(index)])
+
+
+# ---- renaming layers -------------------------------------------------------------------------
+
+# Metadata keys that name another layer: kept pointing at it when it is renamed.
+LINK_KEYS = ("ibif_seeds", "ibif_inclusion_layer", "ibif_processed_from", "ibif_registered_like")
+_renames = {}  # viewer -> {"names": {id(layer): name}, "callbacks": [...]}
+
+
+def on_rename(viewer, callback):
+    """Call `callback()` whenever a layer of `viewer` is renamed (after the links in other
+    layers' metadata have followed the new name). The panels' layer lists use it, as
+    napari's layer list only reports layers added, removed or moved."""
+    state = _renames.get(viewer)
+    if state is None:
+        state = _renames[viewer] = {"names": {}, "callbacks": []}
+
+        def track(layer):
+            state["names"][id(layer)] = layer.name
+            layer.events.name.connect(lambda event=None, layer=layer: _renamed(viewer, layer))
+
+        for layer in viewer.layers:
+            track(layer)
+        viewer.layers.events.inserted.connect(lambda event: track(event.value))
+    state["callbacks"].append(callback)
+
+
+def _renamed(viewer, layer):
+    state = _renames.get(viewer)
+    if state is None:
+        return
+    old, new = state["names"].get(id(layer)), layer.name
+    state["names"][id(layer)] = new
+    if old and old != new:
+        for other in viewer.layers:
+            meta = other.metadata
+            if not meta:
+                continue
+            for key in LINK_KEYS:
+                if meta.get(key) == old:
+                    meta[key] = new
+    for callback in list(state["callbacks"]):
+        try:
+            callback()
+        except RuntimeError:  # a panel that has been closed
+            pass

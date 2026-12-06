@@ -46,7 +46,7 @@ def test_opens_on_configuration_and_switches(panel):
 
     seg = panel.pages["segmentation"]
     assert isinstance(seg, SegmentationWidget) and isinstance(seg.cellpose, CellposeWidget)
-    assert [seg.tabs.tabText(i) for i in range(seg.tabs.count())] == ["Cellpose", "Threshold + watershed"]
+    assert [seg.tabs.tabText(i) for i in range(seg.tabs.count())] == ["Cellpose", "Threshold + watershed", "StarDist"]
     assert isinstance(seg.show_tab(CLASSIC_TAB), ClassicWidget) and seg.tabs.currentWidget() is seg.classic
     assert not panel.buttons["configuration"].isChecked()
     assert isinstance(panel.show_section("save_workspace"), WorkspaceWidget)
@@ -76,5 +76,5 @@ def test_manifest_lists_the_panel_and_sections():
     manifest = yaml.safe_load((Path(_workspace.__file__).with_name("napari.yaml")).read_text())
     names = [w["display_name"] for w in manifest["contributions"]["widgets"]]
     assert names == ["IBIF napari", "Configuration", "Processing", "Segmentation (Cellpose)",
-                     "Segmentation (threshold + watershed)", "Secondary objects",
+                     "Segmentation (threshold + watershed)", "Segmentation (StarDist)", "Secondary objects",
                      "Measurements", "Cytometry", "Filament tracing", "Save workspace"]

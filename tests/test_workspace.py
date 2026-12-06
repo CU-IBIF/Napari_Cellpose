@@ -253,3 +253,31 @@ def test_workspace_from_before_0_33_says_inclusions(tmp_path, monkeypatch):
     assert got["features"] == ["spots: inclusions"]  # what cytometry is given to restore
     assert _measure.has_inclusions(v2.layers["spots"])
     assert _measure.measure_layer(v2, v2.layers["spots"])["inclusions"].tolist() == [2]
+
+
+def test_workspace_on_another_drive_than_the_data(tmp_path, monkeypatch):
+    """On Windows a workspace saved on D: for data on C: has no relative path to the
+    microscope file (os.path.relpath raises): it is saved with the absolute path alone and
+    reopens from it."""
+    import ntpath
+
+    src = write_czi(tmp_path / "cells.czi")
+    v = ViewerModel()
+    for ld in napari_get_reader(str(src))(str(src)):
+        v._add_layer_from_data(*ld)
+
+    def windows_relpath(path, start):  # as on Windows: data on C:, workspace on D:
+        return ntpath.relpath("C:\\\\data\\\\cells.czi", "D:\\\\analysis")
+
+    monkeypatch.setattr(_workspace.os.path, "relpath", windows_relpath)
+    with pytest.raises(ValueError, match="mount"):
+        windows_relpath(str(src), str(tmp_path))
+    folder, notes = _workspace.save_workspace(v, tmp_path / "other drive" / "w.ibif")
+    state = json.loads((folder / "workspace.json").read_text())
+    entry = next(e for e in state["layers"] if e["type"] == "image")
+    assert entry["source"] == str(src) and "source_rel" not in entry and "file" not in entry
+    monkeypatch.undo()
+    v2 = ViewerModel()
+    assert _workspace.load_workspace(v2, folder) == []
+    assert [l.name for l in v2.layers] == [l.name for l in v.layers]
+    assert np.array_equal(np.asarray(v2.layers[0].data), np.asarray(v.layers[0].data))

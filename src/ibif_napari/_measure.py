@@ -132,7 +132,8 @@ def measure_block(labels, channels=None, spacing=None, origin=None, units="µm",
     touching ones); the count is then the number of those in each object, rather than
     the number of connected pieces.
     parents: the objects the inclusions lie in (for a layer of inclusions numbered one by
-    one); adds a 'parent' column, the number of the object each one is in.
+    one); adds a 'parent' column, the number of the object holding most of each one's
+    pixels (0 when it lies outside every object).
     Returns a DataFrame with 'label', size, centroid and '<channel> <stat>' columns.
     """
     if pieces is not None:
@@ -153,7 +154,7 @@ def measure_block(labels, channels=None, spacing=None, origin=None, units="µm",
         parents = np.asarray(parents)
         if parents.shape != labels.shape:
             raise ValueError(f"the objects ({parents.shape}) and the inclusions ({labels.shape}) differ in size")
-        data[PARENT] = np.asarray(ndi.maximum(parents, labels, ids), np.int64)
+        data[PARENT] = _majority(parents, labels, ids)
     data.update({"voxels": voxels, size_name: size})
     if inclusions:
         if inclusion_labels is not None:
@@ -181,7 +182,100 @@ def measure_block(labels, channels=None, spacing=None, origin=None, units="µm",
     return pd.DataFrame(data)
 
 
-def measure_layer(viewer, labels, images=(), progress=None):
+def _majority(objects, labels, ids):
+    """For each label in `ids`: the object of `objects` holding most of its pixels (ties:
+    the lower number), or 0 when most of it is outside every object."""
+    inside = labels > 0
+    pairs, counts = np.unique(np.stack([labels[inside].astype(np.int64), objects[inside].astype(np.int64)]),
+                              axis=1, return_counts=True)
+    best = {}
+    for (label, obj), n in zip(pairs.T, counts):
+        if label not in best or n > best[label][1] or (n == best[label][1] and obj < best[label][0]):
+            best[label] = (obj, n)
+    return np.array([best.get(int(i), (0, 0))[0] for i in ids], np.int64)
+
+
+SIZE_PREFIXES = ("volume (", "area (")
+
+
+def summarise_inclusions(objects, inclusions, name):
+    """`objects` (one row per object) with summary columns of the inclusions inside each
+    one, from `inclusions` (one row per inclusion, with the 'parent' object each one is
+    in, and the same time / position columns). Columns, named after the inclusions
+    (`name`), e.g. for 'vesicles':
+
+    * 'vesicles count';
+    * 'vesicles mean / median / sd / total area (µm²)' (volume in 3D) and 'vesicles area
+      fraction', the share of the object they cover;
+    * per channel, 'vesicles <channel> mean' (the average of their mean intensities) and
+      'vesicles <channel> total' (their integrated intensity, the sum of their sums).
+
+    An object without inclusions gets a count, total and fraction of 0, and no mean."""
+    objects = objects.copy()
+    keys = [k for k in keys_of(objects) if k != "label"]
+    if PARENT not in inclusions.columns:
+        raise ValueError("the inclusions table has no 'parent' column")
+    size = next((c for c in inclusions.columns if str(c).startswith(SIZE_PREFIXES)), None)
+    channel_means = [c for c in inclusions.columns if str(c).endswith(" mean") and not str(c).startswith(SIZE_PREFIXES)]
+    channel_sums = [c for c in inclusions.columns if str(c).endswith(" sum")]
+    inside = inclusions[inclusions[PARENT] > 0] if len(inclusions) else inclusions
+    group = keys + [PARENT]
+    agg = pd.DataFrame()
+    if len(inside):
+        grouped = inside.groupby(group)
+        agg = grouped.size().rename(f"{name} count").to_frame()
+        if size is not None:
+            unit = size[size.index(" ") + 1:]  # "(µm²)"
+            kind = size.split(" ")[0]  # area / volume
+            agg[f"{name} mean {kind} {unit}"] = grouped[size].mean()
+            agg[f"{name} median {kind} {unit}"] = grouped[size].median()
+            agg[f"{name} sd {kind} {unit}"] = grouped[size].std(ddof=1)
+            agg[f"{name} total {kind} {unit}"] = grouped[size].sum()
+        for col in channel_means:
+            agg[f"{name} {col[:-len(' mean')]} mean"] = grouped[col].mean()
+        for col in channel_sums:
+            agg[f"{name} {col[:-len(' sum')]} total"] = grouped[col].sum()
+        agg = agg.reset_index().rename(columns={PARENT: "label"})
+    new_cols = [c for c in agg.columns if c not in keys + ["label"]]
+    if not len(agg):
+        agg = pd.DataFrame(columns=keys + ["label", f"{name} count"])
+        new_cols = [f"{name} count"]
+    fractions = [f"{name} {kind} fraction" for kind in ("area", "volume")]
+    for c in new_cols + fractions:  # a rerun replaces them, not duplicates them
+        if c in objects.columns:
+            objects = objects.drop(columns=c)
+    merged = objects.merge(agg, on=keys + ["label"], how="left")
+    merged[f"{name} count"] = merged[f"{name} count"].fillna(0).astype(np.int64)
+    for c in new_cols:
+        if " total " in c or c.endswith(" total"):
+            merged[c] = merged[c].fillna(0.0)
+    obj_size = next((c for c in objects.columns if str(c).startswith(SIZE_PREFIXES)), None)
+    if size is not None and obj_size is not None:
+        kind, unit = size.split(" ")[0], size[size.index(" ") + 1:]
+        total = merged.get(f"{name} total {kind} {unit}")
+        if total is not None:
+            with np.errstate(divide="ignore", invalid="ignore"):
+                merged[f"{name} {kind} fraction"] = np.where(merged[obj_size] > 0, total / merged[obj_size], np.nan)
+    return merged
+
+
+def inclusion_layers(viewer, objects):
+    """The layers of inclusions numbered one by one (Secondary objects) on the same pixel
+    grid as the labels layer `objects`, whose inclusions can be summarised in it."""
+    if is_individual_inclusions(objects) or has_inclusions(objects):
+        return []
+    out = []
+    for layer in viewer.layers:
+        if layer is objects or not is_individual_inclusions(layer):
+            continue
+        same = (np.shape(layer.data) == np.shape(objects.data) and np.allclose(layer.scale, objects.scale)
+                and np.allclose(layer.translate, objects.translate))
+        if same:
+            out.append(layer)
+    return out
+
+
+def measure_layer(viewer, labels, images=(), progress=None, parents_layer=None):
     """Measure a napari labels layer over all its time points / positions.
 
     `images` are image layers on the same pixel grid (matched by world coordinates, so
@@ -189,6 +283,8 @@ def measure_layer(viewer, labels, images=(), progress=None):
     those axes, an 'inclusions' column for layers of structures (vesicles, nucleoli...)
     numbered by their object (counted in the layer of the same inclusions numbered one by
     one, when it is there), and a 'parent' column for that layer. `progress(done, total)` is called per block.
+    `parents_layer` (a labels layer on the same grid) sets which objects 'parent' refers to,
+    for example the cells around inclusions found in the cytoplasm.
     """
     from ._util import aligned_image, spatial_ndim
 
@@ -203,6 +299,10 @@ def measure_layer(viewer, labels, images=(), progress=None):
     counted = has_inclusions(labels)
     one_by_one = _same_grid_layer(viewer, labels, meta.get("ibif_inclusion_layer")) if counted else None
     parents = _same_grid_layer(viewer, labels, meta.get("ibif_seeds")) if is_individual_inclusions(labels) else None
+    if parents_layer is not None:
+        if np.shape(parents_layer.data) != np.shape(labels.data):
+            raise ValueError(f"{parents_layer.name} and {labels.name} differ in size")
+        parents = parents_layer
     rows = []
     positions = list(np.ndindex(*data.shape[:lead]))
     for n, pos in enumerate(positions):

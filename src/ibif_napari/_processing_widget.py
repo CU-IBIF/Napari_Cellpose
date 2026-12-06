@@ -37,6 +37,7 @@ from qtpy.QtWidgets import (
 from . import _processing
 from ._processing import session
 from ._processing.base import Cancelled
+from ._util import on_rename
 
 THIS_COMPUTER = "This computer"
 COMING_SOON_TAG = "coming soon"
@@ -179,6 +180,7 @@ class ProcessingWidget(QWidget):
         for ev in (self.viewer.layers.events.inserted, self.viewer.layers.events.removed,
                    self.viewer.layers.events.reordered):
             ev.connect(self._refresh_layers)
+        on_rename(self.viewer, lambda: self._refresh_layers())  # names in the lists follow renamed layers
         self._refresh_layers()
         session.listen(self.viewer, self._show_pipeline)  # a pipeline from a reopened workspace
 

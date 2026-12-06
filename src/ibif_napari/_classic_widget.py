@@ -26,6 +26,7 @@ from qtpy.QtWidgets import (
 from . import _classic
 from ._region import add_region_layer, keep_inside, painted_mask, region_crop
 from ._util import current_volume, layer_axes
+from ._util import on_rename
 
 MODE_3D = "3D"
 MODE_PLANES = "2D per plane, stitched"
@@ -174,6 +175,7 @@ class ClassicWidget(QWidget):
         for ev in (self.viewer.layers.events.inserted, self.viewer.layers.events.removed,
                    self.viewer.layers.events.reordered):
             ev.connect(self._refresh_layers)
+        on_rename(self.viewer, lambda: self._refresh_layers())  # names in the lists follow renamed layers
         self._refresh_layers()
 
     # ---- settings ----------------------------------------------------------------------------

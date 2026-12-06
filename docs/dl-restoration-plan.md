@@ -1,6 +1,6 @@
 # Plan: deep-learning deconvolution and restoration in Processing
 
-Status: **D0 done; D1 done (0.38.0, 2026-12-01)** except the measured-PSF field in the panel (§4, *D1 outcome*); D2 next. Builds on the Processing framework (M4–M7 of
+Status: **D0 done; D1 done (0.40.0, 2026-12-01)** except the measured-PSF field in the panel (§4, *D1 outcome*); D2 next. Builds on the Processing framework (M4–M7 of
 `processing-and-inclusions-plan.md`) and replaces the *Deconvolution (Richardson–Lucy)*
 stub in `src/ibif_napari/_processing/stubs.py`.
 
@@ -134,7 +134,7 @@ RQ-PROC-08's rule.
 | # | Milestone | Deliverables | Exit criteria |
 |---|---|---|---|
 | **D0** | Plan review | This document with the open questions answered | Decisions recorded |
-| **D1** ✅ | PSF + R–L baseline (0.38.0) | `_restoration/psf.py` (scalar Gibson–Lanni-type model; widefield, confocal, spinning disk, two-photon; objectives 60×/1.4 oil, 63×/1.4 oil, 20×/0.75 air; measured-PSF preparation); `_restoration/richardson_lucy.py` (classic + Wiener–Butterworth, TV, NumPy / PyTorch, tiling); `_processing/deconvolution.py` (the step); per-channel emission wavelengths from the file; V&V | RQ-DEC-01, 02 pass; RQ-DEC-03 in the API only; VV-DEC-01…04 pass |
+| **D1** ✅ | PSF + R–L baseline (0.40.0) | `_restoration/psf.py` (scalar Gibson–Lanni-type model; widefield, confocal, spinning disk, two-photon; objectives 60×/1.4 oil, 63×/1.4 oil, 20×/0.75 air; measured-PSF preparation); `_restoration/richardson_lucy.py` (classic + Wiener–Butterworth, TV, NumPy / PyTorch, tiling); `_processing/deconvolution.py` (the step); per-channel emission wavelengths from the file; V&V | RQ-DEC-01, 02 pass; RQ-DEC-03 in the API only; VV-DEC-01…04 pass |
 | **D2** | RLN inference | `_restoration/` package: RLN module (PyTorch port of the MIT RLN package), tiled inference, normalisation, model registry and cards; Processing step; one bundled synthetic model for a common objective (e.g. 60×/1.4 oil, 520 nm) | RQ-DL-01, 02, 04; VV-DL-01, 02, 04 |
 | **D3** | Training | Phantom generator (Python port of the published recipe), synthetic and deconvolved-target modes, CLI and dialog; local GPU, server and Slurm; paired-data acquisition protocol | RQ-DL-03 (two modes, three places); VV-DL-03, 06 |
 | **D4** | Server, cluster, measurement guard | Server registry of models, `/status` lists them; guard in Measurements/Cytometry | RQ-DL-05, 06; VV-DL-05 |

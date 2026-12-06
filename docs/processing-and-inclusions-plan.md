@@ -186,7 +186,7 @@ Stubs appear in the library only; they cannot be added to the pipeline until bui
 | Step | Shown now | Planned parameters (disabled) | Later mini-project |
 |---|---|---|---|
 | Illumination correction (BaSiC) | Description, badge, planned fields | Flat-field / dark-field on/off, smoothness, Z-illumination (per-plane intensity decay) correction, estimate from current or all positions | BaSiCPy integration, Z decay model |
-| Deconvolution (R–L, model PSF) | **Built in 0.38.0** (docs/dl-restoration-plan.md, D1) | — | — |
+| Deconvolution (R–L, model PSF) | **Built in 0.40.0** (docs/dl-restoration-plan.md, D1) | — | — |
 
 Also deferred (not in the library yet): **channel-to-channel (chromatic) alignment**,
 and processing in cluster batch jobs (`_batch.py`).

@@ -183,6 +183,17 @@ def _missing(ctx, req):
             ok, why = CellposeBackend().available()
             if not ok:
                 return f"Cellpose not available: {why}"
+        if need == "stardist":
+            from .. import _stardist
+
+            ok, why = _stardist.available()
+            if ok:
+                try:
+                    _stardist.get_model(_stardist.DEFAULT_MODEL)  # downloads the weights if needed
+                except Exception as e:  # e.g. no internet access to download them
+                    ok, why = False, f"the StarDist model could not be loaded ({e})"
+            if not ok:
+                return why
         if need == "napari" and find_spec("napari") is None:
             return "napari is not installed"
         if need == "czi" and (find_spec("pylibCZIrw") is None or find_spec("bioio_czi") is None):
@@ -564,6 +575,32 @@ def _classic_nuclei(ctx, res):
         f"{r['case']} {r['seconds']:.2f} s" for r in rows) + ".")
 
 
+@check("VV-SEG-10")
+def _stardist_nuclei(ctx, res):
+    from .. import _stardist
+
+    rows = []
+    for name, mode, f1_limit in (("nuclei_2d", "planes", "sd2d_f1"), ("nuclei_3d", "planes", "sd3d_f1")):
+        sc = ctx.scene(name)
+        spacing = sc.spec.spacing
+        start = time.time()
+        pred = _stardist.segment(sc.acquired["nuclei"], model=_stardist.DEFAULT_MODEL, mode=mode, min_size=15,
+                                 anisotropy=spacing[0] / spacing[-1] if len(spacing) == 3 else None)
+        seconds = time.time() - start
+        m = metrics.match(sc.nuclei, pred)
+        dim = "2D" if sc.nuclei.ndim == 2 else "3D per plane"
+        res.check(f"{dim}: F1 at IoU 0.5", m["f1@0.5"], ">=", ctx.limits[f1_limit])
+        if sc.nuclei.ndim == 2:
+            res.check("2D: mean IoU", m["mean_iou"], ">=", ctx.limits["sd2d_iou"])
+        rows.append({"scene": name, **metrics.summary(m), "seconds": seconds})
+        res.figures.append((f"{name}: truth and StarDist outlines", seg_figure(sc.acquired["nuclei"], sc.nuclei,
+                                                                               pred, f"StarDist {name}")))
+    res.tables["stardist"] = pd.DataFrame(rows)
+    res.metrics = {r["scene"]: {k: v for k, v in r.items() if k != "scene"} for r in rows}
+    res.evidence.append("; ".join(f"{r['scene']}: F1 {r['f1@0.5']:.3f}, mean IoU {r['mean_iou']:.3f}, "
+                                  f"{r['seconds']:.1f} s" for r in rows) + " (StarDist 2D_versatile_fluo).")
+
+
 @check("VV-SEG-09")
 def _touching(ctx, res):
     from .. import _classic
@@ -769,6 +806,12 @@ def _cellpose_spots(ctx, res):
             start = time.time()
             masks = plan.unpack(_cellpose.segment(np.ascontiguousarray(plan.image), None, **params), 0.5)
             seconds = time.time() - start
+            # The same without rescaling (Cellpose scaling: No rescaling), for comparison.
+            start = time.time()
+            native_params = _secondary.cellpose_spot_params(sc.spacing, 2 * sc.radius, model, rescale=False)
+            native = plan.unpack(_cellpose.segment(np.ascontiguousarray(plan.image), None, **native_params), 0.5)
+            native_seconds = time.time() - start
+            _, native_single = _secondary.assign_to_parents(sc.cells, native, sc.spacing, 0.5)
             found, single = _secondary.assign_to_parents(sc.cells, masks, sc.spacing, 0.5)
             spanning += sum(len(np.unique(sc.cells[single == i])) != 1 for i in range(1, int(single.max()) + 1))
             m = metrics.match(sc.spots, single)
@@ -778,7 +821,8 @@ def _cellpose_spots(ctx, res):
                          "touching pairs": sc.touching, "found": int(single.max()), "F1 Cellpose": m["f1@0.5"],
                          "mean IoU": m["mean_iou"], "merges": m["merges"], "splits": m["splits"],
                          "F1 intensity + watershed": metrics.match(sc.spots, classic)["f1@0.5"],
-                         "seconds": seconds})
+                         "F1 no rescaling": metrics.match(sc.spots, native_single)["f1@0.5"],
+                         "seconds": seconds, "seconds no rescaling": native_seconds})
             if seed == seeds[0]:
                 res.figures.append((f"{ndim}D: truth spots and Cellpose's",
                                     seg_figure(sc.image, sc.spots, single, f"Cellpose spots {ndim}D seed {seed}")))
@@ -792,7 +836,43 @@ def _cellpose_spots(ctx, res):
     res.evidence.append(
         f"Cellpose model '{model}' on {len(rows)} scenes ({table['spots'].sum()} spots): mean F1 "
         f"{table['F1 Cellpose'].mean():.3f} (intensity + watershed {table['F1 intensity + watershed'].mean():.3f}), "
-        f"{table['seconds'].sum():.0f} s of Cellpose in all.")
+        f"{table['seconds'].sum():.0f} s of Cellpose in all. Without rescaling (shown, not a criterion): "
+        f"F1 {table['F1 no rescaling'].mean():.3f} in {table['seconds no rescaling'].sum():.0f} s.")
+
+
+@check("VV-SEC-08")
+def _stardist_spots(ctx, res):
+    from .. import _secondary, _stardist
+
+    rows, spanning = [], 0
+    for ndim, seeds in CELLPOSE_SPOT_SCENES.items():
+        for seed in seeds:
+            sc = synth.inclusion_scene(ndim, seed)
+            image = _secondary.combine_channels([sc.image])
+            plan = _secondary.CellposePlan(sc.cells, image, [max(1, int(np.ceil(2 * sc.radius / s)))
+                                                             for s in sc.spacing])
+            row = {"scene": f"{ndim}D seed {seed}", "dims": ndim, "spots": len(sc.parent)}
+            for scale in (1.0, 2.0):
+                start = time.time()
+                found = _stardist.segment(np.ascontiguousarray(plan.image), model=_stardist.DEFAULT_MODEL,
+                                          mode="planes", scale=scale, min_size=3)
+                masks = plan.unpack(found, 0.5)
+                _, single = _secondary.assign_to_parents(sc.cells, masks, sc.spacing, 0.5)
+                spanning += sum(len(np.unique(sc.cells[single == i])) != 1 for i in range(1, int(single.max()) + 1))
+                row[f"F1 scale {scale:g}"] = metrics.match(sc.spots, single)["f1@0.5"]
+                row[f"seconds scale {scale:g}"] = time.time() - start
+            rows.append(row)
+    table = pd.DataFrame(rows)
+    for ndim in sorted(CELLPOSE_SPOT_SCENES):
+        part = table[table["dims"] == ndim]
+        best = max(part["F1 scale 1"].mean(), part["F1 scale 2"].mean())
+        res.check(f"{ndim}D: mean F1 at IoU 0.5 (better scale)", best, ">=", ctx.limits["sd_spot_f1"])
+    res.check("spots spanning more than one object", spanning, "==", 0, "{:.0f}")
+    res.tables["stardist spots"] = table
+    res.metrics = {r["scene"]: {k: v for k, v in r.items() if k != "scene"} for r in rows}
+    res.evidence.append(
+        f"StarDist 2D_versatile_fluo on {len(rows)} scenes ({table['spots'].sum()} spots): mean F1 "
+        f"{table['F1 scale 1'].mean():.3f} at scale 1, {table['F1 scale 2'].mean():.3f} at scale 2.")
 
 
 @check("VV-SEC-06")
@@ -853,6 +933,46 @@ def _reg_series(scene, model="translation", reference="first", smooth=0.0):
 
     spacing = scene.spacing[1:] if scene.along == "Z" else scene.spacing
     return R.register_frames(scene.frames, model, reference, spacing=spacing, smooth=smooth)
+
+
+@check("VV-MEAS-06")
+def _inclusion_summary(ctx, res):
+    from .. import _measure
+
+    worst, wrong, n_obj = 0.0, 0, 0
+    for ndim, seeds in INCLUSION_SCENES.items():
+        for seed in seeds[:2]:
+            sc = synth.inclusion_scene(ndim, seed)
+            sp = np.asarray(sc.spacing)
+            voxel = float(np.prod(sp))
+            image = sc.image.astype(np.float64)
+            cells = _measure.measure_block(sc.cells, {"img": image}, sc.spacing)
+            spots = _measure.measure_block(sc.spots, {"img": image}, sc.spacing, parents=sc.cells)
+            out = _measure.summarise_inclusions(cells, spots, "spots").set_index("label")
+            kind = "volume" if ndim == 3 else "area"
+            unit = "(µm³)" if ndim == 3 else "(µm²)"
+            for cell in range(1, int(sc.cells.max()) + 1):
+                n_obj += 1
+                mine = [s for s, p in sc.parent.items() if p == cell and (sc.spots == s).any()]
+                wrong += int(out.loc[cell, "spots count"] != len(mine))
+                if not mine:
+                    continue
+                sizes = np.array([(sc.spots == s).sum() * voxel for s in mine])
+                means = np.array([image[sc.spots == s].mean() for s in mine])
+                sums = np.array([image[sc.spots == s].sum() for s in mine])
+                expected = {f"spots mean {kind} {unit}": sizes.mean(), f"spots median {kind} {unit}": np.median(sizes),
+                            f"spots total {kind} {unit}": sizes.sum(),
+                            f"spots {kind} fraction": sizes.sum() / ((sc.cells == cell).sum() * voxel),
+                            "spots img mean": means.mean(), "spots img total": sums.sum()}
+                if len(mine) > 1:
+                    expected[f"spots sd {kind} {unit}"] = sizes.std(ddof=1)
+                for col, value in expected.items():
+                    worst = max(worst, abs(out.loc[cell, col] - value) / max(abs(value), 1e-12))
+    res.check("largest relative difference", worst, "<=", ctx.limits["exact_rel"])
+    res.check("objects with a wrong count", wrong, "==", 0, "{:.0f}")
+    res.metrics = {"objects": n_obj, "largest relative difference": worst}
+    res.evidence.append(f"{n_obj} cells of 4 synthetic scenes (2D and 3D): the inclusion summaries match a direct "
+                        f"calculation from the arrays (largest relative difference {worst:.1e}); every count is right.")
 
 
 @check("VV-PROC-01")
