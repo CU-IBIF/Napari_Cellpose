@@ -74,6 +74,11 @@ LIMITS = {
     "dec_wb_iterations": 4,  # classic iterations needed to match Wiener-Butterworth's 2
     "dec_tile_rl": 1e-4, "dec_tile_wb": 1e-3,  # tiled vs whole, relative to the range
     "dec_backend": 1e-4,  # PyTorch vs NumPy, relative to the brightest voxel
+    "dl_ssim_vs_rl": 0.0,  # bundled RLN SSIM minus Richardson-Lucy's, on unseen structures (at least)
+    "dl_psnr_vs_rl": 0.0,  # bundled RLN PSNR minus Richardson-Lucy's, dB (at least)
+    "dl_ghost": 0.15,  # light left where an object was removed, relative to where it was
+    "dl_noise_peaks": 1.0,  # RLN's peak-to-mean on pure noise relative to Richardson-Lucy's (at most)
+    "dl_resample": 0.05,  # SSIM lost on 25 %-off voxels with resampling (at most)
     # Measurements
     "exact_rel": 1e-9,
     "analytic_size_rel": 0.10,  # median |voxel size - ellipsoid size| / ellipsoid size
@@ -465,6 +470,48 @@ REQUIREMENTS = [
          "PyTorch vs NumPy: largest difference <= {dec_backend:g} of the brightest voxel (when "
          "PyTorch is installed)"],
         kind="verification"),
+    Requirement(
+        "VV-DL-01", "Processing", "The bundled networks restore structures they never saw",
+        "Each bundled deep-learning deconvolution model (RLN, trained on synthetic points, spheres, "
+        "shells and filaments) shall restore objects of a shape it was not trained on at least as "
+        "well as Richardson–Lucy, and better than the raw image.",
+        "Processing section: Deep-learning deconvolution (RLN)",
+        "Test: per bundled model, 4 new synthetic volumes (32 × 96 × 96) of textured ellipsoids "
+        "(never in training) and 4 of the training structures with a new seed, at the model's "
+        "microscope and voxel size, with Poisson and read noise; PSNR and SSIM against the target "
+        "(the object at half the PSF's width) after a least-squares gain and offset, for the raw "
+        "image, Richardson–Lucy (20 iterations) and the model.",
+        ["model SSIM - Richardson–Lucy SSIM >= {dl_ssim_vs_rl} on the unseen shapes, every model",
+         "model PSNR - Richardson–Lucy PSNR >= {dl_psnr_vs_rl} dB on the unseen shapes, every model",
+         "model SSIM > raw SSIM on both sets, every model"],
+        needs=["torch", "rln_models"]),
+    Requirement(
+        "VV-DL-02", "Processing", "The networks do not invent objects",
+        "A bundled model shall not put light where the sample has none: an object removed from "
+        "the scene shall vanish from the output, and pure noise shall not become brighter spots "
+        "than Richardson–Lucy makes of it.",
+        "Processing section: Deep-learning deconvolution (RLN)",
+        "Test: per bundled model, a synthetic scene restored with and without one of its objects "
+        "(same noise elsewhere): the output's light in the removed object's place over that with "
+        "the object, for 6 objects; and volumes of background and noise only, restored by the "
+        "model and by Richardson–Lucy (20 iterations): the brightest voxel over the mean.",
+        ["light left where an object was removed <= {dl_ghost:.0%} of the light with it (median)",
+         "peak / mean on pure noise, model over Richardson–Lucy <= {dl_noise_peaks}"],
+        needs=["torch", "rln_models"]),
+    Requirement(
+        "VV-DL-04", "Processing", "A model used outside its training is reported",
+        "The deep-learning deconvolution step shall warn when the image's voxel size or emission "
+        "wavelength is far from the model's, and resampling to the model's voxel size shall keep "
+        "the result close to that on the model's own voxels; how much the result degrades is "
+        "measured.",
+        "Processing section: Deep-learning deconvolution (RLN): Match the model's voxel size; "
+        "the step's summary and records",
+        "Test: the 60× oil confocal model on synthetic volumes at its voxel size, at voxels 25 % "
+        "larger in Z and Y-X (resampled, and not) and at an emission 80 nm longer; SSIM against the "
+        "target in each case, and the step's summary.",
+        ["voxel size and emission mismatches named in the summary",
+         "SSIM lost with resampling <= {dl_resample}"],
+        kind="verification", needs=["torch", "rln_models"]),
     Requirement(
         "VV-SEC-08", "Secondary objects", "Spots found by StarDist",
         "Structures inside each object shall find spots with StarDist and give each to the object "

@@ -189,6 +189,7 @@ class MeasureWidget(QWidget):
             self.status.setText(str(e))
             return
 
+        self._restored = [img.name for img in images if _measure.restored_by_network(img)]
         summarise = self.summarise.isChecked()
         pairs = [(layer, source) for layer in layers for source in _measure.inclusion_layers(viewer, layer)] \
             if summarise else []
@@ -248,6 +249,10 @@ class MeasureWidget(QWidget):
         summarised = getattr(self, "_summarised", [])
         extra = "" if not summarised else " Inclusions summarised: " + "; ".join(
             f"{source} in {layer}" for layer, source in summarised) + "."
+        restored = getattr(self, "_restored", [])
+        if restored:
+            extra += (f" Warning: {', '.join(restored)} {'was' if len(restored) == 1 else 'were'} restored by a "
+                      "neural network; compare the intensities with the raw image before relying on them.")
         self.status.setText(f"Measured {counts} objects.{extra}")
         self._enable_saving()
 

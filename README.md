@@ -27,7 +27,9 @@ Cellpose from a [facility GPU server](docs/facility-server.md) or a
 - **Processing**: an ordered pipeline of corrections run before segmentation, built
   from a library of steps (stack registration over time or Z; deconvolution with a
   computed PSF for confocal, spinning-disk, widefield and two-photon microscopes, on the
-  GPU when there is one; illumination correction coming soon), each with its settings. It makes new
+  GPU when there is one; deep-learning deconvolution with a Richardson–Lucy Network and
+  bundled models for 60× oil and 20× air confocal and spinning-disk microscopes;
+  illumination correction coming soon), each with its settings. It makes new
   `<channel> [processed]` layers, and is saved with the workspace or as JSON.
 - **Painting labels in the 3D view** works on any labels layer (napari's own brush in 3D
   only re-paints existing labels). The *3D brush* setting in Configuration picks

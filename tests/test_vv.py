@@ -120,7 +120,8 @@ def test_suite_with_a_perfect_segmentation_passes_everything(quick_truth, tmp_pa
     allowed = {"PASS"}
     for e in summary["results"]:
         if e["status"] == "NOT RUN":  # e.g. pylibCZIrw or Cellpose (spots) not installed here
-            assert e["id"] in ("VV-IO-01", "VV-IO-02", "VV-SEC-07", "VV-SEG-10", "VV-SEC-08"), e
+            assert e["id"] in ("VV-IO-01", "VV-IO-02", "VV-SEC-07", "VV-SEG-10", "VV-SEC-08", "VV-DL-01", "VV-DL-02",
+                               "VV-DL-04"), e
             allowed.add("NOT RUN")
     assert set(statuses.values()) <= allowed, {k: v for k, v in statuses.items() if v != "PASS"}
     html, md = build(tmp_path / "res")

@@ -200,6 +200,14 @@ def _missing(ctx, req):
             return "writing/reading CZI needs pylibCZIrw and bioio-czi"
         if need == "lif" and find_spec("bioio_lif") is None:
             return "reading LIF needs bioio-lif"
+        if need == "torch" and find_spec("torch") is None:
+            return "PyTorch is not installed (deep-learning restoration)"
+        if need == "rln_models":
+            from .._restoration import bundled, models
+
+            have = {m.name for m in models.available().values() if m.bundled}
+            if not have & set(bundled.SPECS):
+                return "no bundled restoration model is installed"
     return None
 
 
@@ -1506,6 +1514,172 @@ def _dec_tiles(ctx, res):
                       ctx.limits["dec_backend"], "{:.2e}")
     res.tables["agreement"] = pd.DataFrame(rows)
     res.evidence.append("; ".join(f"{r['comparison']}: {r['largest difference (relative)']:.1e}" for r in rows) + ".")
+
+
+# ---- deep-learning deconvolution (VV-DL) ---------------------------------------------------------
+
+
+def _dl_models():
+    """The bundled models with their synthetic-data generators, in recipe order."""
+    from .._restoration import bundled, models
+
+    have = {m.name: m for m in models.available().values() if m.bundled}
+    return [(name, have[name], bundled.generator(spec)) for name, spec in bundled.SPECS.items() if name in have]
+
+
+@check("VV-DL-01")
+def _dl_generalise(ctx, res):
+    from .._restoration import bundled, synthetic
+
+    rows = []
+    for name, model, gen in _dl_models():
+        net = model.network()
+        for label, structures, seed in (("unseen shapes", synthetic.HELD_OUT, 1000),
+                                        ("training shapes, new seed", synthetic.STRUCTURES, 3000)):
+            sc = bundled.score(net, gen, structures=structures, seed=seed)
+            rows.append({"model": name, "volumes": label,
+                         **{f"{m} {k}": sc[m][k] for m in ("raw", "richardson-lucy", "model") for k in ("ssim", "psnr")}})
+    t = pd.DataFrame(rows)
+    res.tables["scores"] = t
+    unseen = t[t["volumes"] == "unseen shapes"]
+    d_ssim = unseen["model ssim"] - unseen["richardson-lucy ssim"]
+    d_psnr = unseen["model psnr"] - unseen["richardson-lucy psnr"]
+    res.check("smallest SSIM gain over Richardson–Lucy, unseen shapes", d_ssim.min(), ">=",
+              ctx.limits["dl_ssim_vs_rl"], "{:+.3f}")
+    res.check("smallest PSNR gain over Richardson–Lucy, unseen shapes (dB)", d_psnr.min(), ">=",
+              ctx.limits["dl_psnr_vs_rl"], "{:+.2f}")
+    res.check("cases where the model's SSIM is not above the raw image's",
+              int((t["model ssim"] <= t["raw ssim"]).sum()), "==", 0, "{:.0f}")
+    res.metrics = {"ssim_gain_min": float(d_ssim.min()), "psnr_gain_min": float(d_psnr.min())}
+    res.evidence.append(
+        f"{len(unseen)} bundled model{'s' if len(unseen) > 1 else ''}: on textured ellipsoids, a shape never in "
+        f"training, SSIM {unseen['model ssim'].min():.2f}–{unseen['model ssim'].max():.2f} against "
+        f"{unseen['richardson-lucy ssim'].min():.2f}–{unseen['richardson-lucy ssim'].max():.2f} for "
+        f"Richardson–Lucy and {unseen['raw ssim'].min():.2f}–{unseen['raw ssim'].max():.2f} raw; PSNR "
+        f"{d_psnr.min():+.1f} to {d_psnr.max():+.1f} dB over Richardson–Lucy.")
+
+
+def _dl_scene_without(gen, shape, rng, n_remove):
+    """A phantom, its raw image, and the raw image of the same phantom with object k
+    removed (same noise realisation elsewhere), for k < n_remove; with the object masks."""
+    from scipy import ndimage as ndi
+
+    from .._restoration import synthetic as S
+
+    obj = S.phantom(shape, gen.spacing, rng, structures=("spheres",), density=1.0)
+    lab, n = ndi.label(obj > 0)
+    sizes = ndi.sum(np.ones_like(lab), lab, index=np.arange(1, n + 1))
+    keep = [i + 1 for i in np.argsort(sizes)[::-1] if sizes[i] >= 20][:n_remove]
+    clean = S._fft_blur(obj, gen.psf)
+    scale = 200.0 / max(float(clean.max()), 1e-9)
+    noise_seed = int(rng.integers(1 << 30))
+    out = []
+    for k in [None] + keep:
+        o = obj if k is None else np.where(lab == k, 0, obj).astype(np.float32)
+        c = S._fft_blur(o, gen.psf) * scale + 2.0
+        r = np.random.default_rng(noise_seed)
+        out.append(r.poisson(c).astype(np.float32))
+    return out[0], out[1:], [lab == k for k in keep]
+
+
+@check("VV-DL-02")
+def _dl_ghosts(ctx, res):
+    from scipy import ndimage as ndi
+
+    from .._restoration import predict as Pr
+    from .._restoration import richardson_lucy as RL
+
+    rows, noise_rows = [], []
+    be = RL.backend(gpu=False)
+    for name, model, gen in _dl_models():
+        net = model.network()
+        rng = np.random.default_rng(7)
+        full, without, masks = _dl_scene_without(gen, (32, 96, 96), rng, 6)
+        out_full = Pr.restore(net, full)
+        for raw, mask in zip(without, masks):
+            region = ndi.binary_dilation(mask, iterations=1)
+            out = Pr.restore(net, raw)
+            bg = float(np.median(out))
+            with_obj = float((out_full[region] - bg).sum())
+            left = float((out[region] - bg).sum())
+            rows.append({"model": name, "object voxels": int(mask.sum()), "light with": with_obj,
+                         "light without": left, "ratio": max(left, 0.0) / max(with_obj, 1e-9)})
+        noise = np.random.default_rng(8).poisson(5.0, (32, 96, 96)).astype(np.float32)
+        noise += np.random.default_rng(9).normal(0, 1.5, noise.shape).astype(np.float32)
+        m = Pr.restore(net, noise)
+        r = RL.deconvolve(noise, gen.psf, "richardson-lucy", 20, background=float(np.percentile(noise, 1)), be=be)
+        pm, pr = float(m.max() / max(m.mean(), 1e-9)), float(r.max() / max(r.mean(), 1e-9))
+        noise_rows.append({"model": name, "model peak / mean": pm, "Richardson–Lucy peak / mean": pr,
+                           "ratio": pm / pr})
+    t, tn = pd.DataFrame(rows), pd.DataFrame(noise_rows)
+    res.tables["removed objects"], res.tables["noise only"] = t, tn
+    per_model = t.groupby("model")["ratio"].median()
+    res.check("largest median light left where an object was removed", per_model.max(), "<=",
+              ctx.limits["dl_ghost"], "{:.1%}")
+    res.check("largest peak / mean on noise, model over Richardson–Lucy", tn["ratio"].max(), "<=",
+              ctx.limits["dl_noise_peaks"], "{:.2f}")
+    res.metrics = {"ghost_max": float(per_model.max()), "noise_ratio_max": float(tn["ratio"].max())}
+    res.evidence.append(
+        f"Removing an object left {per_model.min():.1%}–{per_model.max():.1%} of its light in its place "
+        f"(median of 6 per model); on noise only, the brightest voxel over the mean was "
+        f"{tn['ratio'].min():.2f}–{tn['ratio'].max():.2f} times Richardson–Lucy's.")
+
+
+@check("VV-DL-04")
+def _dl_mismatch(ctx, res):
+    from dataclasses import replace
+
+    from .. import _processing
+    from .._processing import dl_deconvolution as D
+    from .._restoration import bundled, predict as Pr, synthetic as S
+    from .._restoration.bundled import metrics
+
+    name = "RLN 60x oil confocal"
+    models = {n: m for n, m, _ in _dl_models()}
+    if name not in models:
+        name = next(iter(models))
+    model = models[name]
+    spec = bundled.SPECS[name]
+    net = model.network()
+    shape = (32, 96, 96)
+    off = tuple(1.25 * s for s in model.spacing)
+    cases = {"model's voxels": (bundled.generator(spec), None),
+             "voxels 25 % larger, resampled": (S.Generator(off, bundled.optics(spec)), True),
+             "voxels 25 % larger, not resampled": (S.Generator(off, bundled.optics(spec)), False),
+             "emission 80 nm longer": (S.Generator(model.spacing, replace(bundled.optics(spec),
+                                                                          emission=model.emission + 80)), None)}
+    rows = []
+    for label, (gen, resample) in cases.items():
+        scores = []
+        rng = np.random.default_rng(11)
+        for _ in range(3):
+            raw, target = gen.pair(shape, rng, structures=S.HELD_OUT + ("filaments",))
+            if resample:
+                small = Pr.resample(raw, gen.spacing, model.spacing)
+                out = Pr.resample(Pr.restore(net, small), model.spacing, gen.spacing, shape=raw.shape)
+            else:
+                out = Pr.restore(net, raw)
+            scores.append(metrics(out, target)["ssim"])
+        rows.append({"case": label, "SSIM": float(np.mean(scores))})
+    t = pd.DataFrame(rows).set_index("case")
+    t["SSIM lost"] = t.loc["model's voxels", "SSIM"] - t["SSIM"]
+    res.tables["degradation"] = t.reset_index()
+    # The step's own report of a mismatch.
+    data = np.random.default_rng(12).poisson(4.0, (8, 48, 48)).astype(np.float32)
+    stack = _processing.Stack({"C1": data}, "ZYX", dict(zip("ZYX", off)), emission={"C1": model.emission + 80})
+    _, records, summary = D.restore_stack(stack, {"model": name, "resample": False, "tile": 0, "gpu": False},
+                                          lambda *a: None)
+    named = all(s in summary for s in ("Z voxel", "Y voxel", "X voxel", "emission"))
+    res.check("voxel size and emission mismatches named in the summary", named, "is", True)
+    lost = float(t.loc["voxels 25 % larger, resampled", "SSIM lost"])
+    res.check("SSIM lost on 25 %-off voxels with resampling", lost, "<=", ctx.limits["dl_resample"], "{:.3f}")
+    res.metrics = {k: float(v) for k, v in t["SSIM lost"].items()}
+    own = float(t.loc["model's voxels", "SSIM"])
+    res.evidence.append(
+        f"{name}: SSIM {own:.3f} on its own voxels; with voxels 25 % larger it lost "
+        f"{lost:.3f} when resampled and {t.loc['voxels 25 % larger, not resampled', 'SSIM lost']:.3f} when not; an "
+        f"emission 80 nm longer lost {t.loc['emission 80 nm longer', 'SSIM lost']:.3f}. The step's summary: "
+        f"“{summary}”")
 
 
 @check("VV-SEC-01")

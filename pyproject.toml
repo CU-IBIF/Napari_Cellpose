@@ -64,7 +64,7 @@ ibif-napari = "ibif_napari:napari.yaml"
 where = ["src"]
 
 [tool.setuptools.package-data]
-ibif_napari = ["napari.yaml", "icons/*.png", "manual/*.md", "manual/images/*.png"]
+ibif_napari = ["napari.yaml", "icons/*.png", "manual/*.md", "manual/images/*.png", "_restoration/models/*.npz"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

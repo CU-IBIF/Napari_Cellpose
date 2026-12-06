@@ -38,6 +38,9 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-DEC-02 | Processing | Deconvolution sharpens beads and keeps their intensities | Processing section: Deconvolution (Richardson–Lucy) | validation |
 | VV-DEC-03 | Processing | Wiener–Butterworth needs fewer iterations | Processing section: Deconvolution, Method: Wiener–Butterworth (fast) | verification |
 | VV-DEC-04 | Processing | Tiles and the GPU give the same deconvolution | Processing section: Deconvolution, Tile size, Use the GPU | verification |
+| VV-DL-01 | Processing | The bundled networks restore structures they never saw | Processing section: Deep-learning deconvolution (RLN) | validation |
+| VV-DL-02 | Processing | The networks do not invent objects | Processing section: Deep-learning deconvolution (RLN) | validation |
+| VV-DL-04 | Processing | A model used outside its training is reported | Processing section: Deep-learning deconvolution (RLN): Match the model's voxel size; the step's summary and records | verification |
 | VV-SEC-08 | Secondary objects | Spots found by StarDist | Secondary objects section: Structures inside each object, Method: StarDist | validation |
 | VV-MEAS-01 | Measurements | Object size in µm² / µm³ | Measurements section: area / volume, equivalent diameter | verification |
 | VV-MEAS-02 | Measurements | Object centroids in µm | Measurements section: centroid Z/Y/X (µm), click a row to go to the object | verification |
@@ -530,6 +533,52 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - tiled vs whole, Richardson–Lucy: largest difference <= 0.0001 of the range
 - tiled vs whole, Wiener–Butterworth: largest difference <= 0.001 of the range
 - PyTorch vs NumPy: largest difference <= 0.0001 of the brightest voxel (when PyTorch is installed)
+
+## VV-DL-01: The bundled networks restore structures they never saw
+
+**Requirement.** Each bundled deep-learning deconvolution model (RLN, trained on synthetic points, spheres, shells and filaments) shall restore objects of a shape it was not trained on at least as well as Richardson–Lucy, and better than the raw image.
+
+**Feature.** Processing section: Deep-learning deconvolution (RLN)
+
+**Method.** Test: per bundled model, 4 new synthetic volumes (32 × 96 × 96) of textured ellipsoids (never in training) and 4 of the training structures with a new seed, at the model's microscope and voxel size, with Poisson and read noise; PSNR and SSIM against the target (the object at half the PSF's width) after a least-squares gain and offset, for the raw image, Richardson–Lucy (20 iterations) and the model.
+
+**Acceptance criteria.**
+
+- model SSIM - Richardson–Lucy SSIM >= 0.0 on the unseen shapes, every model
+- model PSNR - Richardson–Lucy PSNR >= 0.0 dB on the unseen shapes, every model
+- model SSIM > raw SSIM on both sets, every model
+
+*needs: torch, rln_models*
+
+## VV-DL-02: The networks do not invent objects
+
+**Requirement.** A bundled model shall not put light where the sample has none: an object removed from the scene shall vanish from the output, and pure noise shall not become brighter spots than Richardson–Lucy makes of it.
+
+**Feature.** Processing section: Deep-learning deconvolution (RLN)
+
+**Method.** Test: per bundled model, a synthetic scene restored with and without one of its objects (same noise elsewhere): the output's light in the removed object's place over that with the object, for 6 objects; and volumes of background and noise only, restored by the model and by Richardson–Lucy (20 iterations): the brightest voxel over the mean.
+
+**Acceptance criteria.**
+
+- light left where an object was removed <= 15% of the light with it (median)
+- peak / mean on pure noise, model over Richardson–Lucy <= 1.0
+
+*needs: torch, rln_models*
+
+## VV-DL-04: A model used outside its training is reported
+
+**Requirement.** The deep-learning deconvolution step shall warn when the image's voxel size or emission wavelength is far from the model's, and resampling to the model's voxel size shall keep the result close to that on the model's own voxels; how much the result degrades is measured.
+
+**Feature.** Processing section: Deep-learning deconvolution (RLN): Match the model's voxel size; the step's summary and records
+
+**Method.** Test: the 60× oil confocal model on synthetic volumes at its voxel size, at voxels 25 % larger in Z and Y-X (resampled, and not) and at an emission 80 nm longer; SSIM against the target in each case, and the step's summary.
+
+**Acceptance criteria.**
+
+- voxel size and emission mismatches named in the summary
+- SSIM lost with resampling <= 0.05
+
+*needs: torch, rln_models*
 
 ## VV-SEC-08: Spots found by StarDist
 

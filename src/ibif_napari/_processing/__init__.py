@@ -14,6 +14,7 @@ from __future__ import annotations
 from .base import AVAILABLE, COMING_SOON, Cancelled, Param, Stack, StepSpec  # noqa: F401
 
 STEPS = {}  # key -> StepSpec, in library order
+REFRESH = []  # callables that re-register steps whose options change (installed models)
 REGISTRY_VERSION = 1  # bumped when steps or their parameters change incompatibly
 
 
@@ -29,7 +30,14 @@ def unregister(key):
     STEPS.pop(key, None)
 
 
+def refresh():
+    """Let steps whose options depend on the machine (e.g. installed models) update them."""
+    for hook in REFRESH:
+        hook()
+
+
 def get(key):
+    refresh()
     try:
         return STEPS[key]
     except KeyError:
@@ -38,6 +46,7 @@ def get(key):
 
 def library():
     """The steps in library order: available first, then those coming soon."""
+    refresh()
     return sorted(STEPS.values(), key=lambda s: (not s.available,))
 
 
@@ -45,6 +54,7 @@ def _load_builtin():
     # They register themselves, in this order in the library.
     from . import registration  # noqa: F401
     from . import deconvolution  # noqa: F401
+    from . import dl_deconvolution  # noqa: F401
     from . import stubs  # noqa: F401
 
 

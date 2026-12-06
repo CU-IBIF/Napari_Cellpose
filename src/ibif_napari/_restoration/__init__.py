@@ -14,10 +14,16 @@ measured ones; `richardson_lucy.deconvolve` (also `deconvolve` here) runs Richar
 Wiener-Butterworth back projector (Guo et al. 2020), optionally with total variation
 regularisation, on the CPU (NumPy) or the GPU (PyTorch), in tiles when the volume is
 large.
+
+Deep-learning restoration (milestone D2): `rln` is the Richardson-Lucy Network
+(PyTorch), `predict` runs a model on a stack, `training` fits one, `synthetic` makes
+training data, `models` reads and lists model files (no PyTorch needed), and `bundled`
+is the recipe of the models shipped in `models/`. The modules that need PyTorch are
+imported only when used.
 """
 from __future__ import annotations
 
-from . import psf  # noqa: F401
+from . import models, psf, synthetic  # noqa: F401
 from .richardson_lucy import (  # noqa: F401
     Backend,
     backend,
