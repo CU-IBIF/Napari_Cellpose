@@ -163,12 +163,18 @@ class Generator:
         """Width (voxels, ZYX) of the Gaussian that makes the target."""
         return self._sigma
 
-    def pair(self, shape, rng, structures=None, photons=None):
+    def pair(self, shape, rng, structures=None, photons=None, density=1.0):
         """One (raw, target) pair of `shape` voxels; raw in photons, target scaled to the
-        same total as the noise-free image."""
+        same total as the noise-free image. `density` 0 gives background and noise only
+        (target all zero), small values a sparse scene with empty space."""
         pad = [min(s // 4, 16) for s in self._psf.shape]
         big = tuple(n + 2 * p for n, p in zip(shape, pad))
-        obj = phantom(big, self.spacing, rng, structures or self.structures)
+        if density <= 0:
+            bg = rng.uniform(*self.background) + (photons or float(np.exp(rng.uniform(*np.log(self.photons))))) * 0.02
+            raw = rng.poisson(np.full(shape, bg, np.float32)).astype(np.float32)
+            raw += rng.normal(0.0, rng.uniform(*self.read_noise), raw.shape).astype(np.float32)
+            return raw, np.zeros(shape, np.float32)
+        obj = phantom(big, self.spacing, rng, structures or self.structures, density=density)
         if obj.max() <= 0:
             obj[tuple(n // 2 for n in big)] = 1.0
         clean = _fft_blur(obj, self._psf)

@@ -494,9 +494,13 @@ REQUIREMENTS = [
         "Test: per bundled model, a synthetic scene restored with and without one of its objects "
         "(same noise elsewhere): the output's light in the removed object's place over that with "
         "the object, for 6 objects; and volumes of background and noise only, restored by the "
-        "model and by Richardson–Lucy (20 iterations): the brightest voxel over the mean.",
+        "model and by Richardson–Lucy (20 iterations): the brightest voxel over the mean; and a "
+        "volume with objects in one third only, restored in 96-pixel tiles (each tile is "
+        "normalised by the network on its own): the brightest voxel in the empty part over that "
+        "on the objects, against Richardson–Lucy's.",
         ["light left where an object was removed <= {dl_ghost:.0%} of the light with it (median)",
-         "peak / mean on pure noise, model over Richardson–Lucy <= {dl_noise_peaks}"],
+         "peak / mean on pure noise, model over Richardson–Lucy <= {dl_noise_peaks}",
+         "empty-tile peak over object peak, model over Richardson–Lucy <= {dl_noise_peaks}"],
         needs=["torch", "rln_models"]),
     Requirement(
         "VV-DL-04", "Processing", "A model used outside its training is reported",

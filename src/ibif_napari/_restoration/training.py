@@ -25,15 +25,25 @@ TARGET_PERCENTILES = (0.0, 99.9)
 
 def normalise_target(t):
     lo, hi = np.percentile(t, TARGET_PERCENTILES)
-    return np.clip((t - lo) / max(hi - lo, 1e-6), 0, None).astype(np.float32)
+    if hi - lo <= 1e-6:  # an empty volume: nothing to restore
+        return np.zeros_like(t, dtype=np.float32)
+    return np.clip((t - lo) / (hi - lo), 0, None).astype(np.float32)
+
+
+EMPTY_FRACTION = 0.15   # volumes of background and noise only
+SPARSE_FRACTION = 0.25  # volumes with few objects and much empty space
 
 
 def pool(generator, n, shape, seed=0, structures=None, progress=None):
-    """`n` normalised (input, target) pairs of `shape` from a synthetic generator."""
+    """`n` normalised (input, target) pairs of `shape` from a synthetic generator. Some
+    are empty or sparse: the network normalises each tile on its own, so it must learn
+    that noise with nothing behind it stays dark (VV-DL-02)."""
     rng = np.random.default_rng(seed)
     xs, ys = [], []
+    n_empty, n_sparse = round(EMPTY_FRACTION * n), round(SPARSE_FRACTION * n)
     for i in range(n):
-        raw, target = generator.pair(shape, rng, structures=structures)
+        density = 0.0 if i < n_empty else (float(rng.uniform(0.05, 0.2)) if i < n_empty + n_sparse else 1.0)
+        raw, target = generator.pair(shape, rng, structures=structures, density=density)
         xs.append(rln.normalise(raw, *TRAIN_PERCENTILES)[0])
         ys.append(normalise_target(target))
         if progress:

@@ -1589,7 +1589,9 @@ def _dl_ghosts(ctx, res):
     from .._restoration import predict as Pr
     from .._restoration import richardson_lucy as RL
 
-    rows, noise_rows = [], []
+    from .._restoration import synthetic as S
+
+    rows, noise_rows, tiled_rows = [], [], []
     be = RL.backend(gpu=False)
     for name, model, gen in _dl_models():
         net = model.network()
@@ -1611,18 +1613,38 @@ def _dl_ghosts(ctx, res):
         pm, pr = float(m.max() / max(m.mean(), 1e-9)), float(r.max() / max(r.mean(), 1e-9))
         noise_rows.append({"model": name, "model peak / mean": pm, "Richardson–Lucy peak / mean": pr,
                            "ratio": pm / pr})
-    t, tn = pd.DataFrame(rows), pd.DataFrame(noise_rows)
-    res.tables["removed objects"], res.tables["noise only"] = t, tn
+        # Objects in one third of a wide volume, restored in tiles: tiles over empty space
+        # are normalised on their own and must stay dark.
+        rng = np.random.default_rng(10)
+        obj = S.phantom((32, 96, 288), gen.spacing, rng, structures=("spheres", "filaments"))
+        obj[:, :, 96:] = 0
+        clean = S._fft_blur(obj, gen.psf)
+        clean *= 200.0 / max(float(clean.max()), 1e-9)
+        raw = rng.poisson(clean + 5.0).astype(np.float32)
+        tiled = Pr.restore(net, raw, tile=96)
+        r = RL.deconvolve(raw, gen.psf, "richardson-lucy", 20, background=float(np.percentile(raw, 1)), be=be)
+        empty = slice(144, None)  # well away from the objects' blur
+        tiled_rows.append({"model": name,
+                           "model: empty peak / object peak": float(tiled[..., empty].max() / tiled[..., :96].max()),
+                           "Richardson–Lucy: empty peak / object peak": float(r[..., empty].max() / r[..., :96].max())})
+    t, tn, tt = pd.DataFrame(rows), pd.DataFrame(noise_rows), pd.DataFrame(tiled_rows)
+    res.tables["removed objects"], res.tables["noise only"], res.tables["empty tiles"] = t, tn, tt
+    tt["ratio"] = tt["model: empty peak / object peak"] / tt["Richardson–Lucy: empty peak / object peak"]
     per_model = t.groupby("model")["ratio"].median()
     res.check("largest median light left where an object was removed", per_model.max(), "<=",
               ctx.limits["dl_ghost"], "{:.1%}")
     res.check("largest peak / mean on noise, model over Richardson–Lucy", tn["ratio"].max(), "<=",
               ctx.limits["dl_noise_peaks"], "{:.2f}")
-    res.metrics = {"ghost_max": float(per_model.max()), "noise_ratio_max": float(tn["ratio"].max())}
+    res.check("largest empty-tile peak (of the object peak), model over Richardson–Lucy", tt["ratio"].max(),
+              "<=", ctx.limits["dl_noise_peaks"], "{:.2f}")
+    res.metrics = {"ghost_max": float(per_model.max()), "noise_ratio_max": float(tn["ratio"].max()),
+                   "empty_tile_ratio_max": float(tt["ratio"].max())}
     res.evidence.append(
         f"Removing an object left {per_model.min():.1%}–{per_model.max():.1%} of its light in its place "
         f"(median of 6 per model); on noise only, the brightest voxel over the mean was "
-        f"{tn['ratio'].min():.2f}–{tn['ratio'].max():.2f} times Richardson–Lucy's.")
+        f"{tn['ratio'].min():.2f}–{tn['ratio'].max():.2f} times Richardson–Lucy's; restored in 96-pixel tiles, "
+        f"empty tiles peaked at {tt['model: empty peak / object peak'].max():.1%} of the objects' peak "
+        f"(Richardson–Lucy {tt['Richardson–Lucy: empty peak / object peak'].max():.1%}).")
 
 
 @check("VV-DL-04")
