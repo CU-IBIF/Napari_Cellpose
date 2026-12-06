@@ -101,6 +101,7 @@ def score(model, gen, n=4, shape=(32, 96, 96), seed=1000, structures=S.HELD_OUT,
     from .predict import restore
     rng = np.random.default_rng(seed)
     out = {"raw": [], "richardson-lucy": [], "model": []}
+    flux = []
     be = RL.backend(gpu=False)
     for _ in range(n):
         raw, target = gen.pair(shape, rng, structures=structures, photons=photons)
@@ -108,9 +109,13 @@ def score(model, gen, n=4, shape=(32, 96, 96), seed=1000, structures=S.HELD_OUT,
         bg = float(np.percentile(raw, 1))
         dec = RL.deconvolve(raw, gen.psf, "richardson-lucy", 20, background=bg, be=be)
         out["richardson-lucy"].append(metrics(dec, target))
-        out["model"].append(metrics(restore(model, raw, device=device), target))
-    return {k: {m: round(float(np.mean([s[m] for s in v])), 4) for m in ("psnr", "ssim")}
-            for k, v in out.items()}
+        restored = restore(model, raw, device=device)
+        out["model"].append(metrics(restored, target))
+        flux.append(float(restored.sum(dtype=np.float64) / max(float(target.sum(dtype=np.float64)), 1e-9)))
+    scores = {k: {m: round(float(np.mean([s[m] for s in v])), 4) for m in ("psnr", "ssim")}
+              for k, v in out.items()}
+    scores["model"]["flux"] = [round(f, 3) for f in flux]  # model's total light / the objects'
+    return scores
 
 
 def build(name, folder=None, device=None, progress=print):
@@ -128,7 +133,10 @@ def build(name, folder=None, device=None, progress=print):
                              device=device, progress=lambda f, m: progress(f"{name}: {m}"), log_every=100)
     seconds = time.time() - t0
     model = model.cpu()
+    from .predict import calibrate
+    model.gain = calibrate(model, gen)
     c = card(name, spec, gen, history, seconds, model.config)
+    c["normalisation"]["gain"] = model.gain
     c["validation"] = {
         "held_out": score(model, gen),
         "training_structures": score(model, gen, structures=S.STRUCTURES, seed=2000),

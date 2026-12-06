@@ -1538,7 +1538,8 @@ def _dl_generalise(ctx, res):
                                         ("training shapes, new seed", synthetic.STRUCTURES, 3000)):
             sc = bundled.score(net, gen, structures=structures, seed=seed)
             rows.append({"model": name, "volumes": label,
-                         **{f"{m} {k}": sc[m][k] for m in ("raw", "richardson-lucy", "model") for k in ("ssim", "psnr")}})
+                         **{f"{m} {k}": sc[m][k] for m in ("raw", "richardson-lucy", "model") for k in ("ssim", "psnr")},
+                         "worst light / truth": max(sc["model"]["flux"], key=lambda f: abs(f - 1))})
     t = pd.DataFrame(rows)
     res.tables["scores"] = t
     unseen = t[t["volumes"] == "unseen shapes"]
@@ -1550,7 +1551,11 @@ def _dl_generalise(ctx, res):
               ctx.limits["dl_psnr_vs_rl"], "{:+.2f}")
     res.check("cases where the model's SSIM is not above the raw image's",
               int((t["model ssim"] <= t["raw ssim"]).sum()), "==", 0, "{:.0f}")
-    res.metrics = {"ssim_gain_min": float(d_ssim.min()), "psnr_gain_min": float(d_psnr.min())}
+    flux_err = float((t["worst light / truth"] - 1).abs().max())
+    res.check("largest |restored light / objects' light - 1| (one volume)", flux_err, "<=",
+              ctx.limits["dl_flux"], "{:.1%}")
+    res.metrics = {"ssim_gain_min": float(d_ssim.min()), "psnr_gain_min": float(d_psnr.min()),
+                   "flux_error_max": flux_err}
     res.evidence.append(
         f"{len(unseen)} bundled model{'s' if len(unseen) > 1 else ''}: on textured ellipsoids, a shape never in "
         f"training, SSIM {unseen['model ssim'].min():.2f}–{unseen['model ssim'].max():.2f} against "
@@ -1610,8 +1615,8 @@ def _dl_ghosts(ctx, res):
         noise += np.random.default_rng(9).normal(0, 1.5, noise.shape).astype(np.float32)
         m = Pr.restore(net, noise)
         r = RL.deconvolve(noise, gen.psf, "richardson-lucy", 20, background=float(np.percentile(noise, 1)), be=be)
-        pm, pr = float(m.max() / max(m.mean(), 1e-9)), float(r.max() / max(r.mean(), 1e-9))
-        noise_rows.append({"model": name, "model peak / mean": pm, "Richardson–Lucy peak / mean": pr,
+        pm, pr = float(m.max()), float(r.max())
+        noise_rows.append({"model": name, "model brightest voxel": pm, "Richardson–Lucy brightest voxel": pr,
                            "ratio": pm / pr})
         # Objects in one third of a wide volume, restored in tiles: tiles over empty space
         # are normalised on their own and must stay dark.
@@ -1633,7 +1638,7 @@ def _dl_ghosts(ctx, res):
     per_model = t.groupby("model")["ratio"].median()
     res.check("largest median light left where an object was removed", per_model.max(), "<=",
               ctx.limits["dl_ghost"], "{:.1%}")
-    res.check("largest peak / mean on noise, model over Richardson–Lucy", tn["ratio"].max(), "<=",
+    res.check("largest brightest voxel on noise, model over Richardson–Lucy", tn["ratio"].max(), "<=",
               ctx.limits["dl_noise_peaks"], "{:.2f}")
     res.check("largest empty-tile peak (of the object peak), model over Richardson–Lucy", tt["ratio"].max(),
               "<=", ctx.limits["dl_noise_peaks"], "{:.2f}")
@@ -1641,7 +1646,7 @@ def _dl_ghosts(ctx, res):
                    "empty_tile_ratio_max": float(tt["ratio"].max())}
     res.evidence.append(
         f"Removing an object left {per_model.min():.1%}–{per_model.max():.1%} of its light in its place "
-        f"(median of 6 per model); on noise only, the brightest voxel over the mean was "
+        f"(median of 6 per model); on noise only, the brightest voxel was "
         f"{tn['ratio'].min():.2f}–{tn['ratio'].max():.2f} times Richardson–Lucy's; restored in 96-pixel tiles, "
         f"empty tiles peaked at {tt['model: empty peak / object peak'].max():.1%} of the objects' peak "
         f"(Richardson–Lucy {tt['Richardson–Lucy: empty peak / object peak'].max():.1%}).")

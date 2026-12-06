@@ -30,7 +30,8 @@ def normalise_target(t):
     return np.clip((t - lo) / (hi - lo), 0, None).astype(np.float32)
 
 
-EMPTY_FRACTION = 0.15   # volumes of background and noise only
+EMPTY_FRACTION = 0.10   # volumes of background and noise only, normalised on their own
+DIM_EMPTY_FRACTION = 0.15  # the same, scaled as an empty tile of a bright image would be
 SPARSE_FRACTION = 0.25  # volumes with few objects and much empty space
 
 
@@ -40,11 +41,16 @@ def pool(generator, n, shape, seed=0, structures=None, progress=None):
     that noise with nothing behind it stays dark (VV-DL-02)."""
     rng = np.random.default_rng(seed)
     xs, ys = [], []
-    n_empty, n_sparse = round(EMPTY_FRACTION * n), round(SPARSE_FRACTION * n)
+    n_dim = round(DIM_EMPTY_FRACTION * n)
+    n_empty, n_sparse = round(EMPTY_FRACTION * n) + n_dim, round(SPARSE_FRACTION * n)
     for i in range(n):
         density = 0.0 if i < n_empty else (float(rng.uniform(0.05, 0.2)) if i < n_empty + n_sparse else 1.0)
         raw, target = generator.pair(shape, rng, structures=structures, density=density)
-        xs.append(rln.normalise(raw, *TRAIN_PERCENTILES)[0])
+        x, lo, hi = rln.normalise(raw, *TRAIN_PERCENTILES)
+        if i < n_dim:  # as if objects elsewhere in the image set the scale
+            peak = float(np.exp(rng.uniform(*np.log(generator.photons))))
+            x = ((raw - lo) / max(peak, hi - lo)).astype(np.float32)
+        xs.append(x)
         ys.append(normalise_target(target))
         if progress:
             progress((i + 1) / n, f"training data {i + 1} of {n}")

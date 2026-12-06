@@ -192,6 +192,10 @@ def test_restore_keeps_flux_and_resample_round_trips(torch):
     out = Pr.restore(net, vol)
     lo = np.percentile(vol, 0.2)
     assert out.min() >= 0 and abs(out.sum() - np.maximum(vol - lo, 0).sum()) < 1e-3 * out.sum()
+    net.gain = 2.0  # a calibrated model: fixed gain, so dark output stays dark
+    x, lo, hi = rln.normalise(vol, *Pr.PERCENTILES)
+    expected = np.maximum(rln.predict(net, x), 0) * (hi - lo) * 2.0
+    assert np.allclose(Pr.restore(net, vol), expected, rtol=1e-5, atol=1e-5)
     with pytest.raises(ValueError, match="Z stack"):
         Pr.restore(net, vol[0][None])
     small = Pr.resample(vol, (0.5, 0.1, 0.1), (1.0, 0.2, 0.2))

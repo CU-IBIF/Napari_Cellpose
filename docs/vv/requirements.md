@@ -540,13 +540,14 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 
 **Feature.** Processing section: Deep-learning deconvolution (RLN)
 
-**Method.** Test: per bundled model, 4 new synthetic volumes (32 × 96 × 96) of textured ellipsoids (never in training) and 4 of the training structures with a new seed, at the model's microscope and voxel size, with Poisson and read noise; PSNR and SSIM against the target (the object at half the PSF's width) after a least-squares gain and offset, for the raw image, Richardson–Lucy (20 iterations) and the model.
+**Method.** Test: per bundled model, 4 new synthetic volumes (32 × 96 × 96) of textured ellipsoids (never in training) and 4 of the training structures with a new seed, at the model's microscope and voxel size, with Poisson and read noise; PSNR and SSIM against the target (the object at half the PSF's width) after a least-squares gain and offset, for the raw image, Richardson–Lucy (20 iterations) and the model; and the model's total light over the objects' (without background).
 
 **Acceptance criteria.**
 
 - model SSIM - Richardson–Lucy SSIM >= 0.0 on the unseen shapes, every model
 - model PSNR - Richardson–Lucy PSNR >= 0.0 dB on the unseen shapes, every model
 - model SSIM > raw SSIM on both sets, every model
+- the restored light within 35% of the objects' true light in every volume (reported: network output is not for intensity measurement)
 
 *needs: torch, rln_models*
 
@@ -556,12 +557,12 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 
 **Feature.** Processing section: Deep-learning deconvolution (RLN)
 
-**Method.** Test: per bundled model, a synthetic scene restored with and without one of its objects (same noise elsewhere): the output's light in the removed object's place over that with the object, for 6 objects; and volumes of background and noise only, restored by the model and by Richardson–Lucy (20 iterations): the brightest voxel over the mean; and a volume with objects in one third only, restored in 96-pixel tiles (each tile is normalised by the network on its own): the brightest voxel in the empty part over that on the objects, against Richardson–Lucy's.
+**Method.** Test: per bundled model, a synthetic scene restored with and without one of its objects (same noise elsewhere): the output's light in the removed object's place over that with the object, for 6 objects; and volumes of background and noise only, restored by the model and by Richardson–Lucy (20 iterations): the brightest voxel; and a volume with objects in one third only, restored in 96-pixel tiles (each tile is normalised by the network on its own): the brightest voxel in the empty part over that on the objects, against Richardson–Lucy's.
 
 **Acceptance criteria.**
 
 - light left where an object was removed <= 15% of the light with it (median)
-- peak / mean on pure noise, model over Richardson–Lucy <= 1.0
+- brightest voxel on pure noise, model over Richardson–Lucy <= 1.0
 - empty-tile peak over object peak, model over Richardson–Lucy <= 1.0
 
 *needs: torch, rln_models*

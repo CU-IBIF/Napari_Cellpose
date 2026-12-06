@@ -440,9 +440,13 @@ wavelength (more than 40 nm) far from the model's. Warnings also appear in the s
 > **Network output is an estimate.** The network was trained on synthetic images; on yours it
 > may sharpen differently from Richardson–Lucy and, outside what it was trained on (another
 > objective, voxel size or wavelength), it may soften or distort structures. In tests it did
-> not create objects where there were none (V&V VV-DL-02). The total intensity of each stack
-> is kept, but **Measurements** warns when an image measured was made by this step: compare
-> with the raw image before relying on intensities.
+> not create objects where there were none, also in empty parts of large images and in
+> volumes of noise only (V&V VV-DL-02). Intensities are scaled with a factor measured on
+> synthetic images, so totals are only approximately kept (VV-DL-01 reports how closely);
+> unlike Richardson–Lucy, the network does not conserve intensity by construction.
+> **Measurements** warns when an image measured was made by this step: measure intensities
+> on the raw (or Richardson–Lucy) image, and use the network's output for segmentation and
+> display.
 
 The pipeline is saved with the workspace. **Export…** saves it as a JSON file, and
 **Import…** opens one, so the same corrections can be applied to other images. A processed

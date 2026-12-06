@@ -83,7 +83,9 @@ class Model:
         if arch.get("name") != "RLN":
             raise ValueError(f"{self.name}: unknown architecture {arch.get('name')!r}")
         from . import rln
-        return rln.from_arrays(self.weights(), arch.get("config", {}))
+        net = rln.from_arrays(self.weights(), arch.get("config", {}))
+        net.gain = (self.card.get("normalisation") or {}).get("gain")
+        return net
 
     def describe(self):
         m = self.card["microscope"]
