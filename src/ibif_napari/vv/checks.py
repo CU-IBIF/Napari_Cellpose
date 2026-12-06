@@ -1628,7 +1628,8 @@ def _dl_ghosts(ctx, res):
         raw = rng.poisson(clean + 5.0).astype(np.float32)
         tiled = Pr.restore(net, raw, tile=96)
         r = RL.deconvolve(raw, gen.psf, "richardson-lucy", 20, background=float(np.percentile(raw, 1)), be=be)
-        empty = slice(144, None)  # well away from the objects' blur
+        # Well away from the objects' blur, on both sides (the blur wraps around the edges).
+        empty = slice(144, 240)
         tiled_rows.append({"model": name,
                            "model: empty peak / object peak": float(tiled[..., empty].max() / tiled[..., :96].max()),
                            "Richardson–Lucy: empty peak / object peak": float(r[..., empty].max() / r[..., :96].max())})

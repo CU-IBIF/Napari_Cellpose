@@ -72,6 +72,10 @@ def divide(a, x):
     return _Divide.apply(a, x)
 
 
+class _Collected(Exception):
+    """Stops a forward pass once a layer has collected its statistics."""
+
+
 class LayerNorm(nn.Module):
     """Normalise each sample over its channels and voxels; scale and offset per channel
     (tf.contrib.layers.layer_norm with its defaults)."""
@@ -80,11 +84,28 @@ class LayerNorm(nn.Module):
         super().__init__()
         self.weight = nn.Parameter(torch.ones(channels))
         self.bias = nn.Parameter(torch.zeros(channels))
+        # Tiled prediction (`predict`) sets these to use the whole volume's statistics:
+        # `collect` (a function giving the voxels this tile owns) accumulates them,
+        # `fixed` (mean, variance) applies them.
+        self.collect = None
+        self.fixed = None
+        self.acc = None
 
     def forward(self, x):
-        dims = tuple(range(1, x.ndim))
-        mean = x.mean(dim=dims, keepdim=True)
-        var = x.var(dim=dims, keepdim=True, unbiased=False)
+        if self.fixed is not None:
+            mean, var = self.fixed
+        elif self.collect is not None:
+            m = self.collect(x).to(x.dtype)
+            n = float(m.sum()) * x.shape[1]
+            xd = x.double()
+            s, ss = float((xd * m).sum()), float((xd * xd * m).sum())
+            a = self.acc or (0.0, 0.0, 0.0)
+            self.acc = (a[0] + s, a[1] + ss, a[2] + n)
+            raise _Collected
+        else:
+            dims = tuple(range(1, x.ndim))
+            mean = x.mean(dim=dims, keepdim=True)
+            var = x.var(dim=dims, keepdim=True, unbiased=False)
         x = (x - mean) / torch.sqrt(var + LN_EPS)
         shape = (1, -1) + (1,) * (x.ndim - 2)
         return x * self.weight.view(shape) + self.bias.view(shape)
@@ -273,10 +294,55 @@ def _even_pad(shape, minimum=8):
     return out
 
 
+def _norm_layers(model, device):
+    """The LayerNorm modules in the order a forward pass uses them."""
+    order = []
+    hooks = [m.register_forward_pre_hook(lambda mod, inp: order.append(mod))
+             for m in model.modules() if isinstance(m, LayerNorm)]
+    try:
+        model(torch.zeros(1, 1, 8, 16, 16, device=device))
+    finally:
+        for h in hooks:
+            h.remove()
+    return order
+
+
+def _owned(starts, n, size):
+    """Per tile start, the [a, b) it owns along one axis (overlaps split in the middle,
+    on even coordinates so the half-resolution path splits the same way)."""
+    out = []
+    for i, a in enumerate(starts):
+        lo = 0 if i == 0 else (a + starts[i - 1] + size) // 2 // 2 * 2
+        hi = n if i == len(starts) - 1 else (starts[i + 1] + a + size) // 2 // 2 * 2
+        out.append((lo - a, hi - a))
+    return out
+
+
+def _mask_fn(full_shape, nz, own_y, own_x):
+    """For a tensor of any resolution of a tile, the voxels the tile owns."""
+    dz, dy, dx = full_shape
+
+    def mask(x):
+        d, h, w = x.shape[-3:]
+        fz, fy, fx = dz // d, dy // h, dx // w
+        m = torch.zeros((1, 1, d, h, w), dtype=torch.bool, device=x.device)
+        m[..., : -(-nz // fz), own_y[0] // fy: own_y[1] // fy, own_x[0] // fx: own_x[1] // fx] = True
+        return m
+    return mask
+
+
 @torch.no_grad()
 def predict(model, volume, device="cpu", tile=0, overlap=32, progress=None):
     """Run the network on a normalised ZYX volume, in Y-X tiles of `tile` pixels (0: the
-    whole volume) that overlap by `overlap` and are blended linearly. Returns float32."""
+    whole volume) that overlap by `overlap` and are blended linearly. Returns float32.
+
+    The network normalises its layers over the whole of its input, so a tile run on its
+    own would be normalised to itself: a tile over empty space would have its noise
+    stretched into bright spots. In tiles, each layer's statistics are therefore first
+    gathered over the whole volume (each tile counting the voxels it owns), one layer
+    after the other, and then used in every tile. That costs several passes over the
+    tiles (more with many small tiles), and gives the whole volume's result to within a
+    few % at the tiles' edges."""
     volume = np.asarray(volume, np.float32)
     if volume.ndim != 3:
         raise ValueError("RLN works on Z stacks (ZYX)")
@@ -293,19 +359,55 @@ def predict(model, volume, device="cpu", tile=0, overlap=32, progress=None):
         if xs[-1] + tile < nx:
             xs.append(nx - tile)
         starts = [(y, x, min(tile, ny), min(tile, nx)) for y in ys for x in xs]
-    out = np.zeros(volume.shape, np.float32)
-    weight = np.zeros(volume.shape[1:], np.float32)
-    for n, (y0, x0, th, tw) in enumerate(starts):
+    def tensor(y0, x0, th, tw):
         block = volume[:, y0:y0 + th, x0:x0 + tw]
         pads = _even_pad(block.shape)
         padded = np.pad(block, pads, mode="reflect" if min(block.shape) > 1 else "edge")
-        t = torch.as_tensor(padded[None, None], device=device)
-        pred = model(t)[2][0, 0].cpu().numpy()[: block.shape[0], : block.shape[1], : block.shape[2]]
+        return torch.as_tensor(padded[None, None], device=device), block.shape
+
+    layers = []
+    if len(starts) > 1:
+        ys = sorted({s[0] for s in starts})
+        xs = sorted({s[1] for s in starts})
+        own_y = dict(zip(ys, _owned(ys, ny, starts[0][2])))
+        own_x = dict(zip(xs, _owned(xs, nx, starts[0][3])))
+        layers = _norm_layers(model, device)
+    try:
+        for k, layer in enumerate(layers):
+            layer.acc = None
+            for y0, x0, th, tw in starts:
+                t, _ = tensor(y0, x0, th, tw)
+                layer.collect = _mask_fn(t.shape[-3:], nz, own_y[y0], own_x[x0])
+                try:
+                    model(t)
+                except _Collected:
+                    pass
+            layer.collect = None
+            s1, s2, cnt = layer.acc
+            mean = s1 / cnt
+            layer.fixed = (torch.tensor(mean, device=device, dtype=torch.float32),
+                           torch.tensor(max(s2 / cnt - mean * mean, 0.0), device=device, dtype=torch.float32))
+            if progress is not None:
+                progress(0.5 * (k + 1) / len(layers), f"statistics of layer {k + 1} of {len(layers)}")
+        out = _blend(model, starts, tensor, volume.shape, overlap, ny, nx, progress, 0.5 if layers else 0.0)
+    finally:
+        for layer in layers:
+            layer.collect = layer.fixed = layer.acc = None
+    return out
+
+
+def _blend(model, starts, tensor, shape, overlap, ny, nx, progress, done):
+    out = np.zeros(shape, np.float32)
+    weight = np.zeros(shape[1:], np.float32)
+    for n, (y0, x0, th, tw) in enumerate(starts):
+        t, bshape = tensor(y0, x0, th, tw)
+        pred = model(t)[2][0, 0].cpu().numpy()[: bshape[0], : bshape[1], : bshape[2]]
         w = (_ramp(th, overlap if th < ny else 0)[:, None] * _ramp(tw, overlap if tw < nx else 0)[None, :])
         out[:, y0:y0 + th, x0:x0 + tw] += pred * w[None]
         weight[y0:y0 + th, x0:x0 + tw] += w
         if progress is not None:
-            progress((n + 1) / len(starts), f"tile {n + 1} of {len(starts)}" if len(starts) > 1 else "")
+            progress(done + (1 - done) * (n + 1) / len(starts),
+                     f"tile {n + 1} of {len(starts)}" if len(starts) > 1 else "")
     return out / np.maximum(weight, 1e-6)[None]
 
 

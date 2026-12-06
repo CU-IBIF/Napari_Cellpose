@@ -170,7 +170,7 @@ def test_weights_round_trip_through_a_model_file(torch, model_folder):
         rln.from_arrays({}, {})
 
 
-def test_tiled_prediction_matches_whole_away_from_seams(torch):
+def test_tiled_prediction_matches_whole(torch):
     from ibif_napari._restoration import rln
     torch.manual_seed(0)
     net = rln.RLN().eval()
@@ -178,8 +178,9 @@ def test_tiled_prediction_matches_whole_away_from_seams(torch):
     whole = rln.predict(net, vol)
     tiled = rln.predict(net, vol, tile=64, overlap=32)
     assert tiled.shape == whole.shape
-    # Layer normalisation is per tile, so tiles differ a little; the blend keeps them close.
-    assert np.corrcoef(whole.ravel(), tiled.ravel())[0, 1] > 0.9
+    # Tiles use the whole volume's layer statistics, so they match the whole up to edges.
+    assert np.abs(tiled - whole).max() < 0.05 * whole.max()
+    assert np.corrcoef(whole.ravel(), tiled.ravel())[0, 1] > 0.999
     odd = rln.predict(net, vol[:7, :45, :33])  # odd sizes are padded
     assert odd.shape == (7, 45, 33)
 
