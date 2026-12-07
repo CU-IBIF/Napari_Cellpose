@@ -1,6 +1,6 @@
 # Plan: deep-learning deconvolution and restoration in Processing
 
-Status: **D0 done; D1 done (0.40.0, 2026-12-01)** except the measured-PSF field in the panel (§4, *D1 outcome*); D2 next. Builds on the Processing framework (M4–M7 of
+Status: **D0 done; D1 done (0.40.0, 2026-12-01)** except the measured-PSF field in the panel (§4, *D1 outcome*); **D2 built (0.41.0, 2026-12-07)**, VV-DL-01's light criterion open (§4, *D2 outcome*); D3 next. Builds on the Processing framework (M4–M7 of
 `processing-and-inclusions-plan.md`) and replaces the *Deconvolution (Richardson–Lucy)*
 stub in `src/ibif_napari/_processing/stubs.py`.
 
@@ -170,6 +170,37 @@ can start once the PSF code exists.
   narrowing relative to the raw image (deconvolved point beads are limited by the pixel
   size, so "within 15 % of the noise-free limit" is not meaningful at 20×) and the
   per-bead intensity; VV-DEC-03 counts the classic iterations Wiener–Butterworth saves.
+
+**D2 outcome (2026-12-07).**
+
+- *Built*: `_restoration/rln.py` (the RLN network ported from the MIT RLN-package,
+  16,002 parameters), synthetic training data and training (`synthetic.py`,
+  `training.py`), model files with cards and a registry (`models.py`; `.npz`, no
+  pickle), the recipe of the bundled models (`bundled.py`), and the Processing step
+  *Deep-learning deconvolution (RLN)* with resampling to the model's voxel size and
+  mismatch warnings. Measurements warns when an image measured was made by the step
+  (the first part of RQ-DL-05; Cytometry and the data dictionary follow in D4).
+- *Bundled models* (synthetic data only, 520 nm, ~25 min each on 4 CPU cores):
+  60×/1.4 oil confocal and spinning disk, 20×/0.75 air confocal and spinning disk —
+  four instead of the one planned, to cover D1's objectives.
+- *Findings*: (1) the network normalises each layer over its whole input, so a tile
+  over empty space had its noise stretched into bright spots; tiled prediction now
+  gathers each layer's statistics over the whole volume first (several passes, ~20×
+  slower in tiles on CPU) and matches whole-volume prediction. (2) Matching the
+  output's total to the input's poured the light of pure noise into the few voxels the
+  network left; models now have a fixed gain, measured on synthetic scenes and kept in
+  the card. (3) Training needs empty and sparse volumes (40 % of the pool) for noise to
+  stay dark. (4) The network does not conserve intensity: the restored light was
+  0.7–2.1× the truth per volume (worst: 20× spinning disk), against Richardson–Lucy's
+  ±2 %. Network output is for segmentation and display; intensities are measured on
+  the raw or R–L image.
+- *V&V*: VV-DL-01 quality — SSIM on unseen shapes 0.85–0.97 against 0.44–0.72 for R–L,
+  PSNR +1.9 to +6.2 dB; VV-DL-02 — removed objects leave < 1 % of their light, noise
+  only and empty tiles peak at ≤ 10 % of R–L's; VV-DL-04 — mismatches named, 0.024
+  SSIM lost on 25 %-off voxels when resampled. **Open**: VV-DL-01's light criterion
+  (≤ 50 % off in every volume) fails at 107 % (20× spinning disk, one sparse volume);
+  whether to tighten the calibration or keep the criterion as a report is the
+  requester's decision.
 
 ## 5. Verification & validation
 
