@@ -65,3 +65,21 @@ def test_closing_a_request_midway_does_not_mix_up_replies(proc):
     gen.close()  # abandoned without cancel()
     out = wait(proc.call("segment", np.zeros((5, 5)), model="x"), timeout=60)
     assert out.shape == (5, 5)
+
+
+def test_cancel_just_after_the_child_starts_is_a_cancel(proc, monkeypatch):
+    # Another thread's Cancel can land between starting the child and using it; the
+    # request must then end as cancelled, not fail on the forgotten child.
+    start = proc._start
+
+    def start_then_cancel():
+        out = start()
+        proc.cancel()
+        return out
+
+    monkeypatch.setattr(proc, "_start", start_then_cancel)
+    with pytest.raises(Cancelled):
+        wait(proc.call("segment", np.zeros((4, 4)), model="x"), timeout=60)
+    monkeypatch.undo()
+    assert not proc.busy
+    assert wait(proc.call("segment", np.zeros((4, 4)), model="x"), timeout=60).shape == (4, 4)

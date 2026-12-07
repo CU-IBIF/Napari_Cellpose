@@ -72,15 +72,21 @@ class CellposeProcess:
         self.loaded = set()  # (model, gpu) loaded in the current child
 
     def _start(self):
-        if self._proc is not None and self._proc.is_alive():
-            return
+        """The child and its pipe, started if needed. Returned rather than read back from
+        `self`: a Cancel from another thread may forget them (`_reset`) at any moment."""
+        with self._mutex:
+            proc, conn = self._proc, self._conn
+        if proc is not None and conn is not None and proc.is_alive():
+            return proc, conn
         ctx = mp.get_context("spawn")  # fork is unsafe with Qt/PyTorch threads
         parent, child = ctx.Pipe()
-        self._proc = ctx.Process(target=_serve, args=(child, self.backend), daemon=True)
-        self._proc.start()
+        proc = ctx.Process(target=_serve, args=(child, self.backend), daemon=True)
+        proc.start()
         child.close()
-        self._conn = parent
-        self.loaded = set()
+        with self._mutex:
+            self._proc, self._conn = proc, parent
+            self.loaded = set()
+        return proc, parent
 
     def call(self, op, *args, **kwargs):
         token = object()
@@ -96,8 +102,10 @@ class CellposeProcess:
         pending = None  # the pipe while our request is unanswered
         try:
             self._cancelled = False
-            self._start()
-            proc, conn = self._proc, self._conn
+            proc, conn = self._start()
+            if self._cancelled:  # cancelled while the child was starting
+                self._reset(conn)
+                raise Cancelled()
             try:
                 conn.send((op, args, kwargs))  # a large image takes a while to go through
             except (OSError, ValueError):  # the child was stopped meanwhile (Cancel), or died
