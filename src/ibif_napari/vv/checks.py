@@ -200,6 +200,14 @@ def _missing(ctx, req):
             return "writing/reading CZI needs pylibCZIrw and bioio-czi"
         if need == "lif" and find_spec("bioio_lif") is None:
             return "reading LIF needs bioio-lif"
+        if need == "torch" and find_spec("torch") is None:
+            return "PyTorch is not installed (deep-learning restoration)"
+        if need == "rln_models":
+            from .._restoration import bundled, models
+
+            have = {m.name for m in models.available().values() if m.bundled}
+            if not have & set(bundled.SPECS):
+                return "no bundled restoration model is installed"
     return None
 
 
@@ -1297,6 +1305,414 @@ def _reg_intensity(ctx, res):
     res.metrics = {"largest relative difference": worst}
     res.evidence.append(f"Mean intensity of the field after registration is within {worst:.2%} of the "
                         f"reference frame's (28 frames, linear interpolation).")
+
+
+# ---- deconvolution ---------------------------------------------------------------------------
+
+
+DEC_CASES = (("60× / 1.4 oil", (0.2, 0.065, 0.065)), ("20× / 0.75 air", (0.8, 0.2, 0.2)))
+
+
+def _bead_scene(objective, modality, spacing, snr, seed=0):
+    """A lattice of point beads of random brightness, blurred with the model PSF (sample
+    index 1.45) with Poisson noise at a peak SNR: (image, psf, points, brightness, half box)."""
+    from .._restoration import psf as P
+
+    kw = dict(modality=modality, sample=1.45, emission=520.0)
+    if modality == "spinning disk":
+        kw.update(disk_pinhole_um=P.DISK_PINHOLE_UM, crosstalk=P.disk_crosstalk())
+    o = P.optics_for(objective, **kw)
+    widths = P.fwhm(P.compute(spacing, o), spacing)
+    step_z = int(np.ceil(4 * widths[0] / spacing[0]))
+    step_xy = int(np.ceil(6 * widths[1] / spacing[1]))
+    shape = (4 * step_z, 7 * step_xy, 7 * step_xy)
+    rng = np.random.default_rng(seed)
+    truth = np.zeros(shape, np.float32)
+    points, bright = [], []
+    for z in range(step_z, shape[0] - step_z + 1, step_z):
+        for y in range(step_xy, shape[1] - step_xy + 1, step_xy):
+            for x in range(step_xy, shape[2] - step_xy + 1, step_xy):
+                b = rng.uniform(500, 2000)
+                truth[z, y, x] = b
+                points.append((z, y, x))
+                bright.append(b)
+    h = P.compute(spacing, o, max_shape=shape)
+    from scipy.signal import fftconvolve
+
+    img = np.clip(fftconvolve(truth, h, mode="same"), 0, None)
+    scale = snr ** 2 / img.max()
+    noisy = (rng.poisson(img * scale) / scale).astype(np.float32)
+    return noisy, h, points, np.array(bright), (step_z // 2, step_xy // 2, step_xy // 2)
+
+
+def _bead_stats(img, points, bright, spacing, half):
+    from .._restoration import psf as P
+
+    widths, ratio = [], []
+    for p, b in zip(points, bright):
+        box = tuple(slice(c - h, c + h + 1) for c, h in zip(p, half))
+        widths.append(P.fwhm(img[box], spacing))
+        ratio.append(img[box].sum() / b)
+    ratio = np.array(ratio)
+    return np.median(widths, axis=0), float(np.median(ratio)), float(ratio.std() / ratio.mean())
+
+
+@check("VV-DEC-01")
+def _dec_psf(ctx, res):
+    import math
+
+    from scipy import special
+
+    from .._restoration import psf as P
+
+    o = P.Optics(na=0.5, immersion=1.0, sample=1.0, emission=500, modality="widefield")
+    r = np.linspace(0.0, 2.0, 81)
+    got = P.field_intensity(r, [0.0], 500, o, apodize=False)[:, 0]
+    v = 2 * math.pi / 0.5 * 0.5 * r
+    with np.errstate(invalid="ignore", divide="ignore"):
+        airy = np.where(v > 0, (special.j1(v) / v) ** 2, 0.25)
+    airy_err = float(np.max(np.abs(got / got[0] - airy / airy[0])))
+    n, na, lam = 1.515, 1.4, 520.0
+    o = P.Optics(na=na, immersion=n, sample=n, emission=lam, modality="widefield")
+    z = np.linspace(-1.5, 1.5, 61)
+    got = P.field_intensity([0.0], z, lam, o, apodize=False)[0]
+    k = 2 * math.pi / (lam / 1000)
+    c0 = math.sqrt(n ** 2 - na ** 2)
+    exact = []
+    for zz in z:
+        if abs(zz) < 1e-12:
+            e = (n ** 2 - c0 ** 2) / 2
+        else:
+            a = k * zz
+            f = (lambda c, a=a: np.exp(1j * a * c) * (c / (1j * a) + 1 / a ** 2))
+            e = f(n) - f(c0)
+        exact.append(abs(e / na ** 2) ** 2)
+    exact = np.array(exact)
+    axial_err = float(np.max(np.abs(got / got.max() - exact / exact.max())))
+    sp = (0.1, 0.02, 0.02)
+    wf = P.fwhm(P.compute(sp, P.Optics(na=1.4, emission=lam, modality="widefield"), shape=(5, 81, 81)), sp)[2]
+    cf = P.fwhm(P.compute(sp, P.Optics(na=1.4, emission=lam, excitation=lam, pinhole=0.0, modality="confocal"),
+                          shape=(5, 81, 81)), sp)[2]
+    wf_rel = abs(wf / (0.51 * lam / 1000 / 1.4) - 1)
+    cf_rel = abs(cf / (0.37 * lam / 1000 / 1.4) - 1)
+    sp = (0.15, 0.04, 0.04)
+    base = dict(na=1.4, emission=520, excitation=488)
+    closed = P.compute(sp, P.Optics(modality="confocal", pinhole=0.0, **base), shape=(9, 61, 61))
+    ex = P.compute(sp, P.Optics(modality="widefield", **{**base, "emission": 488}), shape=(9, 61, 61))
+    em = P.compute(sp, P.Optics(modality="widefield", **base), shape=(9, 61, 61))
+    prod = ex.astype(float) * em
+    prod /= prod.sum()
+    prod_err = float(np.abs(closed - prod).max() / prod.max())
+    res.check("Airy pattern in focus: largest difference (of the peak)", airy_err, "<=", ctx.limits["dec_psf_closed"])
+    res.check("on-axis intensity through focus: largest difference (of the peak)", axial_err, "<=",
+              ctx.limits["dec_psf_closed"])
+    res.check("widefield lateral FWHM vs 0.51 λ/NA", wf_rel, "<=", ctx.limits["dec_psf_textbook"])
+    res.check("confocal (closed pinhole) lateral FWHM vs 0.37 λ/NA", cf_rel, "<=", ctx.limits["dec_psf_textbook"])
+    res.check("closed pinhole vs excitation × emission (of the peak)", prod_err, "<=", 0.03)
+    res.metrics = {"airy": airy_err, "on_axis": axial_err, "widefield_fwhm_um": wf, "confocal_fwhm_um": cf,
+                   "closed_pinhole": prod_err}
+    res.evidence.append(
+        f"The model's field matches the Airy pattern to {airy_err:.1e} and the high-NA on-axis closed form "
+        f"to {axial_err:.1e} of the peak. At 520 nm and NA 1.4 the lateral FWHM is {wf * 1000:.0f} nm "
+        f"(widefield; textbook {0.51 * 520 / 1.4:.0f} nm) and {cf * 1000:.0f} nm (confocal, closed pinhole; "
+        f"textbook {0.37 * 520 / 1.4:.0f} nm). The scalar model with aplanatic apodisation is expected to "
+        f"differ from the vectorial one by a few per cent at NA 1.4.")
+
+
+@check("VV-DEC-02")
+def _dec_beads(ctx, res):
+    from .. import _restoration as R
+
+    be = R.backend(gpu=False)
+    rows = []
+    for objective, spacing in DEC_CASES:
+        for modality in ("confocal", "spinning disk"):
+            for snr in (10, 30):
+                img, h, pts, bright, half = _bead_scene(objective, modality, spacing, snr)
+                w0, f0, cv0 = _bead_stats(img, pts, bright, spacing, half)
+                out = R.deconvolve(img, h, "richardson-lucy", be=be)
+                w1, f1, cv1 = _bead_stats(out, pts, bright, spacing, half)
+                rows.append({"objective": objective, "microscope": modality, "SNR": snr,
+                             "lateral FWHM before (µm)": w0[2], "lateral FWHM after (µm)": w1[2],
+                             "axial FWHM before (µm)": w0[0], "axial FWHM after (µm)": w1[0],
+                             "lateral ratio": w1[2] / w0[2], "axial ratio": w1[0] / w0[0],
+                             "bead intensity / truth": f1, "CV before": cv0, "CV after": cv1})
+    t = pd.DataFrame(rows)
+    res.tables["beads"] = t
+    res.check("largest lateral FWHM after / before", t["lateral ratio"].max(), "<=", ctx.limits["dec_lateral"])
+    res.check("largest axial FWHM after / before", t["axial ratio"].max(), "<=", ctx.limits["dec_axial"])
+    res.check("largest |median bead intensity / truth - 1|", (t["bead intensity / truth"] - 1).abs().max(), "<=",
+              ctx.limits["dec_flux"])
+    res.check("cases whose intensity spread grew", int((t["CV after"] > t["CV before"] + 1e-9).sum()), "==", 0,
+              "{:.0f}")
+    res.metrics = {"lateral_ratio_max": float(t["lateral ratio"].max()), "axial_ratio_max": float(t["axial ratio"].max())}
+    res.evidence.append(
+        f"Over {len(t)} scenes (two objectives, confocal and spinning disk, SNR 10 and 30), Richardson–Lucy "
+        f"with the default 20 iterations narrowed the beads to {t['lateral ratio'].min():.2f}–"
+        f"{t['lateral ratio'].max():.2f} of their lateral and {t['axial ratio'].min():.2f}–"
+        f"{t['axial ratio'].max():.2f} of their axial width, and kept the median bead intensity within "
+        f"{(t['bead intensity / truth'] - 1).abs().max():.1%} of the truth. At 20× the pixels limit how "
+        f"narrow a point can become.")
+
+
+@check("VV-DEC-03")
+def _dec_wb(ctx, res):
+    from .. import _restoration as R
+
+    be = R.backend(gpu=False)
+    rows = []
+    for modality in ("confocal", "spinning disk"):
+        objective, spacing = DEC_CASES[0]
+        img, h, pts, bright, half = _bead_scene(objective, modality, spacing, 30)
+        wb = _bead_stats(R.deconvolve(img, h, "wiener-butterworth", 2, be=be), pts, bright, spacing, half)[0][2]
+        needed = None
+        for k in range(1, 41):
+            lat = _bead_stats(R.deconvolve(img, h, "richardson-lucy", k, be=be), pts, bright, spacing, half)[0][2]
+            if lat <= wb + 1e-9:
+                needed = k
+                break
+        rows.append({"microscope": modality, "Wiener–Butterworth (2) lateral FWHM (µm)": wb,
+                     "classic iterations needed": needed if needed is not None else 41})
+    t = pd.DataFrame(rows)
+    res.tables["iterations"] = t
+    res.check("fewest classic iterations needed", t["classic iterations needed"].min(), ">=",
+              ctx.limits["dec_wb_iterations"], "{:.0f}")
+    res.evidence.append(
+        "Classic Richardson–Lucy needed " + " and ".join(
+            f"{r['classic iterations needed']} iterations ({r['microscope']})" for r in rows) +
+        " to make the beads as narrow as Wiener–Butterworth does in 2. The gain is smaller than the "
+        "tenfold reported for widefield and light-sheet data, where classic deconvolution needs many "
+        "more iterations.")
+
+
+@check("VV-DEC-04")
+def _dec_tiles(ctx, res):
+    from .. import _restoration as R
+
+    objective, spacing = DEC_CASES[0]
+    img, h, *_ = _bead_scene(objective, "confocal", spacing, 30, seed=3)
+    be = R.backend(gpu=False)
+    rows = []
+    for method, limit in (("richardson-lucy", "dec_tile_rl"), ("wiener-butterworth", "dec_tile_wb")):
+        whole = R.deconvolve(img, h, method, be=be, tile=0)
+        tiled = R.deconvolve(img, h, method, be=be, tile=40)
+        diff = float(np.abs(whole - tiled).max() / (whole.max() - whole.min()))
+        rows.append({"comparison": f"tiled vs whole, {method}", "largest difference (relative)": diff})
+        res.check(f"tiled vs whole, {method} (of the range)", diff, "<=", ctx.limits[limit], "{:.2e}")
+    try:
+        import torch  # noqa: F401
+    except Exception:
+        res.notes.append("PyTorch is not installed: the GPU code was not compared.")
+    else:
+        tb = R.backend(name="torch")
+        for method in ("richardson-lucy", "wiener-butterworth"):
+            a = R.deconvolve(img, h, method, be=be)
+            b = R.deconvolve(img, h, method, be=tb)
+            diff = float(np.abs(a - b).max() / a.max())
+            rows.append({"comparison": f"PyTorch ({tb.label}) vs NumPy, {method}", "largest difference (relative)": diff})
+            res.check(f"PyTorch ({tb.label}) vs NumPy, {method} (of the brightest voxel)", diff, "<=",
+                      ctx.limits["dec_backend"], "{:.2e}")
+    res.tables["agreement"] = pd.DataFrame(rows)
+    res.evidence.append("; ".join(f"{r['comparison']}: {r['largest difference (relative)']:.1e}" for r in rows) + ".")
+
+
+# ---- deep-learning deconvolution (VV-DL) ---------------------------------------------------------
+
+
+def _dl_models():
+    """The bundled models with their synthetic-data generators, in recipe order."""
+    from .._restoration import bundled, models
+
+    have = {m.name: m for m in models.available().values() if m.bundled}
+    return [(name, have[name], bundled.generator(spec)) for name, spec in bundled.SPECS.items() if name in have]
+
+
+@check("VV-DL-01")
+def _dl_generalise(ctx, res):
+    from .._restoration import bundled, synthetic
+
+    rows = []
+    for name, model, gen in _dl_models():
+        net = model.network()
+        for label, structures, seed in (("unseen shapes", synthetic.HELD_OUT, 1000),
+                                        ("training shapes, new seed", synthetic.STRUCTURES, 3000)):
+            sc = bundled.score(net, gen, structures=structures, seed=seed)
+            rows.append({"model": name, "volumes": label,
+                         **{f"{m} {k}": sc[m][k] for m in ("raw", "richardson-lucy", "model") for k in ("ssim", "psnr")},
+                         "worst light / truth": max(sc["model"]["flux"], key=lambda f: abs(f - 1))})
+    t = pd.DataFrame(rows)
+    res.tables["scores"] = t
+    unseen = t[t["volumes"] == "unseen shapes"]
+    d_ssim = unseen["model ssim"] - unseen["richardson-lucy ssim"]
+    d_psnr = unseen["model psnr"] - unseen["richardson-lucy psnr"]
+    res.check("smallest SSIM gain over Richardson–Lucy, unseen shapes", d_ssim.min(), ">=",
+              ctx.limits["dl_ssim_vs_rl"], "{:+.3f}")
+    res.check("smallest PSNR gain over Richardson–Lucy, unseen shapes (dB)", d_psnr.min(), ">=",
+              ctx.limits["dl_psnr_vs_rl"], "{:+.2f}")
+    res.check("cases where the model's SSIM is not above the raw image's",
+              int((t["model ssim"] <= t["raw ssim"]).sum()), "==", 0, "{:.0f}")
+    # Reported, not a criterion: the network does not conserve intensity, and its output
+    # is not for intensity measurement (Measurements warns).
+    flux_err = float((t["worst light / truth"] - 1).abs().max())
+    res.notes.append(
+        f"Restored light over the objects' true light, worst volume per model: "
+        + "; ".join(f"{r['model']} ({r['volumes']}) {r['worst light / truth']:.2f}" for _, r in t.iterrows())
+        + ". Reported only: the network does not conserve intensity (Richardson–Lucy does, VV-DEC-02); "
+          "measure intensities on the raw or Richardson–Lucy image.")
+    res.metrics = {"ssim_gain_min": float(d_ssim.min()), "psnr_gain_min": float(d_psnr.min()),
+                   "flux_error_max": flux_err}
+    res.evidence.append(
+        f"{len(unseen)} bundled model{'s' if len(unseen) > 1 else ''}: on textured ellipsoids, a shape never in "
+        f"training, SSIM {unseen['model ssim'].min():.2f}–{unseen['model ssim'].max():.2f} against "
+        f"{unseen['richardson-lucy ssim'].min():.2f}–{unseen['richardson-lucy ssim'].max():.2f} for "
+        f"Richardson–Lucy and {unseen['raw ssim'].min():.2f}–{unseen['raw ssim'].max():.2f} raw; PSNR "
+        f"{d_psnr.min():+.1f} to {d_psnr.max():+.1f} dB over Richardson–Lucy.")
+
+
+def _dl_scene_without(gen, shape, rng, n_remove):
+    """A phantom, its raw image, and the raw image of the same phantom with object k
+    removed (same noise realisation elsewhere), for k < n_remove; with the object masks."""
+    from scipy import ndimage as ndi
+
+    from .._restoration import synthetic as S
+
+    obj = S.phantom(shape, gen.spacing, rng, structures=("spheres",), density=1.0)
+    lab, n = ndi.label(obj > 0)
+    sizes = ndi.sum(np.ones_like(lab), lab, index=np.arange(1, n + 1))
+    keep = [i + 1 for i in np.argsort(sizes)[::-1] if sizes[i] >= 20][:n_remove]
+    clean = S._fft_blur(obj, gen.psf)
+    scale = 200.0 / max(float(clean.max()), 1e-9)
+    noise_seed = int(rng.integers(1 << 30))
+    out = []
+    for k in [None] + keep:
+        o = obj if k is None else np.where(lab == k, 0, obj).astype(np.float32)
+        c = S._fft_blur(o, gen.psf) * scale + 2.0
+        r = np.random.default_rng(noise_seed)
+        out.append(r.poisson(c).astype(np.float32))
+    return out[0], out[1:], [lab == k for k in keep]
+
+
+@check("VV-DL-02")
+def _dl_ghosts(ctx, res):
+    from scipy import ndimage as ndi
+
+    from .._restoration import predict as Pr
+    from .._restoration import richardson_lucy as RL
+
+    from .._restoration import synthetic as S
+
+    rows, noise_rows, tiled_rows = [], [], []
+    be = RL.backend(gpu=False)
+    for name, model, gen in _dl_models():
+        net = model.network()
+        rng = np.random.default_rng(7)
+        full, without, masks = _dl_scene_without(gen, (32, 96, 96), rng, 6)
+        out_full = Pr.restore(net, full)
+        for raw, mask in zip(without, masks):
+            region = ndi.binary_dilation(mask, iterations=1)
+            out = Pr.restore(net, raw)
+            bg = float(np.median(out))
+            with_obj = float((out_full[region] - bg).sum())
+            left = float((out[region] - bg).sum())
+            rows.append({"model": name, "object voxels": int(mask.sum()), "light with": with_obj,
+                         "light without": left, "ratio": max(left, 0.0) / max(with_obj, 1e-9)})
+        noise = np.random.default_rng(8).poisson(5.0, (32, 96, 96)).astype(np.float32)
+        noise += np.random.default_rng(9).normal(0, 1.5, noise.shape).astype(np.float32)
+        m = Pr.restore(net, noise)
+        r = RL.deconvolve(noise, gen.psf, "richardson-lucy", 20, background=float(np.percentile(noise, 1)), be=be)
+        pm, pr = float(m.max()), float(r.max())
+        noise_rows.append({"model": name, "model brightest voxel": pm, "Richardson–Lucy brightest voxel": pr,
+                           "ratio": pm / pr})
+        # Objects in one third of a wide volume, restored in tiles: tiles over empty space
+        # are normalised on their own and must stay dark.
+        rng = np.random.default_rng(10)
+        obj = S.phantom((32, 96, 288), gen.spacing, rng, structures=("spheres", "filaments"))
+        obj[:, :, 96:] = 0
+        clean = S._fft_blur(obj, gen.psf)
+        clean *= 200.0 / max(float(clean.max()), 1e-9)
+        raw = rng.poisson(clean + 5.0).astype(np.float32)
+        tiled = Pr.restore(net, raw, tile=96)
+        r = RL.deconvolve(raw, gen.psf, "richardson-lucy", 20, background=float(np.percentile(raw, 1)), be=be)
+        # Well away from the objects' blur, on both sides (the blur wraps around the edges).
+        empty = slice(144, 240)
+        tiled_rows.append({"model": name,
+                           "model: empty peak / object peak": float(tiled[..., empty].max() / tiled[..., :96].max()),
+                           "Richardson–Lucy: empty peak / object peak": float(r[..., empty].max() / r[..., :96].max())})
+    t, tn, tt = pd.DataFrame(rows), pd.DataFrame(noise_rows), pd.DataFrame(tiled_rows)
+    res.tables["removed objects"], res.tables["noise only"], res.tables["empty tiles"] = t, tn, tt
+    tt["ratio"] = tt["model: empty peak / object peak"] / tt["Richardson–Lucy: empty peak / object peak"]
+    per_model = t.groupby("model")["ratio"].median()
+    res.check("largest median light left where an object was removed", per_model.max(), "<=",
+              ctx.limits["dl_ghost"], "{:.1%}")
+    res.check("largest brightest voxel on noise, model over Richardson–Lucy", tn["ratio"].max(), "<=",
+              ctx.limits["dl_noise_peaks"], "{:.2f}")
+    res.check("largest empty-tile peak (of the object peak), model over Richardson–Lucy", tt["ratio"].max(),
+              "<=", ctx.limits["dl_noise_peaks"], "{:.2f}")
+    res.metrics = {"ghost_max": float(per_model.max()), "noise_ratio_max": float(tn["ratio"].max()),
+                   "empty_tile_ratio_max": float(tt["ratio"].max())}
+    res.evidence.append(
+        f"Removing an object left {per_model.min():.1%}–{per_model.max():.1%} of its light in its place "
+        f"(median of 6 per model); on noise only, the brightest voxel was "
+        f"{tn['ratio'].min():.2f}–{tn['ratio'].max():.2f} times Richardson–Lucy's; restored in 96-pixel tiles, "
+        f"empty tiles peaked at {tt['model: empty peak / object peak'].max():.1%} of the objects' peak "
+        f"(Richardson–Lucy {tt['Richardson–Lucy: empty peak / object peak'].max():.1%}).")
+
+
+@check("VV-DL-04")
+def _dl_mismatch(ctx, res):
+    from dataclasses import replace
+
+    from .. import _processing
+    from .._processing import dl_deconvolution as D
+    from .._restoration import bundled, predict as Pr, synthetic as S
+    from .._restoration.bundled import metrics
+
+    name = "RLN 60x oil confocal"
+    models = {n: m for n, m, _ in _dl_models()}
+    if name not in models:
+        name = next(iter(models))
+    model = models[name]
+    spec = bundled.SPECS[name]
+    net = model.network()
+    shape = (32, 96, 96)
+    off = tuple(1.25 * s for s in model.spacing)
+    cases = {"model's voxels": (bundled.generator(spec), None),
+             "voxels 25 % larger, resampled": (S.Generator(off, bundled.optics(spec)), True),
+             "voxels 25 % larger, not resampled": (S.Generator(off, bundled.optics(spec)), False),
+             "emission 80 nm longer": (S.Generator(model.spacing, replace(bundled.optics(spec),
+                                                                          emission=model.emission + 80)), None)}
+    rows = []
+    for label, (gen, resample) in cases.items():
+        scores = []
+        rng = np.random.default_rng(11)
+        for _ in range(3):
+            raw, target = gen.pair(shape, rng, structures=S.HELD_OUT + ("filaments",))
+            if resample:
+                small = Pr.resample(raw, gen.spacing, model.spacing)
+                out = Pr.resample(Pr.restore(net, small), model.spacing, gen.spacing, shape=raw.shape)
+            else:
+                out = Pr.restore(net, raw)
+            scores.append(metrics(out, target)["ssim"])
+        rows.append({"case": label, "SSIM": float(np.mean(scores))})
+    t = pd.DataFrame(rows).set_index("case")
+    t["SSIM lost"] = t.loc["model's voxels", "SSIM"] - t["SSIM"]
+    res.tables["degradation"] = t.reset_index()
+    # The step's own report of a mismatch.
+    data = np.random.default_rng(12).poisson(4.0, (8, 48, 48)).astype(np.float32)
+    stack = _processing.Stack({"C1": data}, "ZYX", dict(zip("ZYX", off)), emission={"C1": model.emission + 80})
+    _, records, summary = D.restore_stack(stack, {"model": name, "resample": False, "tile": 0, "gpu": False},
+                                          lambda *a: None)
+    named = all(s in summary for s in ("Z voxel", "Y voxel", "X voxel", "emission"))
+    res.check("voxel size and emission mismatches named in the summary", named, "is", True)
+    lost = float(t.loc["voxels 25 % larger, resampled", "SSIM lost"])
+    res.check("SSIM lost on 25 %-off voxels with resampling", lost, "<=", ctx.limits["dl_resample"], "{:.3f}")
+    res.metrics = {k: float(v) for k, v in t["SSIM lost"].items()}
+    own = float(t.loc["model's voxels", "SSIM"])
+    res.evidence.append(
+        f"{name}: SSIM {own:.3f} on its own voxels; with voxels 25 % larger it lost "
+        f"{lost:.3f} when resampled and {t.loc['voxels 25 % larger, not resampled', 'SSIM lost']:.3f} when not; an "
+        f"emission 80 nm longer lost {t.loc['emission 80 nm longer', 'SSIM lost']:.3f}. The step's summary: "
+        f"“{summary}”")
 
 
 @check("VV-SEC-01")

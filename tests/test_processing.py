@@ -49,7 +49,8 @@ def stack(shape=(2, 3, 4), channels=("A", "B")):
 
 def test_library_lists_the_stubs_as_coming_soon():
     stubs = [s for s in _processing.library() if not s.available]
-    assert {s.key for s in stubs} >= {"illumination", "deconvolution"}
+    assert {s.key for s in stubs} >= {"illumination"}
+    assert _processing.get("deconvolution").available  # built (D1), no longer a stub
     for s in stubs:
         assert s.status == _processing.COMING_SOON and s.run is None and "coming soon" in s.description
         assert s.params  # planned settings are shown
@@ -60,8 +61,8 @@ def test_library_lists_the_stubs_as_coming_soon():
 def test_stubs_cannot_be_added():
     with pytest.raises(ValueError, match="coming soon"):
         Pipeline().add("illumination")
-    with pytest.raises(ValueError, match="step 1: .*Deconvolution.*coming soon"):
-        Pipeline.from_json(json.dumps({"steps": [{"key": "deconvolution"}]}))
+    with pytest.raises(ValueError, match="step 1: .*Illumination.*coming soon"):
+        Pipeline.from_json(json.dumps({"steps": [{"key": "illumination"}]}))
 
 
 def test_parameters_are_checked():
@@ -200,14 +201,14 @@ def _library_row(w, key):
 
 
 def test_panel_shows_stubs_as_coming_soon(panel):
-    row = _library_row(panel, "deconvolution")
+    row = _library_row(panel, "illumination")
     item = panel.library.item(row)
     assert item.text().endswith("— coming soon") and item.font().italic()
     panel.library.setCurrentRow(row)
-    assert panel.step_title.text() == "Deconvolution (Richardson–Lucy)"
+    assert panel.step_title.text() == "Illumination correction (BaSiC)"
     assert "Feature coming soon" in panel.step_note.text()
     assert not panel.add_btn.isEnabled()
-    assert panel.editor("iterations").value() == 20 and not panel.editor("iterations").isEnabled()
+    assert panel.editor("smoothness").value() == 1.0 and not panel.editor("smoothness").isEnabled()
     assert panel.add_selected() is None and len(panel.pipeline) == 0  # not addable
     assert "coming soon" in panel.status.text()
     assert not panel.run_btn.isEnabled()
@@ -366,3 +367,33 @@ def test_panel_registration_results(panel, viewer, qtbot, tmp_path):
     viewer.add_labels(np.zeros((3, 10, 10), np.uint16), name="small")
     assert panel.apply_registration("small") is None and "is not the size" in panel.status.text()
     assert out.metadata["ibif_processing"][0]["records"][1]["registered"]
+
+
+def test_panel_deconvolves_with_each_channels_wavelength(panel, viewer, qtbot):
+    from scipy.signal import fftconvolve
+
+    from ibif_napari._restoration import psf as P
+
+    viewer.layers.clear()
+    sp = (0.2, 0.065, 0.065)
+    h = P.compute(sp, P.optics_for("60× / 1.4 oil", modality="confocal"), shape=(9, 25, 25))
+    truth = np.zeros((16, 40, 40), np.float32)
+    truth[8, 20, 20] = 1000
+    img = fftconvolve(truth, h, mode="same").clip(0).astype(np.float32)
+    meta = {"ibif_axes": "ZYX"}
+    viewer.add_image(img, name="GFP", scale=sp, metadata={**meta, "ibif_emission_nm": 510.0})
+    viewer.add_image(img.copy(), name="Cy5", scale=sp, metadata={**meta, "ibif_emission_nm": 670.0})
+    panel.check_channels(["GFP", "Cy5"])
+    panel.add_step("deconvolution")
+    panel._set_param(0, "iterations", 5)
+    panel._set_param(0, "gpu", False)
+    assert panel.editor("objective").currentText() == "60× / 1.4 oil"
+    panel.run()
+    qtbot.waitUntil(lambda: panel._worker is None, timeout=30000)
+    out = viewer.layers["GFP [processed]"]
+    assert out.data.max() > 1.5 * img.max()  # sharper
+    assert out.data.sum() == pytest.approx(img.sum(), rel=1e-3)
+    rec = out.metadata["ibif_processing"][0]["records"]
+    assert [r["emission (nm)"] for r in rec] == [510.0, 670.0]
+    assert out.metadata["ibif_emission_nm"] == 510.0  # kept for the next step
+    assert "5 iterations on the CPU" in panel.status.text()

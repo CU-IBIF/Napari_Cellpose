@@ -279,7 +279,7 @@ def test_bad_pipelines_are_refused(server):
     with pytest.raises(RemoteError, match="unknown processing step 'os.system'"):
         post({"steps": [{"key": "os.system", "params": {"cmd": "rm -rf /"}}]})
     with pytest.raises(RemoteError, match="coming soon"):
-        post({"steps": [{"key": "deconvolution"}]})
+        post({"steps": [{"key": "illumination"}]})
     with pytest.raises(RemoteError, match="unknown setting"):
         post({"steps": [{"key": "registration", "params": {"evil": 1}}]})
     with pytest.raises(RemoteError, match="is not one of"):

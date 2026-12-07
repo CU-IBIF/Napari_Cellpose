@@ -97,6 +97,17 @@ def upgrade_names(data):
     return upgrade_name(data)
 
 
+NETWORK_STEPS = ("dl_deconvolution",)  # Processing steps whose output is a network's estimate
+
+
+def restored_by_network(layer):
+    """The titles of the deep-learning restoration steps that made this image layer (empty
+    when none did). Measuring such an image is allowed, with a warning (RQ-DL-05)."""
+    steps = (getattr(layer, "metadata", None) or {}).get("ibif_processing") or []
+    return [s.get("title", s.get("key")) for s in steps
+            if isinstance(s, dict) and s.get("key") in NETWORK_STEPS]
+
+
 def has_inclusions(layer):
     """Whether a labels layer holds structures inside objects (Secondary objects ->
     Structures inside each object), each object's numbered like it, whose measurements

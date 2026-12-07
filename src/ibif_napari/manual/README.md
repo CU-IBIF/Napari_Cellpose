@@ -63,7 +63,7 @@ flowchart LR
 | Section | What it is for | Main method |
 |---|---|---|
 | Configuration | Move through time points, stage positions and Z; turn channels on and off; 2D/3D view | — |
-| Processing | Correct the image before segmenting it: an ordered pipeline of steps | Stack registration (translation, rigid, affine, non-rigid; after IMART); illumination correction and deconvolution coming soon |
+| Processing | Correct the image before segmenting it: an ordered pipeline of steps | Stack registration (translation, rigid, affine, non-rigid; after IMART); deconvolution (Richardson–Lucy, or Wiener–Butterworth after Guo et al. 2020) with a computed PSF; deep-learning deconvolution (RLN, Li et al. 2022); illumination correction coming soon |
 | Segmentation | Find each nucleus or cell and give it a number | [Cellpose](https://www.cellpose.org) or StarDist deep-learning segmentation, or a classical threshold + watershed (no GPU needed) |
 | Secondary objects | Build whole cells, cytoplasm, rings or rims from the first objects, and find inclusions (vesicles, puncta, nucleoli) inside them | Distance transforms, seeded watershed; inclusions by intensity + watershed, Cellpose or StarDist |
 | Measurements | Measure every object: size, position and intensity in every channel | Per-object statistics |
@@ -320,8 +320,13 @@ The library has:
 
 - **Stack registration**: corrects movement between time points or Z planes (for example
   drift, breathing or heartbeat in intravital imaging).
-- **Illumination correction (BaSiC)** (Peng et al. 2017) and **Deconvolution
-  (Richardson–Lucy)** (Richardson 1972; Lucy 1974): marked *coming soon*. They are listed with their planned settings, but cannot be added yet.
+- **Deconvolution (Richardson–Lucy)**: undoes the microscope's blur, so objects are sharper
+  and touching ones easier to separate (see below).
+- **Deep-learning deconvolution (RLN)**: the same aim in one pass of a small neural network
+  that learned Richardson–Lucy's steps (Li et al. 2022); less noise, but made for one
+  microscope and voxel size (see below).
+- **Illumination correction (BaSiC)** (Peng et al. 2017): marked *coming soon*. It is listed
+  with its planned settings, but cannot be added yet.
 
 **Stack registration** settings:
 
@@ -358,6 +363,90 @@ applies the rigid / affine part of the registration.
 > **Check the result.** Play the processed layer over time (or through Z): structures should
 > stay put. The status line gives the correlation with the reference before → after; the CSV
 > has it per frame, and a frame marked *registered: False* was left as it was.
+
+**Deconvolution** settings. The blur is described by the *point spread function* (PSF), the
+image of a single point. The step computes it for each channel from the microscope and the
+voxel size of the image, so check the voxel size is right first (Configuration shows it):
+
+- **Objective**: **60× / 1.4 oil**, **63× / 1.4 oil** (Zeiss and Leica oil, index 1.518) or
+  **20× / 0.75 air**; **Custom** uses **Numerical aperture**, **Immersion refractive index** and
+  **Magnification** below.
+- **Microscope**: **Confocal (point scanning)**, **Spinning disk**, **Widefield** or
+  **Two-photon**.
+- **Emission wavelength**: 0 takes each channel's wavelength from the file (ND2, CZI and LIF
+  files give it); set it when the file does not. **Excitation wavelength**: 0 uses 30 nm below
+  the emission (920 nm for two-photon).
+- **Pinhole** (confocal): in Airy units, as the acquisition software shows it (usually 1).
+  **Disk pinhole** and **Disk pinhole spacing** (spinning disk): 50 µm and 253 µm for a
+  Yokogawa CSU-X1; check your disk's specifications. The pinhole is converted to Airy units
+  with the objective's magnification, and the light that comes back through neighbouring
+  pinholes is included.
+- **Sample refractive index** and **Depth below coverslip**: when the sample (water 1.33,
+  glycerol 1.47, mountants 1.45–1.52) does not match the immersion oil, the PSF stretches
+  along Z and becomes asymmetric with depth. Give the depth of the stack's middle.
+- **Method**: **Richardson–Lucy** (Richardson 1972; Lucy 1974), the standard, with 20
+  iterations by default; or **Wiener–Butterworth (fast)** (Guo et al. 2020), which reaches in 2
+  iterations the sharpness Richardson–Lucy reaches in about 5. **Iterations**: 0 uses those
+  defaults; more iterations make the result sharper and noisier.
+- **Regularization (TV)**: total variation (Dey et al. 2006) keeps noise from being sharpened
+  into speckle; try 0.001–0.005 for noisy images.
+- **Background**: a camera offset taken off first. **Tile size**: 0 cuts a large volume into
+  tiles automatically to fit the memory; tiles overlap, so they leave no seams.
+- **Use the GPU**: runs on an NVIDIA GPU (or Apple silicon) when PyTorch, which Cellpose
+  installs, finds one; otherwise on the CPU. The status line says which was used.
+
+The step's record (in the processed layer's metadata) lists, per channel, the wavelengths,
+pinhole, the PSF's size and width (FWHM), the method and where it ran.
+
+> **Deconvolved intensities.** The total intensity is kept, and in tests on synthetic beads
+> each bead's intensity stayed within 2 % of the truth (V&V VV-DEC-02). But the image is
+> sharper and noisier, and a wrong PSF (wrong objective, wavelength, voxel size or
+> refractive index) makes artefacts such as dark rings. Compare with the original layer
+> before measuring, and measure intensities on the original where in doubt.
+
+**Deep-learning deconvolution (RLN)** runs a Richardson–Lucy Network (Li et al. 2022) on
+every Z stack: a network of about 16,000 parameters built like Richardson–Lucy (a learned
+blur, a division, a learned back projection, at half and at full resolution) that does in
+one pass what Richardson–Lucy does in many iterations, with less noise. It needs PyTorch
+(Cellpose installs it) and Z stacks; it runs on the GPU when there is one.
+
+A *model* is the network trained for one microscope, objective and voxel size. These come
+with IBIF napari, trained on synthetic images (points, spheres, shells and filaments blurred
+with the computed PSF at 520 nm emission, with camera noise):
+
+| Model | Objective | Microscope | Voxel Z × Y × X (µm) |
+|---|---|---|---|
+| RLN 60x oil confocal | 60× / 1.4 oil | Confocal, pinhole 1 AU | 0.25 × 0.08 × 0.08 |
+| RLN 60x oil spinning disk | 60× / 1.4 oil | Spinning disk (CSU, 50 µm pinholes) | 0.3 × 0.108 × 0.108 |
+| RLN 20x air confocal | 20× / 0.75 air | Confocal, pinhole 1 AU | 0.8 × 0.2 × 0.2 |
+| RLN 20x air spinning disk | 20× / 0.75 air | Spinning disk (CSU, 50 µm pinholes) | 1.0 × 0.325 × 0.325 |
+
+Settings:
+
+- **Model**: one of the installed models. Models you train or are given (`.npz` files) go in
+  `~/.ibif-napari/restoration-models` (or a folder named in the environment variable
+  `IBIF_NAPARI_RESTORATION_MODELS`); they appear in the list the next time it is opened. A
+  model file holds only numbers and a description (its *card*: microscope, voxel size,
+  training data and test scores), so opening one runs no code.
+- **Match the model's voxel size**: when the image's voxel size differs from the model's by
+  more than 10 %, the stack is resampled to the model's voxel size, restored and resampled
+  back. Turn it off only to see what the model does on the image as it is.
+- **Tile size** and **Use the GPU**: as for Deconvolution.
+
+The step's record lists, per channel, the model, a fingerprint of its file (sha256), the
+voxel sizes, whether the stack was resampled, and any **warnings**: a voxel size or emission
+wavelength (more than 40 nm) far from the model's. Warnings also appear in the summary.
+
+> **Network output is an estimate.** The network was trained on synthetic images; on yours it
+> may sharpen differently from Richardson–Lucy and, outside what it was trained on (another
+> objective, voxel size or wavelength), it may soften or distort structures. In tests it did
+> not create objects where there were none, also in empty parts of large images and in
+> volumes of noise only (V&V VV-DL-02). Intensities are scaled with a factor measured on
+> synthetic images, so totals are only approximately kept (VV-DL-01 reports how closely);
+> unlike Richardson–Lucy, the network does not conserve intensity by construction.
+> **Measurements** warns when an image measured was made by this step: measure intensities
+> on the raw (or Richardson–Lucy) image, and use the network's output for segmentation and
+> display.
 
 The pipeline is saved with the workspace. **Export…** saves it as a JSON file, and
 **Import…** opens one, so the same corrections can be applied to other images. A processed
@@ -1637,6 +1726,19 @@ ibif-napari-vv all vv --backend classic
   62:55–59 (1972). [doi:10.1364/JOSA.62.000055](https://doi.org/10.1364/JOSA.62.000055)
 - Lucy LB. An iterative technique for the rectification of observed distributions. *Astron J*
   79:745–754 (1974). [doi:10.1086/111605](https://doi.org/10.1086/111605)
+- Guo M, Li Y, Su Y, et al. Rapid image deconvolution and multiview fusion for optical
+  microscopy. *Nat Biotechnol* 38:1337–1346 (2020).
+  [doi:10.1038/s41587-020-0560-x](https://doi.org/10.1038/s41587-020-0560-x)
+- Gibson SF, Lanni F. Experimental test of an analytical model of aberration in an
+  oil-immersion objective lens used in three-dimensional light microscopy. *J Opt Soc Am A*
+  8:1601–1613 (1991). [doi:10.1364/JOSAA.8.001601](https://doi.org/10.1364/JOSAA.8.001601)
+- Li Y, Su Y, Guo M, et al. Incorporating the image formation process into deep learning
+  improves network performance. *Nat Methods* 19:1427–1437 (2022).
+  [doi:10.1038/s41592-022-01652-7](https://doi.org/10.1038/s41592-022-01652-7). The network is
+  ported from the authors' RLN-package (MIT licence).
+- Dey N, Blanc-Feraud L, Zimmer C, et al. Richardson–Lucy algorithm with total variation
+  regularization for 3D confocal microscope deconvolution. *Microsc Res Tech* 69:260–266
+  (2006). [doi:10.1002/jemt.20294](https://doi.org/10.1002/jemt.20294)
 
 **Segmentation**
 

@@ -89,7 +89,7 @@ def layer_data(data, sizes, channel_names, emissions, zyx_um, time_interval_s, s
             name=f"{stem} {channel}" if channel else stem,
             colormap=_colormap(emissions[0] if emissions else None, 0, 1),
             contrast_limits=_contrast_limits(data, axes, None),
-            metadata={**meta, "ibif_channel": channel},
+            metadata={**meta, "ibif_channel": channel, **_emission(emissions[0] if emissions else None)},
         )
         return [(data, kwargs, "image")]
 
@@ -103,9 +103,18 @@ def layer_data(data, sizes, channel_names, emissions, zyx_um, time_interval_s, s
         colormap=[_colormap(e, i, n) for i, e in enumerate(emissions)],
         contrast_limits=[_contrast_limits(data, axes, i) for i in range(n)],
         blending="additive",
-        metadata=[{**meta, "ibif_channel": c} for c in channel_names],
+        metadata=[{**meta, "ibif_channel": c, **_emission(e)} for c, e in zip(channel_names, emissions)],
     )
     return [(data, kwargs, "image")]
+
+
+def _emission(nm):
+    """{"ibif_emission_nm": nm} when the file gives the channel's emission wavelength."""
+    try:
+        nm = float(nm)
+    except (TypeError, ValueError):
+        return {}
+    return {"ibif_emission_nm": nm} if np.isfinite(nm) and nm > 0 else {}
 
 
 def _axis_kwargs(kept):

@@ -17,6 +17,7 @@ on:
       - "src/ibif_napari/_classic.py"
       - "src/ibif_napari/_stardist.py"
       - "src/ibif_napari/_processing/**"
+      - "src/ibif_napari/_restoration/**"
       - "src/ibif_napari/_secondary.py"
       - "src/ibif_napari/_measure.py"
       - "src/ibif_napari/_region.py"

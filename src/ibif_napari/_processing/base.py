@@ -100,13 +100,15 @@ class StepSpec:
 @dataclass
 class Stack:
     """Channels of one image (name -> array, all the same shape and axes), the axes
-    (e.g. "TZYX"), the voxel size per axis in µm ({"Z": 2.0, "Y": 0.5, "X": 0.5}) and the
-    channel the steps that need one use as their reference."""
+    (e.g. "TZYX"), the voxel size per axis in µm ({"Z": 2.0, "Y": 0.5, "X": 0.5}), the
+    channel the steps that need one use as their reference, and the emission wavelength
+    of each channel in nm where the file gives it ({"GFP": 510.0}; used by deconvolution)."""
 
     channels: dict
     axes: str
     spacing: dict = field(default_factory=dict)
     reference: str | None = None
+    emission: dict = field(default_factory=dict)
 
     def __post_init__(self):
         shapes = {tuple(a.shape) for a in self.channels.values()}

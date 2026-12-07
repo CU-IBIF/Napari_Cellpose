@@ -156,7 +156,7 @@ V&V runs.
 | # | Milestone | Deliverables | Exit criteria |
 |---|---|---|---|
 | **R0** | Plan review | This document, with Q1, Q2 and Q4 answered (2026-11-29); Q3 and Q5 open | Requester signs off on scope and order |
-| **R1** | Fluorescent dots, 2D and 3D (0.38.0) | `rna.psf`, `rna.detect` (LoG / DoG, elbow threshold, sub-pixel fit), `rna.assign`; RNA dots tab; Points layer; count columns in Measurements; V&V VV-RNA-01…04 | RQ-RNA-01…05, 08, 16, 17 pass |
+| **R1** | Fluorescent dots, 2D and 3D (0.40.0) | `rna.psf`, `rna.detect` (LoG / DoG, elbow threshold, sub-pixel fit), `rna.assign`; RNA dots tab; Points layer; count columns in Measurements; V&V VV-RNA-01…04 | RQ-RNA-01…05, 08, 16, 17 pass |
 | **R2** | Clusters and scores (0.38.x) | `rna.clusters` (reference dot, decomposition), `rna.score` (ACD bins, H-score); image summary table; V&V VV-RNA-05, 06 | RQ-RNA-06, 07, 10, 11 pass |
 | **R3** | Controls, compartments, co-expression (0.39.0) | Controls panel and threshold from the negative control; nuclear / cytoplasmic counts; double-positive calls; optional co-localization with chromatic shift; V&V VV-RNA-07, 08 | RQ-RNA-09, 12, 13, 15 pass |
 | **R4** | HiPlex rounds with washing (0.40.0) | Round table; 3D round registration on DAPI; counts per round in round-1 cells; carry-over check; V&V VV-RNA-11, 12 | RQ-RNA-19…21 pass |

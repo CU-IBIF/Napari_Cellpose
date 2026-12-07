@@ -64,6 +64,21 @@ LIMITS = {
     # of drift); seeds 0-2 measure affine 0.11 px (rigid 0.96), non-rigid 0.33 px (rigid 1.3)
     "reg_rms_affine": 0.25, "reg_rms_nonrigid": 0.50,
     "reg_nonrigid_share": 0.40,  # non-rigid residual / rigid-only residual
+    # Deconvolution (synthetic bead lattices, 60x/1.4 oil and 20x/0.75 air, confocal and spinning
+    # disk, SNR 10 and 30; seed 0 measures lateral 0.44-0.63, axial 0.45-0.80 of the raw FWHM,
+    # median bead intensity within 2 %; Wiener-Butterworth's 2 iterations match ~5 of classic)
+    "dec_psf_closed": 2e-3,  # largest difference from the closed forms, relative to the peak
+    "dec_psf_textbook": 0.10,  # FWHM vs the textbook formulas (relative)
+    "dec_lateral": 0.70, "dec_axial": 0.85,  # deconvolved / raw FWHM of the beads
+    "dec_flux": 0.03,  # |median bead intensity / true - 1|
+    "dec_wb_iterations": 4,  # classic iterations needed to match Wiener-Butterworth's 2
+    "dec_tile_rl": 1e-4, "dec_tile_wb": 1e-3,  # tiled vs whole, relative to the range
+    "dec_backend": 1e-4,  # PyTorch vs NumPy, relative to the brightest voxel
+    "dl_ssim_vs_rl": 0.0,  # bundled RLN SSIM minus Richardson-Lucy's, on unseen structures (at least)
+    "dl_psnr_vs_rl": 0.0,  # bundled RLN PSNR minus Richardson-Lucy's, dB (at least)
+    "dl_ghost": 0.15,  # light left where an object was removed, relative to where it was
+    "dl_noise_peaks": 1.0,  # RLN's brightest voxel on noise / in empty tiles relative to Richardson-Lucy's
+    "dl_resample": 0.05,  # SSIM lost on 25 %-off voxels with resampling (at most)
     # Measurements
     "exact_rel": 1e-9,
     "analytic_size_rel": 0.10,  # median |voxel size - ellipsoid size| / ellipsoid size
@@ -404,6 +419,106 @@ REQUIREMENTS = [
         ["largest difference between the images == 0", "records identical", "positions sent "
          "separately and put back in place"],
         kind="verification"),
+    Requirement(
+        "VV-DEC-01", "Processing", "The computed PSF is the diffraction model",
+        "The PSF model shall reproduce the closed forms of scalar diffraction (the Airy pattern in "
+        "focus, the on-axis intensity through focus at high NA), and the textbook widths of "
+        "widefield and confocal PSFs; a confocal PSF with a closed pinhole shall be the product of "
+        "the excitation and emission PSFs.",
+        "Processing section: Deconvolution (objective, microscope, wavelengths, pinhole)",
+        "Test: the field of `_restoration.psf` against [2 J1(v)/v]² (NA 0.5, in focus) and against "
+        "the closed-form integral of the on-axis field (NA 1.4 oil, ±1.5 µm), both without "
+        "apodisation; lateral FWHM at 520 nm, NA 1.4 vs 0.51 λ/NA (widefield) and 0.37 λ/NA "
+        "(confocal, closed pinhole, equal wavelengths); closed-pinhole confocal vs excitation × "
+        "emission.",
+        ["largest difference from the closed forms <= {dec_psf_closed} of the peak",
+         "FWHM within {dec_psf_textbook:.0%} of the textbook values",
+         "closed pinhole: within 3 % of the peak of excitation × emission"],
+        kind="verification"),
+    Requirement(
+        "VV-DEC-02", "Processing", "Deconvolution sharpens beads and keeps their intensities",
+        "Deconvolution (Richardson–Lucy, default settings) shall make sub-resolution beads "
+        "narrower, laterally and axially, and keep each bead's total intensity, for the "
+        "confocal and spinning-disk microscopes and the 60×/1.4 oil and 20×/0.75 air objectives.",
+        "Processing section: Deconvolution (Richardson–Lucy)",
+        "Test: lattices of 108 point beads of random brightness (500–2000) spaced 6 lateral and 4 "
+        "axial FWHM apart, blurred with the model PSF (sample index 1.45), with Poisson noise at a "
+        "peak SNR of 10 and 30; 60× at 0.065 / 0.2 µm voxels, 20× at 0.2 / 0.8 µm. Widths are the "
+        "median FWHM through each bead; intensity the sum around each bead over its true value.",
+        ["lateral FWHM after / before <= {dec_lateral} in every case",
+         "axial FWHM after / before <= {dec_axial} in every case",
+         "|median bead intensity / truth - 1| <= {dec_flux} in every case",
+         "spread (CV) of bead intensity / truth no larger after than before"]),
+    Requirement(
+        "VV-DEC-03", "Processing", "Wiener–Butterworth needs fewer iterations",
+        "Deconvolution with the Wiener–Butterworth back projector (Guo et al. 2020) shall reach in "
+        "2 iterations the sharpness that classic Richardson–Lucy reaches in several.",
+        "Processing section: Deconvolution, Method: Wiener–Butterworth (fast)",
+        "Test: the VV-DEC-02 60× scenes at SNR 30 (confocal and spinning disk); the number of "
+        "classic iterations whose lateral bead FWHM is no larger than Wiener–Butterworth's with 2.",
+        ["classic iterations needed >= {dec_wb_iterations} in each case"],
+        kind="verification"),
+    Requirement(
+        "VV-DEC-04", "Processing", "Tiles and the GPU give the same deconvolution",
+        "A volume deconvolved in tiles shall equal the volume deconvolved whole, and the PyTorch "
+        "(GPU) code shall give the NumPy (CPU) result.",
+        "Processing section: Deconvolution, Tile size, Use the GPU",
+        "Test: a 60× confocal bead scene (SNR 30) deconvolved whole and in 40-pixel tiles (both "
+        "methods), and with NumPy and PyTorch (the best device PyTorch finds, or its CPU).",
+        ["tiled vs whole, Richardson–Lucy: largest difference <= {dec_tile_rl:g} of the range",
+         "tiled vs whole, Wiener–Butterworth: largest difference <= {dec_tile_wb:g} of the range",
+         "PyTorch vs NumPy: largest difference <= {dec_backend:g} of the brightest voxel (when "
+         "PyTorch is installed)"],
+        kind="verification"),
+    Requirement(
+        "VV-DL-01", "Processing", "The bundled networks restore structures they never saw",
+        "Each bundled deep-learning deconvolution model (RLN, trained on synthetic points, spheres, "
+        "shells and filaments) shall restore objects of a shape it was not trained on at least as "
+        "well as Richardson–Lucy, and better than the raw image.",
+        "Processing section: Deep-learning deconvolution (RLN)",
+        "Test: per bundled model, 4 new synthetic volumes (32 × 96 × 96) of textured ellipsoids "
+        "(never in training) and 4 of the training structures with a new seed, at the model's "
+        "microscope and voxel size, with Poisson and read noise; PSNR and SSIM against the target "
+        "(the object at half the PSF's width) after a least-squares gain and offset, for the raw "
+        "image, Richardson–Lucy (20 iterations) and the model; and the model's total light over the "
+        "objects' (without background).",
+        ["model SSIM - Richardson–Lucy SSIM >= {dl_ssim_vs_rl} on the unseen shapes, every model",
+         "model PSNR - Richardson–Lucy PSNR >= {dl_psnr_vs_rl} dB on the unseen shapes, every model",
+         "model SSIM > raw SSIM on both sets, every model",
+         "reported, not a criterion: the restored light over the objects' true light per volume "
+         "(network output is not for intensity measurement)"],
+        needs=["torch", "rln_models"]),
+    Requirement(
+        "VV-DL-02", "Processing", "The networks do not invent objects",
+        "A bundled model shall not put light where the sample has none: an object removed from "
+        "the scene shall vanish from the output, and pure noise shall not become brighter spots "
+        "than Richardson–Lucy makes of it.",
+        "Processing section: Deep-learning deconvolution (RLN)",
+        "Test: per bundled model, a synthetic scene restored with and without one of its objects "
+        "(same noise elsewhere): the output's light in the removed object's place over that with "
+        "the object, for 6 objects; and volumes of background and noise only, restored by the "
+        "model and by Richardson–Lucy (20 iterations): the brightest voxel; and a "
+        "volume with objects in one third only, restored in 96-pixel tiles (each tile is "
+        "normalised by the network on its own): the brightest voxel in the empty part over that "
+        "on the objects, against Richardson–Lucy's.",
+        ["light left where an object was removed <= {dl_ghost:.0%} of the light with it (median)",
+         "brightest voxel on pure noise, model over Richardson–Lucy <= {dl_noise_peaks}",
+         "empty-tile peak over object peak, model over Richardson–Lucy <= {dl_noise_peaks}"],
+        needs=["torch", "rln_models"]),
+    Requirement(
+        "VV-DL-04", "Processing", "A model used outside its training is reported",
+        "The deep-learning deconvolution step shall warn when the image's voxel size or emission "
+        "wavelength is far from the model's, and resampling to the model's voxel size shall keep "
+        "the result close to that on the model's own voxels; how much the result degrades is "
+        "measured.",
+        "Processing section: Deep-learning deconvolution (RLN): Match the model's voxel size; "
+        "the step's summary and records",
+        "Test: the 60× oil confocal model on synthetic volumes at its voxel size, at voxels 25 % "
+        "larger in Z and Y-X (resampled, and not) and at an emission 80 nm longer; SSIM against the "
+        "target in each case, and the step's summary.",
+        ["voxel size and emission mismatches named in the summary",
+         "SSIM lost with resampling <= {dl_resample}"],
+        kind="verification", needs=["torch", "rln_models"]),
     Requirement(
         "VV-SEC-08", "Secondary objects", "Spots found by StarDist",
         "Structures inside each object shall find spots with StarDist and give each to the object "
