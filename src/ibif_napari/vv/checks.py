@@ -1551,9 +1551,14 @@ def _dl_generalise(ctx, res):
               ctx.limits["dl_psnr_vs_rl"], "{:+.2f}")
     res.check("cases where the model's SSIM is not above the raw image's",
               int((t["model ssim"] <= t["raw ssim"]).sum()), "==", 0, "{:.0f}")
+    # Reported, not a criterion: the network does not conserve intensity, and its output
+    # is not for intensity measurement (Measurements warns).
     flux_err = float((t["worst light / truth"] - 1).abs().max())
-    res.check("largest |restored light / objects' light - 1| (one volume)", flux_err, "<=",
-              ctx.limits["dl_flux"], "{:.1%}")
+    res.notes.append(
+        f"Restored light over the objects' true light, worst volume per model: "
+        + "; ".join(f"{r['model']} ({r['volumes']}) {r['worst light / truth']:.2f}" for _, r in t.iterrows())
+        + ". Reported only: the network does not conserve intensity (Richardson–Lucy does, VV-DEC-02); "
+          "measure intensities on the raw or Richardson–Lucy image.")
     res.metrics = {"ssim_gain_min": float(d_ssim.min()), "psnr_gain_min": float(d_psnr.min()),
                    "flux_error_max": flux_err}
     res.evidence.append(

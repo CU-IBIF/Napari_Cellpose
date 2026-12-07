@@ -1,6 +1,6 @@
 # Plan: deep-learning deconvolution and restoration in Processing
 
-Status: **D0 done; D1 done (0.40.0, 2026-12-01)** except the measured-PSF field in the panel (§4, *D1 outcome*); **D2 built (0.41.0, 2026-12-07)**, VV-DL-01's light criterion open (§4, *D2 outcome*); D3 next. Builds on the Processing framework (M4–M7 of
+Status: **D0 done; D1 done (0.40.0, 2026-12-01)** except the measured-PSF field in the panel (§4, *D1 outcome*); **D2 done (0.41.0, 2026-12-07)** (§4, *D2 outcome*); D3 next. Builds on the Processing framework (M4–M7 of
 `processing-and-inclusions-plan.md`) and replaces the *Deconvolution (Richardson–Lucy)*
 stub in `src/ibif_napari/_processing/stubs.py`.
 
@@ -197,10 +197,10 @@ can start once the PSF code exists.
 - *V&V*: VV-DL-01 quality — SSIM on unseen shapes 0.85–0.97 against 0.44–0.72 for R–L,
   PSNR +1.9 to +6.2 dB; VV-DL-02 — removed objects leave < 1 % of their light, noise
   only and empty tiles peak at ≤ 10 % of R–L's; VV-DL-04 — mismatches named, 0.024
-  SSIM lost on 25 %-off voxels when resampled. **Open**: VV-DL-01's light criterion
-  (≤ 50 % off in every volume) fails at 107 % (20× spinning disk, one sparse volume);
-  whether to tighten the calibration or keep the criterion as a report is the
-  requester's decision.
+  SSIM lost on 25 %-off voxels when resampled. The restored light (0.7–2.1× the truth,
+  worst: 20× spinning disk, one sparse volume) is *reported* in VV-DL-01, not a pass /
+  fail criterion, by the requester's decision (2026-12-07): network output is not for
+  intensity measurement.
 
 ## 5. Verification & validation
 

@@ -547,7 +547,7 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - model SSIM - Richardson–Lucy SSIM >= 0.0 on the unseen shapes, every model
 - model PSNR - Richardson–Lucy PSNR >= 0.0 dB on the unseen shapes, every model
 - model SSIM > raw SSIM on both sets, every model
-- the restored light within 50% of the objects' true light in every volume (reported: network output is not for intensity measurement)
+- reported, not a criterion: the restored light over the objects' true light per volume (network output is not for intensity measurement)
 
 *needs: torch, rln_models*
 
