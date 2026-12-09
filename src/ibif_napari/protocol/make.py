@@ -1,0 +1,201 @@
+"""Make a protocol from the experiment record (RQ-PROT-02): follow the record back from the
+chosen results (layers or tables, by id) to the files they came from, keeping only the
+steps that led to them, in the order they were done. Trial runs, cancelled and failed runs,
+and layers made and removed on the way are left out, because nothing chosen depends on them.
+"""
+from __future__ import annotations
+
+from .format import RUNNER_STEPS, TOLERANCE_NM, Protocol
+from .methods import _context
+
+# Steps a protocol can repeat; other producers (a layer added by hand, a filament
+# tracing...) cannot be part of one yet.
+REPEATABLE_EVENTS = ("processing", "extract")
+
+
+def make_protocol(entries, targets, name="", description="", author=""):
+    """A Protocol that remakes `targets` (output ids: layer ids, or "table:<name>") from the
+    files they came from. Raises ValueError if a target was not made by repeatable steps."""
+    entries = [e for e in entries]
+    ctx = _context(entries)
+    producer = {}  # output id -> (entry, index)
+    for e in entries:
+        if e.get("status") != "finished":
+            continue
+        for i, o in enumerate(e.get("outputs") or []):
+            if o.get("id"):
+                producer[o["id"]] = (e, i)
+    edits = {}
+    for e in entries:
+        if e["step"] == "labels.edited" and e.get("status") == "finished":
+            lid = ((e.get("inputs") or {}).get("labels") or {}).get("id")
+            edits.setdefault(lid, []).append(e)
+
+    targets = list(dict.fromkeys(targets))
+    if not targets:
+        raise ValueError("choose at least one result to make a protocol from")
+    missing = [t for t in targets if t not in producer]
+    if missing:
+        raise ValueError("not in the experiment record (made before it, or by hand): " + ", ".join(missing))
+
+    needed = set()  # (entry id, output index)
+
+    def need(output_id, path=()):
+        if output_id not in producer:
+            return
+        e, i = producer[output_id]
+        if (e["id"], i) in needed:
+            return
+        needed.add((e["id"], i))
+        for ref in _refs(e):
+            if isinstance(ref, dict) and ref.get("id"):
+                need(ref["id"])
+
+    for t in targets:
+        need(t)
+
+    proto_inputs, input_of = {}, {}  # dataset inputs; output id -> input key
+    steps, ref_of, notes, manual = [], {}, [], {}
+    order = {e["id"]: n for n, e in enumerate(entries)}
+    used = sorted({eid for eid, _ in needed}, key=lambda eid: order[eid])
+    by_id = {e["id"]: e for e in entries}
+
+    def ref(r, what):
+        """A protocol reference for a recorded input."""
+        if not isinstance(r, dict) or not r.get("id"):
+            raise ValueError(f"{what}: its input {r!r} is not linked to a layer in the record")
+        if r["id"] in input_of:
+            return input_of[r["id"]]
+        if r["id"] in ref_of:
+            return ref_of[r["id"]]
+        shown = ctx["names"].get(r["id"], r.get("name"))
+        raise ValueError(f"{what}: {shown} was not made by steps a protocol can repeat "
+                         "(added by hand or opened before the record)")
+
+    def new_id():
+        return f"s{len(steps) + 1}"
+
+    for eid in used:
+        e = by_id[eid]
+        key = e["step"]
+        what = f"{e.get('title') or key} ({eid})"
+        outs = e.get("outputs") or []
+        if key == "file.opened":
+            for i, o in enumerate(outs):
+                if (eid, i) in needed:
+                    input_of[o["id"]] = _add_input(proto_inputs, o, i)
+            continue
+        if key == "extract":
+            s = e.get("settings") or {}
+            what_ = s.get("what") or "current time point / position"
+            images = (e.get("inputs") or {}).get("images") or []
+            for i, o in enumerate(outs):
+                if (eid, i) not in needed:
+                    continue
+                sid = new_id()
+                steps.append({"id": sid, "key": "extract", "title": RUNNER_STEPS["extract"],
+                              "name": _name(o, ctx), "params": {"what": what_},
+                              "inputs": {"image": ref(images[i] if i < len(images) else None, what)}})
+                ref_of[o["id"]] = sid
+                if what_ != "maximum projection":
+                    notes.append(f"{sid}: '{_name(o, ctx)}' was one time point / position; the protocol "
+                                 "runs every time point and position (restrict it with the protocol's scope)")
+            continue
+        if key == "processing":
+            s = e.get("settings") or {}
+            images = (e.get("inputs") or {}).get("images") or []
+            refs = [ref(r, what) for r in images]
+            sid = new_id()
+            pipeline = {"steps": [{"key": x.get("key"), "params": x.get("params") or {},
+                                   "enabled": True} for x in s.get("steps") or []]}
+            params = {"pipeline": pipeline}
+            if s.get("reference"):
+                params["reference"] = _channel_of(s["reference"], images, refs)
+            steps.append({"id": sid, "key": "processing", "title": RUNNER_STEPS["processing"],
+                          "name": ", ".join(_name(o, ctx) for o in outs), "params": params, "inputs": {"images": refs}})
+            for i, o in enumerate(outs):
+                if i < len(refs):
+                    ref_of[o["id"]] = f"{sid}:{_port_name(refs[i])}"
+            if s.get("scope") and s["scope"] != "all":
+                notes.append(f"{sid}: Processing ran on one position; the protocol processes every position")
+            continue
+        from .. import steps as _steps
+
+        try:
+            step = _steps.get(key)
+        except ValueError:
+            raise ValueError(f"{what}: this kind of step cannot be repeated by a protocol yet") from None
+        sid = new_id()
+        inputs = {}
+        for port, val in (e.get("inputs") or {}).items():
+            if val in (None, [], ""):
+                continue
+            inputs[port] = [ref(v, what) for v in val] if isinstance(val, list) else ref(val, what)
+        params = step.check_params(e.get("settings") or {})
+        ports = [p.name for p in step.outputs]
+        entry = {"id": sid, "key": key, "title": step.title, "name": _name(outs[0], ctx) if outs else sid,
+                 "names": {ports[i]: _name(o, ctx) for i, o in enumerate(outs) if i < len(ports)},
+                 "params": params, "inputs": inputs}
+        if step.gpu:
+            entry["run_on"] = "gpu"
+        steps.append(entry)
+        for i, o in enumerate(outs):
+            port = ports[i] if i < len(ports) else ports[0]
+            ref_of[o["id"]] = sid if i == 0 else f"{sid}:{port}"
+            if edits.get(o["id"]):
+                n = sum(int((x.get("settings") or {}).get("strokes") or 1) for x in edits[o["id"]])
+                manual[sid] = {"kind": "labels.edited", "rule": "skip",
+                               "note": f"{_name(o, ctx)} was corrected by hand ({n} edit{'s' if n != 1 else ''}); "
+                                       "a batch uses the automatic result"}
+        if e.get("region"):
+            manual.setdefault(sid, {"kind": "region", "rule": "whole image",
+                                    "note": f"{step.title} ran on a painted region; a batch segments the whole "
+                                            "image (regions per dataset come with the batch set-up)"})
+    keep = []
+    for t in targets:
+        r = ref_of.get(t)
+        if r is None:  # a file's channel chosen as a result: nothing to make
+            continue
+        sid = r.split(":", 1)[0]
+        if sid not in keep:
+            keep.append(sid)
+    for sid, m in manual.items():
+        notes.append(f"{sid}: {m['note']}")
+    protocol = Protocol(name=name, description=description, author=author, steps=steps, inputs=proto_inputs,
+                        keep=keep, manual=manual, notes=notes)
+    protocol.check()
+    return protocol
+
+
+def _refs(e):
+    for val in (e.get("inputs") or {}).values():
+        yield from (val if isinstance(val, list) else [val])
+
+
+def _name(output, ctx):
+    return ctx["names"].get(output.get("id"), output.get("name")) or ""
+
+
+def _port_name(ref):
+    return ref.split(":", 1)[1] if ":" in ref else ref
+
+
+def _channel_of(reference, images, refs):
+    for img, r in zip(images, refs):
+        if isinstance(img, dict) and img.get("name") == reference:
+            return _port_name(r)
+    return _port_name(refs[0]) if refs else reference
+
+
+def _add_input(inputs, output, position):
+    """A dataset input for an opened channel: matched by its channel name, then emission."""
+    channel = output.get("channel") or output.get("name") or f"C{position}"
+    key, n = channel, 2
+    while key in inputs:
+        key, n = f"{channel} {n}", n + 1
+    spec = {"name": channel, "position": int(position)}
+    if output.get("emission_nm"):
+        spec["emission_nm"] = float(output["emission_nm"])
+        spec["tolerance_nm"] = TOLERANCE_NM
+    inputs[key] = spec
+    return key

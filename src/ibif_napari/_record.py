@@ -139,9 +139,18 @@ class Tracker:
         return {"id": lid, "name": layer.name}
 
     def output(self, layer):
-        return {"id": layer_id(layer), "name": layer.name, "kind": _kind(layer),
-                "shape": [int(s) for s in getattr(layer.data, "shape", ())] if _kind(layer) != "shapes" else None,
-                "scale": [float(s) for s in layer.scale]}
+        out = {"id": layer_id(layer), "name": layer.name, "kind": _kind(layer),
+               "shape": [int(s) for s in getattr(layer.data, "shape", ())] if _kind(layer) != "shapes" else None,
+               "scale": [float(s) for s in layer.scale]}
+        meta = layer.metadata or {}
+        if _kind(layer) == "image":  # what a protocol matches a dataset's channels by
+            if meta.get("ibif_channel"):
+                out["channel"] = str(meta["ibif_channel"])
+            if meta.get("ibif_emission_nm"):
+                out["emission_nm"] = float(meta["ibif_emission_nm"])
+            if meta.get("ibif_axes"):
+                out["axes"] = str(meta["ibif_axes"])
+        return out
 
     def inputs(self, inputs):
         """Layer names in a step's inputs, given as {"id", "name"} where the layer is open."""
@@ -205,7 +214,10 @@ class Tracker:
         if meta.get("ibif_processing") is not None and self._fresh(run, last):
             return self._grouped(layer, "processing", run, last,
                                  inputs={"images": [self._resolve(meta.get("ibif_processed_from"))]},
-                                 settings={"steps": meta.get("ibif_processing")}, input_list="images")
+                                 settings={"steps": meta.get("ibif_processing"),
+                                           "reference": meta.get("ibif_processing_reference"),
+                                           "scope": meta.get("ibif_processing_scope", "all")},
+                                 input_list="images")
         if copied:
             return self._new(layer, "layer.added", settings={"copy_of": copied})
         if meta.get("ibif_filaments"):

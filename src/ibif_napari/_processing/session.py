@@ -89,7 +89,8 @@ def add_result_layers(viewer, layers, result, index):
         kept = [i for i, ix in enumerate(index) if isinstance(ix, slice)]
         meta = {k: v for k, v in dict(layer.metadata or {}).items() if k not in SOURCE_KEYS}
         meta.update(ibif_axes=stack.axes, ibif_processed_from=layer.name, ibif_processing=steps,
-                    ibif_processing_run=run)
+                    ibif_processing_run=run, ibif_processing_reference=stack.reference,
+                    ibif_processing_scope="all" if all(isinstance(ix, slice) for ix in index) else "position")
         kwargs = dict(
             name=layer.name + SUFFIX, metadata=meta,
             scale=[layer.scale[i] for i in kept], translate=[layer.translate[i] for i in kept],
