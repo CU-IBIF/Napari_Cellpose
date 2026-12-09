@@ -507,7 +507,9 @@ def _cyto_settings(level, kind, key, value, old=None):
 # ---- the workspace extension ----------------------------------------------------------------
 
 def _save(viewer, folder):
-    tracker = track(viewer)
+    tracker = _trackers.get(viewer)
+    if tracker is None:  # nothing was recorded for this viewer (no IBIF panel opened)
+        return None
     tracker.close_edits()
     tracker.record.add("workspace.saved", settings={"folder": str(folder)})
     tracker.record.save(folder / "record.json")

@@ -103,6 +103,12 @@ Cellpose from a [facility GPU server](docs/facility-server.md) or a
   decomposition, ACD scores and controls ([docs/rnascope-plan.md](docs/rnascope-plan.md)),
   and opening processed 10x Xenium runs, with re-segmentation and post-Xenium stains
   ([docs/xenium-plan.md](docs/xenium-plan.md)).
+- **Protocol**: the session's **experiment record**, kept as you work: every step with its
+  complete settings, the layers it read and made, its duration and where it ran, plus
+  manual label edits, renames, removals and failed or cancelled runs, and the software
+  versions. It is saved with the workspace and can be exported as JSON or as a draft
+  methods paragraph with references. Reusable protocols and batch runs built from it are
+  planned ([docs/protocols-and-batch-plan.md](docs/protocols-and-batch-plan.md)).
 - **Save workspace**: **Save workspace…** keeps everything to come back to or share in
   one `.ibif` folder: all layers with their display settings, the view and the
   measurement tables. Microscope files (ND2 / CZI / LIF) are referenced, not copied, and

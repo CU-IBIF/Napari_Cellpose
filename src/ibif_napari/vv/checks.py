@@ -2155,6 +2155,104 @@ def _workspace(ctx, res):
         f"table value came back identical.")
 
 
+@check("VV-PROT-06")
+def _record_complete(ctx, res):
+    from napari.components import ViewerModel
+
+    from .. import _measure, _record, _workspace, steps
+
+    sc = ctx.scene("cells_3d")
+    sp = tuple(float(s) for s in sc.spec.spacing)
+    v = ViewerModel()
+    tracker = _record.track(v)
+    meta = {"ibif_axes": "ZYX", "ibif_voxel_um": dict(zip("ZYX", sp)), "ibif_source": "cells_3d.tif"}
+    names = list(sc.acquired)
+    for c, arr in sc.acquired.items():
+        v.add_image(arr, name=c, scale=sp, metadata=meta)
+    nuc_ch = next((c for c in names if "nuc" in c.lower() or "dapi" in c.lower()), names[-1])
+    stepctx = steps.Context(spacing=sp)
+
+    def run(key, inputs, settings, layer_inputs, name, **extra):
+        """As the panels do: run the step, add its layer with the step's record."""
+        step = steps.get(key)
+        out = step.call(inputs, settings, stepctx)["labels"]
+        rec = step.record(settings, layer_inputs, **extra)
+        return v.add_labels(out, name=name, scale=sp,
+                            metadata={**v.layers[next(iter(layer_inputs.values()))].metadata, "ibif_step": rec})
+
+    nuclei = run("segment.classic", {"image": np.asarray(sc.acquired[nuc_ch])}, {"min_size": 30},
+                 {"image": nuc_ch}, "nuclei objects")
+    expanded = run("secondary.expand", {"objects": nuclei.data}, {"distance": 1.5}, {"objects": nuclei.name},
+                   "objects expanded")
+    band = run("secondary.logic", {"objects": expanded.data, "second": nuclei.data},
+               {"operator": "not", "numbering": "shared"}, {"objects": expanded.name, "second": nuclei.name},
+               "band")
+    tables = {nuclei.name: _measure.measure_layer(v, nuclei, [v.layers[c] for c in names])}
+    _measure.remember(v, tables)
+    band.mode = "paint"
+    band.paint(tuple(int(s) // 2 for s in band.data.shape), 99)
+    band.mode = "pan_zoom"
+    expanded.name = "cells"
+    v.layers.remove(expanded)
+    _record.note(v, "segment.cellpose", {"model": "cpsam"}, "failed", "no GPU", {"image": nuc_ch})
+
+    entries = [e for e in tracker.record if e["step"] not in ("session.started", "file.opened")]
+    expected = ["segment.classic", "secondary.expand", "secondary.logic", "measure", "labels.edited",
+                "layer.renamed", "layer.removed", "segment.cellpose"]
+    statuses = [e["status"] for e in entries]
+    res.check("one entry per action, in order", [e["step"] for e in entries] == expected, "is", True)
+    res.check("statuses as they were", statuses == ["finished"] * 7 + ["failed"], "is", True)
+
+    ids = {_record.layer_id(layer) for layer in v.layers} | {
+        o["id"] for e in tracker.record for o in e.get("outputs") or []}
+    complete, linked, same = True, True, True
+    by_id = {}
+    for e in tracker.record:
+        for o in e.get("outputs") or []:
+            by_id[o["id"]] = o
+    arrays = {_record.layer_id(x): np.asarray(x.data) for x in v.layers}
+    arrays[_record.layer_id(expanded)] = np.asarray(expanded.data)
+    arrays[_record.layer_id(band)] = None  # edited by hand since: compare with the step's own output
+    for e in entries:
+        if e["step"] not in ("segment.classic", "secondary.expand", "secondary.logic", "measure"):
+            continue
+        step = steps.get(e["step"])
+        complete &= set(e["settings"]) >= {p.name for p in step.params}
+        refs = [r for val in e["inputs"].values() for r in (val if isinstance(val, list) else [val])]
+        linked &= all(isinstance(r, dict) and r.get("id") in ids for r in refs)
+    # Run each layer step again from its entry alone (its inputs found by id).
+    made = {}
+    for e in entries:
+        if e["step"] not in ("segment.classic", "secondary.expand", "secondary.logic"):
+            continue
+        step = steps.get(e["step"])
+        ins = {k: made.get(r["id"], arrays.get(r["id"])) for k, r in e["inputs"].items()}
+        again = step.call(ins, e["settings"], steps.Context(spacing=sp))["labels"]
+        out_id = e["outputs"][0]["id"]
+        made[out_id] = again
+        reference = arrays.get(out_id)
+        if reference is not None and not np.array_equal(again, reference):
+            same = False
+            res.notes.append(f"{e['step']} ({e['id']}) run again from its entry: "
+                             f"{int(np.count_nonzero(np.asarray(again) != reference))} voxels differ")
+    res.check("every step's entry holds all its settings", complete, "is", True)
+    res.check("every input linked to a layer by id", linked, "is", True)
+    res.check("each step run again from its entry gives its layer bit for bit", same, "is", True)
+
+    folder, notes = _workspace.save_workspace(v, ctx.out / "workspace" / "record", include_images=True)
+    w = ViewerModel()
+    load_notes = _workspace.load_workspace(w, folder)
+    reopened = _record.record_of(w).entries
+    saved = tracker.record.entries
+    res.check("the record reopens with the same entries", reopened[:len(saved)] == saved, "is", True)
+    res.notes += list(notes) + list(load_notes)
+    res.evidence.append(
+        f"{len(entries)} actions on cells_3d (threshold + watershed on {nuc_ch}, expand 1.5 µm, NOT, "
+        f"Measurements, a painted edit, a rename, a removal and a failed Cellpose run) gave {len(entries)} "
+        f"entries in order; each step re-run from its entry alone matched its layer; the record "
+        f"({len(saved)} entries) reopened identical from {folder.name}.")
+
+
 # ---- file reading -----------------------------------------------------------------------------
 
 

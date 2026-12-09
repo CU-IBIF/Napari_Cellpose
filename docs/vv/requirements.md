@@ -49,6 +49,7 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-MEAS-05 | Measurements | Measurements on segmented nuclei are accurate | Segmentation section + Measurements section | validation |
 | VV-MEAS-06 | Measurements | Inclusions summarised in the objects around them | Measurements section: Summarise the inclusions inside each object (<inclusions> count, mean / median / sd / total area or volume, fraction, <channel> mean / total) | verification |
 | VV-WS-01 | Saving | A saved workspace reopens exactly | Save workspace section: Save workspace / Open workspace | verification |
+| VV-PROT-06 | Saving | The experiment record is complete | Protocol section: the experiment record; Save workspace / Open workspace | verification |
 | VV-SPA-01 | Spatial hierarchy | Neighbourhoods are drawn around every object and overlap | Cytometry workbench, Neighbourhoods tab: Run, Make a level from this (memberships column) | verification |
 | VV-SPA-02 | Spatial hierarchy | Neighbourhood types and regions recover known tissue structure | Neighbourhoods tab at two levels (cells, then their windows), Make regions… | validation |
 | VV-SPA-03 | Spatial hierarchy | Moving between levels is exact | Cytometry workbench: Follow selection to, Show on image (at a level), Columns from levels…, Save workspace / Open workspace | verification |
@@ -699,6 +700,23 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - arrays identical
 - scale and translate identical
 - measurement tables identical
+
+*scenes: `cells_3d`; needs: napari*
+
+## VV-PROT-06: The experiment record is complete
+
+**Requirement.** Every action that makes, changes or removes a layer or a table shall add one entry to the experiment record, with every setting needed to repeat it and its inputs linked to the layers they were, and the record shall reopen unchanged from a saved workspace.
+
+**Feature.** Protocol section: the experiment record; Save workspace / Open workspace
+
+**Method.** Test on cells_3d: threshold + watershed, expand, NOT, Measurements, a manual edit, a rename, a removal and a failed run, done as the panels do them; each step is then run again from its entry alone.
+
+**Acceptance criteria.**
+
+- one entry per action, in order, each finished or failed as it was
+- every step's entry holds all its settings and links each input to a layer by id
+- each step run again from its entry gives its layer bit for bit
+- the record reopens from the workspace with the same entries
 
 *scenes: `cells_3d`; needs: napari*
 
