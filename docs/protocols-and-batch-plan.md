@@ -1,8 +1,8 @@
 # Plan: Experiment record, protocols and batch runs
 
-Status: **reviewed (2026-12-09)**: D1–D3, D5 and D7–D10 accepted as recommended; D4 changed
-(drawn regions can be chosen per dataset when setting up a batch); D6 still open. Nothing is
-built yet. Target: 0.43.0 – 0.48.0.
+Status: **reviewed (2026-12-09)**: all decisions answered. D1–D3 and D5–D10 accepted as
+recommended; D4 changed (drawn regions can be chosen per dataset when setting up a batch).
+Nothing is built yet. Target: 0.43.0 – 0.48.0.
 
 ## Decisions (from review, 2026-12-09)
 
@@ -19,8 +19,10 @@ built yet. Target: 0.43.0 – 0.48.0.
    *stop for review* stays available per step. See RQ-BAT-09 and §2F.
 5. **D5 Channel matching**: name, then emission wavelength (± 15 nm); position only when the
    protocol allows it; a dataset that doesn't match is skipped and reported.
-6. **D6 Time points and positions**: **open**. The recommendation (§6) was not accepted;
-   the review's alternative is to be agreed before P3.
+6. **D6 Time points and positions**: a batch runs **every** time point and position by
+   default; a protocol can restrict this (e.g. "time points 1–10"). A step recorded on the
+   current position only is widened to all when it becomes a protocol step, and the editor
+   says so.
 7. **D7 Remote workstation**: both the facility server for GPU steps and any workstation
    over SSH for the whole batch.
 8. **D8 Editor**: a new **Protocol** section with its own icon, after Cytometry.
@@ -256,7 +258,7 @@ runs the rest.
 
 | # | Milestone | Deliverables | Exit criteria |
 |---|---|---|---|
-| **P0** | Plan review | This document, with the decisions in §6 answered | Decisions recorded at the top of this file (**done except D6**) |
+| **P0** | Plan review | This document, with the decisions in §6 answered | Decisions recorded at the top of this file (**done**) |
 | **P1** | Step library (0.43.0) | `steps/` registry with schemas; panels call the steps; Cellpose, Secondary objects and Measurements record their full settings; widget behaviour unchanged | RQ-REC-05 passes; the whole existing test suite and V&V pass unchanged |
 | **P2** | Experiment record (0.44.0) | `protocol/record.py`; layer ids; saved and restored with the workspace; the Protocol section's record view; JSON and methods-text export | RQ-REC-01…07 pass; VV-PROT-06 |
 | **P3** | Protocols and the local runner (0.45.0) | Protocol format, load checks, *Make protocol from layers*; `ibif-napari-run` on this computer with preflight, outputs, report, pooled table and resume | RQ-PROT-01, 02, 04, 05, 08, 09 and RQ-BAT-01…04, 07 pass; VV-PROT-01, 03, 04, 05, 07 |
@@ -331,7 +333,7 @@ closes.
 
 ## 6. Decisions (as proposed)
 
-The answers from the review are at the top of this file; D4 was changed and D6 is open.
+The answers from the review are at the top of this file; D4 was changed, the rest accepted.
 
 
 | # | Decision | Options | Recommendation |
@@ -341,7 +343,7 @@ The answers from the review are at the top of this file; D4 was changed and D6 i
 | D3 | **Where the data is for cluster batches** | (a) Uploaded from this computer, as Cellpose batches are; (b) read from paths on the cluster's filesystem; (c) both | **(c)**, with (b) first: datasets for a batch are usually large and are often already on the cluster's storage. Upload reuses `_batch.py` and suits small datasets. |
 | D4 | **Manual steps in a batch** | Rules in §2F | Proposed: whole image for regions, skip manual edits, apply drawn gates, each with a warning, and *stop for review* per step. **Changed in review**: regions are chosen per dataset in the batch dialog, whole image by default (RQ-BAT-09). |
 | D5 | **Matching channels across datasets** | By name; by emission wavelength; by position in the file | Name, then wavelength (± 15 nm), with position only when the protocol explicitly allows it. A dataset that doesn't match is skipped and reported in preflight, never run on a guessed channel. |
-| D6 | **Time points and positions** | Each step's recorded scope (all, or the current one); always all in a batch | Proposed: a batch runs **every** time point and position by default; a protocol can restrict this (e.g. "time points 1–10"). A step recorded on "current position only" is widened to all when it becomes a protocol step, and the editor says so. **Not accepted in review; open.** |
+| D6 | **Time points and positions** | Each step's recorded scope (all, or the current one); always all in a batch | Proposed: a batch runs **every** time point and position by default; a protocol can restrict this (e.g. "time points 1–10"). A step recorded on "current position only" is widened to all when it becomes a protocol step, and the editor says so. Accepted. |
 | D7 | **"Remote workstation"** | (a) The facility server (`ibif-napari-server`) running GPU steps; (b) any workstation over SSH running the whole batch | **Both**: (a) works with today's servers; (b) is the cluster code without Slurm and suits a workstation that has the data on its own disks. |
 | D8 | **Where the editor lives** | A new *Protocol* section; a tab in *Save workspace*; a separate window | A new **Protocol** section with its own icon, after Cytometry. |
 | D9 | **Batch outputs** | TIFF labels, CSV tables, report; workspace per dataset; pooled table | All of them, with the per-dataset workspace on by default (it can be turned off to save space). |
