@@ -50,6 +50,11 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-MEAS-06 | Measurements | Inclusions summarised in the objects around them | Measurements section: Summarise the inclusions inside each object (<inclusions> count, mean / median / sd / total area or volume, fraction, <channel> mean / total) | verification |
 | VV-WS-01 | Saving | A saved workspace reopens exactly | Save workspace section: Save workspace / Open workspace | verification |
 | VV-PROT-06 | Saving | The experiment record is complete | Protocol section: the experiment record; Save workspace / Open workspace | verification |
+| VV-PROT-01 | Protocols | A session made into a protocol and replayed gives the same results | Protocol section: Make protocol from selected layers; ibif-napari-run | verification |
+| VV-PROT-03 | Protocols | Protocols reopen exactly and wrong ones are refused | Protocol files (*.ibif-protocol.json); ibif-napari-run | verification |
+| VV-PROT-04 | Protocols | Dataset channels are matched to the protocol's inputs | ibif-napari-run (preflight, --check) | verification |
+| VV-PROT-05 | Protocols | A stopped batch resumes with the same results | ibif-napari-run (resume) | verification |
+| VV-PROT-07 | Protocols | A batch equals running each dataset by hand, and pools their tables | ibif-napari-run (results per dataset, pooled tables) | verification |
 | VV-SPA-01 | Spatial hierarchy | Neighbourhoods are drawn around every object and overlap | Cytometry workbench, Neighbourhoods tab: Run, Make a level from this (memberships column) | verification |
 | VV-SPA-02 | Spatial hierarchy | Neighbourhood types and regions recover known tissue structure | Neighbourhoods tab at two levels (cells, then their windows), Make regions… | validation |
 | VV-SPA-03 | Spatial hierarchy | Moving between levels is exact | Cytometry workbench: Follow selection to, Show on image (at a level), Columns from levels…, Save workspace / Open workspace | verification |
@@ -719,6 +724,86 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - the record reopens from the workspace with the same entries
 
 *scenes: `cells_3d`; needs: napari*
+
+## VV-PROT-01: A session made into a protocol and replayed gives the same results
+
+**Requirement.** A protocol made from the experiment record of an interactive session shall, run by ibif-napari-run on the same file, give the same layers and tables.
+
+**Feature.** Protocol section: Make protocol from selected layers; ibif-napari-run
+
+**Method.** Test on timelapse_3d: registration, threshold + watershed, a trial expansion removed again, expand, NOT, Measurements and a rename, done as the sections do them; the protocol is made from the record and replayed on the file.
+
+**Acceptance criteria.**
+
+- the protocol has the steps that made the results, in order (the trial left out)
+- the replay finished
+- labels identical (CPU steps)
+- measurement table equal
+
+*scenes: `timelapse_3d`; needs: napari*
+
+## VV-PROT-03: Protocols reopen exactly and wrong ones are refused
+
+**Requirement.** A saved protocol shall reopen identical; an unknown step, unknown setting, out-of-range value, input that is not an earlier step or a dataset input, extra field or newer format version shall be refused, naming the step.
+
+**Feature.** Protocol files (*.ibif-protocol.json); ibif-napari-run
+
+**Method.** A protocol of four steps is saved and reopened, then eight kinds of wrong protocol are loaded.
+
+**Acceptance criteria.**
+
+- JSON round trip exact
+- every wrong protocol refused
+- every refusal names the step (or the format)
+
+## VV-PROT-04: Dataset channels are matched to the protocol's inputs
+
+**Requirement.** A protocol's inputs shall be matched to each dataset's channels by name, then emission wavelength (± 15 nm), then position if allowed; a dataset that does not match shall be reported and not run.
+
+**Feature.** ibif-napari-run (preflight, --check)
+
+**Method.** Five copies of cells_3d: as is, channels reordered, renamed with emissions, a channel missing, renamed without emissions.
+
+**Acceptance criteria.**
+
+- every match or mismatch as expected
+- the matched datasets ran
+- nothing ran on a mismatched dataset
+
+*scenes: `cells_3d`*
+
+## VV-PROT-05: A stopped batch resumes with the same results
+
+**Requirement.** A dataset stopped part-way shall resume after its last finished step and give the same results as a run never stopped; a finished dataset shall be skipped.
+
+**Feature.** ibif-napari-run (resume)
+
+**Method.** A run on cells_3d is stopped as its third step starts, then run again, and compared with a clean run.
+
+**Acceptance criteria.**
+
+- the run was stopped part-way
+- same outputs as an uninterrupted run
+- no step run twice to completion
+- a finished dataset is skipped
+
+*scenes: `cells_3d`*
+
+## VV-PROT-07: A batch equals running each dataset by hand, and pools their tables
+
+**Requirement.** Each dataset of a batch shall get the same results as its steps run one by one, and the pooled table shall be the datasets' tables joined with a dataset column.
+
+**Feature.** ibif-napari-run (results per dataset, pooled tables)
+
+**Method.** Five datasets made from cells_3d (shifted, each with its own noise), against the steps called directly.
+
+**Acceptance criteria.**
+
+- every dataset finished
+- each dataset equals its steps run by hand
+- the pooled table equals the datasets' tables joined
+
+*scenes: `cells_3d`*
 
 ## VV-SPA-01: Neighbourhoods are drawn around every object and overlap
 

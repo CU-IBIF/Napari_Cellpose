@@ -32,7 +32,7 @@ from pathlib import Path
 import numpy as np
 
 from .datasets import check_dataset, find_datasets, match_inputs, open_datasets
-from .format import RUNNER_STEPS, Protocol, is_step_ref, split_ref
+from .format import Protocol, is_step_ref, split_ref
 from .record import ExperimentRecord, environment, file_info, now
 
 CHECKPOINT = ".checkpoint"

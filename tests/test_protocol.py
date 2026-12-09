@@ -237,7 +237,7 @@ def test_batch_resumes_and_the_workspace_opens(tmp_path, monkeypatch):
     run_batch(changed, [folder / "embryo0.ome.tif"], out, progress=lambda m: None)
     assert calls.count("segment.classic") == 2
 
-    napari = pytest.importorskip("napari")  # noqa: F841
+    pytest.importorskip("napari")
     from napari.components import ViewerModel
 
     from ibif_napari import _record, _workspace
@@ -377,3 +377,94 @@ def test_make_protocol_from_an_interactive_session_and_replay_it(tmp_path, qtbot
 
     with pytest.raises(ValueError, match="not in the experiment record"):
         make_protocol(tracker.record.entries, ["Lnothing"])
+
+    # The same from the Protocol section, with the layers selected in the layer list.
+    from ibif_napari._protocol_widget import ProtocolWidget
+
+    w = ProtocolWidget(v)
+    qtbot.addWidget(w)
+    v.layers.selection = {band, nuclei}
+    saved = w.make_protocol_file(str(tmp_path / "mine"))
+    assert (tmp_path / "mine.ibif-protocol.json").exists() and saved.name == "mine"
+    assert Protocol.load(tmp_path / "mine.ibif-protocol.json").keep == ["s1", "s3", "s4"]
+    assert "Saved a protocol of 4 steps" in w.status.text()
+    v.layers.selection = {v.layers["embryo DAPI"]}
+    assert w.make_protocol_file(str(tmp_path / "none")) is None and "No protocol" in w.status.text()
+
+
+def test_processing_and_projection_steps_run_and_are_made_from_the_record(tmp_path):
+    from ibif_napari._processing.base import Stack
+    from ibif_napari._processing.pipeline import Pipeline
+    from ibif_napari.protocol.make import make_protocol
+
+    data = blobs(5)
+    data[1] = np.roll(data[0], 3, axis=-1)  # time point 2 drifted 3 px
+    path = write(tmp_path / "drift.ome.tif", data)
+    pipeline = {"steps": [{"key": "registration", "params": {"axis": "T (time points)"}}]}
+    # The record of a session: open, register both channels, project, segment.
+    entries = [
+        {"id": "e1", "step": "session.started", "status": "finished", "settings": {}},
+        {"id": "e2", "step": "file.opened", "status": "finished", "settings": {"file": "drift.ome.tif"},
+         "outputs": [{"id": "L1", "name": "drift DAPI", "kind": "image", "channel": "DAPI", "emission_nm": 455.0},
+                     {"id": "L2", "name": "drift Membrane", "kind": "image", "channel": "Membrane"}]},
+        {"id": "e3", "step": "processing", "status": "finished",
+         "settings": {"steps": pipeline["steps"], "reference": "drift DAPI", "scope": "all"},
+         "inputs": {"images": [{"id": "L1", "name": "drift DAPI"}, {"id": "L2", "name": "drift Membrane"}]},
+         "outputs": [{"id": "L3", "name": "drift DAPI [processed]"}, {"id": "L4", "name": "drift Membrane [processed]"}]},
+        {"id": "e4", "step": "extract", "status": "finished", "settings": {"what": "maximum projection"},
+         "inputs": {"images": [{"id": "L3", "name": "drift DAPI [processed]"}]},
+         "outputs": [{"id": "L5", "name": "drift DAPI [processed] MIP"}]},
+        {"id": "e5", "step": "segment.classic", "status": "finished", "settings": {"min_size": 5},
+         "inputs": {"image": {"id": "L5", "name": "drift DAPI [processed] MIP"}},
+         "outputs": [{"id": "L6", "name": "nuclei", "kind": "labels"}]},
+        {"id": "e6", "step": "segment.classic", "status": "failed", "settings": {}, "inputs": {}, "outputs": []},
+    ]
+    p = make_protocol(entries, ["L6"])
+    assert [s["key"] for s in p.steps] == ["processing", "extract", "segment.classic"]
+    assert p.steps[0]["inputs"] == {"images": ["DAPI", "Membrane"]} and p.steps[0]["params"]["reference"] == "DAPI"
+    assert p.steps[1]["inputs"] == {"image": "s1:DAPI"} and p.steps[2]["inputs"] == {"image": "s2"}
+    assert p.keep == ["s3"]
+    p = Protocol.from_json(p.to_json())
+    report = run_protocol(p, open_datasets(path)[0], tmp_path / "out")
+    assert report["status"] == "finished", report.get("message")
+    nuclei = tifffile.imread(tmp_path / "out" / "nuclei.tif")
+    assert nuclei.shape == (2, 64, 64)  # projected: no Z
+
+    # The same by hand.
+    from ibif_napari import steps
+
+    stack = Stack({"DAPI": data[:, 0], "Membrane": data[:, 1]}, "TZYX", {"Z": 2.0, "Y": 0.5, "X": 0.5}, "DAPI")
+    registered = Pipeline.from_dict(pipeline).run(stack).stack.channels["DAPI"]
+    for t in range(2):
+        by_hand = steps.get("segment.classic").call({"image": registered[t].max(axis=0)}, {"min_size": 5},
+                                                    steps.Context(spacing=(0.5, 0.5)))["labels"]
+        assert np.array_equal(nuclei[t], by_hand)
+    assert abs(int(nuclei[0].max()) - int(nuclei[1].max())) <= 1  # registered: both time points alike
+
+    # A projection needs a Z axis: a 2D dataset fails the check.
+    flat = open_datasets(write(tmp_path / "flat.ome.tif", data[:, :, :1]))[0]
+    tifffile.imwrite(tmp_path / "yx.ome.tif", data[0, :, 2], ome=True, metadata={
+        "axes": "CYX", "Channel": {"Name": C_NAMES}})
+    yx = open_datasets(tmp_path / "yx.ome.tif")[0]
+    ok, lines = check_dataset(p, yx)
+    assert not ok and any("needs a Z axis" in line for line in lines)
+    assert flat.axes  # opened
+
+
+def test_the_runner_imports_neither_napari_nor_qt(tmp_path):
+    """RQ-NF-01: batches run on installs without napari (a cluster's server install)."""
+    import subprocess
+    import sys
+
+    folder = _datasets(tmp_path, n=1)
+    path = simple_protocol().save(tmp_path / "p.ibif-protocol.json")
+    code = (
+        "import sys\n"
+        "from ibif_napari.protocol.runner import main\n"
+        f"assert main([{str(path)!r}, {str(folder)!r}, '--out', {str(tmp_path / 'out')!r}]) == 0\n"
+        "bad = [m for m in sys.modules if m.split('.')[0] in ('napari', 'qtpy', 'PyQt5', 'PyQt6', 'PySide2', "
+        "'PySide6', 'vispy', 'magicgui')]\n"
+        "assert not bad, bad[:5]\n")
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300)
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert (tmp_path / "out" / "embryo0" / "band.tif").exists()

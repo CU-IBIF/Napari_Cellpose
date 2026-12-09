@@ -159,6 +159,7 @@ def make_protocol(entries, targets, name="", description="", author=""):
         sid = r.split(":", 1)[0]
         if sid not in keep:
             keep.append(sid)
+    keep.sort(key=lambda sid: int(sid[1:]))  # in step order, whatever order the results were chosen in
     for sid, m in manual.items():
         notes.append(f"{sid}: {m['note']}")
     protocol = Protocol(name=name, description=description, author=author, steps=steps, inputs=proto_inputs,

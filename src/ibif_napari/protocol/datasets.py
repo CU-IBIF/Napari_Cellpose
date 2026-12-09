@@ -8,8 +8,6 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import numpy as np
-
 from .record import file_info
 
 SUFFIXES = (".nd2", ".czi", ".lif", ".tif", ".tiff", ".btf")
@@ -73,6 +71,13 @@ def find_datasets(paths, pattern="*"):
 
 def open_datasets(path):
     """The dataset(s) in a file: one per image it holds."""
+    from .._reader import headless
+
+    with headless():
+        return _open_datasets(path)
+
+
+def _open_datasets(path):
     from .._reader import napari_get_reader
 
     path = str(path)

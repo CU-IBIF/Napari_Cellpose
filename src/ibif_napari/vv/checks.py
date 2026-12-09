@@ -2556,3 +2556,6 @@ def _spa_moving(ctx, res):
         "type on the pixels of the cell it is centred on, and nowhere else; the windows' sizes brought down "
         "to the cells equalled the mean over the windows containing each; and the saved workspace reopened "
         "with the same levels, tables and memberships.")
+
+
+from . import checks_protocol  # noqa: E402,F401  (registers the protocol checks)
