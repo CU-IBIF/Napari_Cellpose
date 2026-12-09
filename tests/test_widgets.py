@@ -109,6 +109,10 @@ def test_cellpose_panel(viewer, qtbot, use_process):
     assert labels.name == "s GFP cellpose T1 P0"
     assert labels.data.shape == (4, 8, 8)
     assert list(labels.scale) == [2.0, 0.5, 0.5]
+    record = labels.metadata["ibif_step"]
+    assert record["key"] == "segment.cellpose" and record["settings"]["model"] == "cpsam_v2"
+    assert record["settings"]["do_3D"] is True and record["inputs"] == {"image": "s GFP", "nuclei": "s DAPI"}
+    assert record["ran_on"] == "this computer"
 
     qtbot.waitUntil(lambda: w._worker is None, timeout=10000)
     w.scope.setCurrentText(SCOPE_ALL)

@@ -1557,6 +1557,14 @@ Two other filament plugins are installed and appear under **Plugins**:
 Save a workspace for every analysis you report. It records exactly which segmentation and
 gates produced your numbers.
 
+**Every result records how it was made.** Since version 0.43, each labels layer made by
+Segmentation or Secondary objects, and each Measurements table, keeps the step that made it
+and **all** its settings (including the defaults you did not change), the layers it was made
+from, the IBIF napari version and, for Cellpose and StarDist, where they ran. It is in the
+layer's metadata under `ibif_step`, and is saved with the workspace (for tables, in
+`workspace.json`). Use it to fill in your methods section, or to check later how a layer
+was made. Layers made with earlier versions have no such record.
+
 ---
 
 ## 13. Using a GPU server or cluster
@@ -1614,7 +1622,8 @@ and reproducible (Senft et al. 2023; Aaron & Chew 2021; Schmied et al. 2024):
   reference, and the correlation with the reference before and after (from the exported
   transforms). Say which layers were processed and which were measured.
 - Segmentation settings: mode (3D or 2D stitched), diameter, flow and cell-probability
-  thresholds, minimum size, and any manual corrections.
+  thresholds, minimum size, and any manual corrections. The labels layer's `ibif_step`
+  record (section 12) lists them all.
 - Secondary objects: method, channel, threshold method and factor, distances. For
   inclusions: what was found (spots, filaments, regions), the method (intensity +
   watershed, or Cellpose and its model), the split of touching inclusions and the inclusion

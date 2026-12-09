@@ -69,6 +69,9 @@ def test_panel_expand_ring_rim(qtbot):
     out = v.layers["nuclei expanded 1.5 µm"]
     assert out.data.shape == (2, 3, 30, 50) and list(out.translate) == [0, 0, 2.5, 0]
     assert out.data[1, 1, 15, 8] == 1 and out.data[1, 1, 15, 7] == 0  # edge at x=11, +3 px
+    assert out.metadata["ibif_step"]["key"] == "secondary.expand"
+    assert out.metadata["ibif_step"]["settings"] == {"distance": 1.5}
+    assert out.metadata["ibif_step"]["inputs"] == {"objects": "nuclei"}
 
     w.method.setCurrentText(RING)
     w.gap.setValue(0.5)

@@ -113,6 +113,10 @@ def test_tab_preview_and_run(viewer, qtbot):
     assert out.data.max() == 3 and list(out.scale) == [0.5, 0.5]
     assert out.metadata["ibif_segmentation"] == "threshold + watershed"
     assert out.metadata["ibif_classic"]["threshold"] == "otsu"
+    record = out.metadata["ibif_step"]  # every setting, to repeat the step
+    assert record["key"] == "segment.classic" and record["inputs"] == {"image": "nuclei"}
+    assert record["settings"]["threshold"] == "otsu" and record["settings"]["planes"] is False
+    assert set(record["settings"]) >= {"smooth", "split", "min_size", "clear_border"}
     w.scope.setCurrentText(SCOPE_ALL)
     worker = w.run()
     with qtbot.waitSignal(worker.finished, timeout=30000):
