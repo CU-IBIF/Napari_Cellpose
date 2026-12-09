@@ -19,10 +19,10 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from . import _stardist
+from . import _stardist, steps
 from ._classic_widget import _crop_translate, _float_spin, _index_tag
 from ._process import Cancelled
-from ._region import add_region_layer, keep_inside, painted_mask, region_crop
+from ._region import add_region_layer, painted_mask, region_crop
 from ._util import current_volume, layer_axes
 from ._util import on_rename
 
@@ -46,6 +46,10 @@ def segmentation_params(model, mode, spacing, prob=0.0, nms=0.0, scale=1.0, stit
     return dict(model=model, gpu=False, mode=mode, prob_thresh=float(prob), nms_thresh=float(nms),
                 scale=float(scale), stitch_threshold=float(stitch), min_size=int(min_size),
                 anisotropy=spacing[0] / spacing[-1] if len(spacing) == 3 else None)
+
+
+def _stardist_step():
+    return steps.get("segment.stardist")
 
 
 class StarDistWidget(QWidget):
@@ -335,8 +339,9 @@ class StarDistWidget(QWidget):
         return worker
 
     def _segment(self, vol, req):
-        masks = yield from self.process.call("segment", np.ascontiguousarray(vol), None, **req["params"])
-        return keep_inside(np.asarray(masks), req["mask"])
+        out = yield from _stardist_step().execute({"image": vol, "mask": req["mask"]}, req["params"],
+                                                  steps.Context(backend=self.process))
+        return out["labels"]
 
     def _run_current(self, req):
         layer = req["layer"]
@@ -391,7 +396,9 @@ class StarDistWidget(QWidget):
             if labels is None or self._cancelling:
                 return
             meta = {**(layer.metadata or {}), "ibif_axes": axes, "ibif_cellpose": True,
-                    "ibif_segmentation": "stardist", "ibif_stardist": dict(req["params"])}
+                    "ibif_segmentation": "stardist", "ibif_stardist": dict(req["params"]),
+                    steps.RECORD_KEY: _stardist_step().record(req["params"], {"image": layer.name},
+                                                              region=bool(req["tag"]), ran_on=self.device or "this computer")}
             name = f"{layer.name} stardist {tag}".strip()
             self.viewer.add_labels(labels, name=name, scale=scale, translate=translate, metadata=meta)
             on = f" StarDist ran on {self.device}." if self.device else ""

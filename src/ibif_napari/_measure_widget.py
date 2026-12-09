@@ -24,6 +24,7 @@ from qtpy.QtWidgets import (
 )
 
 from . import _measure
+from .steps import RECORD_KEY
 from ._util import on_rename
 
 COMBINED = "All objects (one row per label)"
@@ -205,7 +206,11 @@ class MeasureWidget(QWidget):
                 yield (k, steps)
                 # Each inclusion is given to the object of `layer` holding most of it.
                 inclusions = _measure.measure_layer(viewer, source, images, parents_layer=layer)
+                record = tables[layer.name].attrs.get(RECORD_KEY)
                 tables[layer.name] = _measure.summarise_inclusions(tables[layer.name], inclusions, source.name)
+                if record:
+                    summarised = record.get("inclusions_summarised", []) + [source.name]
+                    tables[layer.name].attrs[RECORD_KEY] = {**record, "inclusions_summarised": summarised}
             self._summarised = [(layer.name, source.name) for layer, source in pairs]
             return tables
 

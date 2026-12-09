@@ -21,7 +21,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from . import _logic, _secondary
+from . import _logic, _secondary, steps
 from ._process import Cancelled
 from ._util import aligned_image, spatial_ndim  # noqa: F401  (aligned_image is re-exported)
 from ._util import on_rename
@@ -483,7 +483,7 @@ class SecondaryWidget(QWidget):
             diameter=self.diameter.value(), cellprob=self.cellprob.value(),
             max_outside=self.max_outside.value() / 100.0,
         )
-        backend = None
+        backend = cp_params = None
         deep = self._deep_method()
         if deep == STARDIST:
             from . import _stardist
@@ -504,7 +504,6 @@ class SecondaryWidget(QWidget):
             backend = StarDistBackend(model, mode, self.sd_prob.value(), 0.0, self.sd_scale.value())
             settings["found_by"] = backend.describe()  # "StarDist model '…' on this computer"
             cp_params = backend.params(spacing)
-            margin = [max(1, int(np.ceil(settings["size"] / s))) for s in spacing]
         elif method == STRUCTURES and self._uses_cellpose():
             backend, why = self._update_cellpose_choice()
             if backend is None:
@@ -515,8 +514,7 @@ class SecondaryWidget(QWidget):
                                                         backend.gpu, settings["cellprob"],
                                                         CP_MODES[self.cp_mode.currentText()],
                                                         CP_SCALING[self.cp_scaling.currentText()])
-            # Only the objects (and a spot's width around them) are shown to Cellpose.
-            margin = [max(1, int(np.ceil(settings["size"] / s))) for s in spacing]
+            # Only the objects (and a spot's width around them) are shown to Cellpose (the step).
         try:  # check alignment now, so a mismatch is reported before any work
             for c in channels:
                 aligned_image(self.viewer, c, labels, (0,) * len(lead_shape))
@@ -524,14 +522,17 @@ class SecondaryWidget(QWidget):
             self.status.setText(str(e))
             return
         viewer, add_cyto = self.viewer, self.add_cytoplasm.isChecked() and method == CELLS
+        step, step_settings = step_for(method, settings, add_cyto, deep, cp_params)
+        settings["step"] = step.record(step_settings, {"objects": labels.name,
+                                                       **({"channels": [c.name for c in channels]} if channels else {})})
 
         @thread_worker
         def work():
-            if backend is not None:
-                try:
-                    yield from backend.load()
-                except Cancelled:
-                    return None
+            ctx = steps.Context(spacing=spacing, backend=backend)
+            try:
+                yield from step.start(step_settings, ctx)
+            except Cancelled:
+                return None
             seeds_all = np.asarray(labels.data)
             out = np.zeros_like(seeds_all)
             cyto = np.zeros_like(seeds_all) if add_cyto else None
@@ -540,68 +541,23 @@ class SecondaryWidget(QWidget):
             thresholds = []
             for n, pos in enumerate(positions):
                 yield (n, len(positions))
-                seeds = seeds_all[pos]
-                if method == EXPAND:
-                    out[pos] = _secondary.expand(seeds, settings["distance"], spacing)
-                elif method == RING:
-                    out[pos] = _secondary.ring(seeds, settings["width"], settings["gap"], spacing)
-                elif method == RIM:
-                    out[pos] = _secondary.ring(seeds, settings["width"], spacing=spacing, inside=True)
-                elif method == STRUCTURES and backend is not None:
-                    image = _secondary.combine_channels(
-                        [aligned_image(viewer, c, labels, pos) for c in channels]
-                    )
-                    plan = _secondary.CellposePlan(seeds, image, margin)
-                    masks = np.zeros(seeds.shape, np.uint32)
-                    if plan.pieces and deep == STARDIST:
-                        yield (f"StarDist on {len(plan.pieces)} objects: {plan.size / seeds.size:.0%} of the "
-                               f"image{' (packed)' if plan.packed else ''}" + (
-                                   f" (position {n + 1} of {len(positions)})" if len(positions) > 1 else "") + "…")
-                    if plan.pieces and deep == CELLPOSE:
-                        work, rescale = _secondary.cellpose_work(plan.image.shape, cp_params)
-                        scale = (f"enlarged {rescale:.1f}× for spots of {cp_params['diameter']:.1f} px"
-                                 if rescale != 1 else "not rescaled")
-                        yield (f"Cellpose on {len(plan.pieces)} objects: {plan.size / seeds.size:.0%} of the "
-                               f"image{' (packed)' if plan.packed else ''}, {scale}, so it works on "
-                               f"{work / 1e6:,.0f} million voxels" + (f" (position {n + 1} of {len(positions)})"
-                                                                     if len(positions) > 1 else "") + "…")
-                    if plan.pieces:
-                        try:
-                            found_cp = yield from backend.process.call(
-                                "segment", np.ascontiguousarray(plan.image), None, **cp_params)
-                        except Cancelled:
-                            return None
-                        masks = plan.unpack(found_cp, settings["max_outside"])
-                    found, one_by_one = _secondary.assign_to_parents(
-                        seeds, masks, spacing, settings["max_outside"], settings["min_size"])
-                    out[pos] = found
-                    inclusions[pos] = one_by_one
-                elif method == STRUCTURES:
-                    image = _secondary.combine_channels(
-                        [aligned_image(viewer, c, labels, pos) for c in channels]
-                    )
-                    found, used, one_by_one = _secondary.structures(
-                        seeds, image, spacing, settings["structure"], settings["size"],
-                        settings["threshold"], settings["value"], settings["factor"],
-                        settings["per_object"], settings["dark"], settings["smooth"], settings["min_size"],
-                        split=settings["split"], diameter=settings["diameter"], return_inclusions=True,
-                    )
-                    out[pos] = found
-                    inclusions[pos] = one_by_one
-                    thresholds.extend(used)
-                else:
-                    image = _secondary.combine_channels(
-                        [aligned_image(viewer, c, labels, pos) for c in channels]
-                    )
-                    cells, used = _secondary.seeded_cells(
-                        seeds, image, spacing, settings["kind"], settings["threshold"], settings["value"],
-                        settings["factor"], settings["max_distance"], settings["smooth"],
-                    )
-                    out[pos] = cells
-                    if used is not None:
-                        thresholds.append(used)
-                    if cyto is not None:
-                        cyto[pos] = _secondary.cytoplasm(cells, seeds)
+                inputs = {"objects": seeds_all[pos]}
+                if channels:
+                    inputs["channels"] = [aligned_image(viewer, c, labels, pos) for c in channels]
+                ctx.where = f" (position {n + 1} of {len(positions)})" if len(positions) > 1 else ""
+                try:
+                    result = yield from step.execute(inputs, step_settings, ctx)
+                except Cancelled:
+                    return None
+                out[pos] = result["labels"]
+                if inclusions is not None:
+                    inclusions[pos] = result["inclusions"]
+                if cyto is not None:
+                    cyto[pos] = result["cytoplasm"]
+                info = result.get("info") or {}
+                thresholds.extend(info.get("thresholds", []))
+                if info.get("threshold") is not None:
+                    thresholds.append(info["threshold"])
             return out, cyto, thresholds, inclusions
 
         worker = work()
@@ -642,6 +598,8 @@ class SecondaryWidget(QWidget):
         )
         n_sp = spatial_ndim(first)
         lead_shape = first.data.shape[: first.ndim - n_sp]
+        step = steps.get("secondary.logic")
+        step_settings = {k: settings[k] for k in ("operator", "level", "numbering", "min_overlap")}
 
         @thread_worker
         def work():
@@ -652,15 +610,17 @@ class SecondaryWidget(QWidget):
             blocks = []
             for n, pos in enumerate(positions):
                 yield (n, len(positions))
-                blocks.append(_logic.combine(a_all[pos], b_all[pos], settings["operator"], settings["level"],
-                                             numbering, settings["min_overlap"]))
+                blocks.append(step.call({"objects": a_all[pos], "second": b_all[pos]},
+                                        {**step_settings, "numbering": numbering})["labels"])
             dtype = np.result_type(*[b.dtype for b in blocks])
             out = np.stack([b.astype(dtype, copy=False) for b in blocks]).reshape(a_all.shape)
             return out, numbering
 
         def done(result):
             out, numbering = result
-            self._add(first, LOGIC, {**settings, "numbering": numbering}, out, None, [])
+            record = step.record({**step_settings, "numbering": numbering},
+                                 {"objects": first.name, "second": second.name}, numbering_asked=settings["numbering"])
+            self._add(first, LOGIC, {**settings, "numbering": numbering, "step": record}, out, None, [])
 
         worker = work()
         worker.yielded.connect(self._on_progress)
@@ -710,7 +670,7 @@ class SecondaryWidget(QWidget):
             STRUCTURES: f"{labels.name} {settings['structure']}",
         }[method]
         meta = {**(labels.metadata or {}), "ibif_cellpose": True, "ibif_secondary": method,
-                "ibif_seeds": labels.name}
+                "ibif_seeds": labels.name, steps.RECORD_KEY: settings["step"]}
         for key in ("ibif_pieces", "ibif_inclusions", "ibif_inclusion_layer", "ibif_inclusion_ids"):
             meta.pop(key, None)
         common = dict(scale=labels.scale, translate=labels.translate)
@@ -754,6 +714,7 @@ class SecondaryWidget(QWidget):
         meta = {key: value for key, value in (first.metadata or {}).items()
                 if key not in ("ibif_seeds", "ibif_secondary", "ibif_pieces", "ibif_inclusions",
                                "ibif_inclusion_layer", "ibif_inclusion_ids", "ibif_found_by")}
+        meta[steps.RECORD_KEY] = settings["step"]
         meta.update(ibif_cellpose=True, ibif_logic={
             "first": first.name, "operator": settings["operator"], "second": settings["second"],
             "level": settings["level"], "numbering": settings["numbering"],
@@ -776,6 +737,32 @@ class SecondaryWidget(QWidget):
         if not count:
             text += " The result is empty."
         self.status.setText(text)
+
+
+def step_for(method, settings, cytoplasm=False, deep=None, engine=None):
+    """(the step a Make choice runs, its settings) from the panel's `settings`. `deep` is
+    CELLPOSE or STARDIST when structures are found by deep learning (`engine`: its settings)."""
+    if method == EXPAND:
+        return steps.get("secondary.expand"), {"distance": settings["distance"]}
+    if method == RING:
+        return steps.get("secondary.ring"), {"width": settings["width"], "gap": settings["gap"]}
+    if method == RIM:
+        return steps.get("secondary.rim"), {"width": settings["width"]}
+    if method == CELLS:
+        return steps.get("secondary.cells"), {
+            key: settings[key] for key in ("kind", "threshold", "value", "factor", "max_distance", "smooth")
+        } | {"cytoplasm": bool(cytoplasm)}
+    if method == STRUCTURES and deep:
+        finder = "stardist" if deep == STARDIST else "cellpose"
+        return steps.get("secondary.structures_deep"), {
+            "finder": finder, "size": settings["size"], "max_outside": settings["max_outside"],
+            "min_size": settings["min_size"], "engine": dict(engine or {})}
+    if method == STRUCTURES:
+        return steps.get("secondary.structures"), {
+            key: settings[key] for key in ("size", "threshold", "value", "factor", "per_object", "dark", "smooth",
+                                           "min_size", "split", "diameter")
+        } | {"structure": settings["structure"]}
+    raise ValueError(f"no step for {method!r}")
 
 
 def _per_position(data, labels):

@@ -314,23 +314,65 @@ def measure_layer(viewer, labels, images=(), progress=None, parents_layer=None):
         if np.shape(parents_layer.data) != np.shape(labels.data):
             raise ValueError(f"{parents_layer.name} and {labels.name} differ in size")
         parents = parents_layer
+    from . import steps
+
+    step = steps.get("measure")
+    settings = {"units": units, "inclusions": bool(counted)}
+    ctx = steps.Context(spacing=tuple(spacing), origin=tuple(float(t) for t in labels.translate[-n_sp:]))
     rows = []
     positions = list(np.ndindex(*data.shape[:lead]))
     for n, pos in enumerate(positions):
         if progress:
             progress(n, len(positions))
         channels = {img.name: aligned_image(viewer, img, labels, pos) for img in images}
-        origin = [float(t) for t in labels.translate[-n_sp:]]
-        table = measure_block(data[pos], channels, spacing, origin, units, inclusions=counted,
-                              inclusion_labels=None if one_by_one is None else np.asarray(one_by_one.data[pos]),
-                              parents=None if parents is None else np.asarray(parents.data[pos]))
+        table = step.call({"labels": data[pos], "channels": channels,
+                           "inclusion_labels": None if one_by_one is None else np.asarray(one_by_one.data[pos]),
+                           "parents": None if parents is None else np.asarray(parents.data[pos])}, settings, ctx)["table"]
         for name, i in zip(lead_names, pos):
             table.insert(0, name, i)
         rows.append(table)
     if progress:
         progress(len(positions), len(positions))
     out = pd.concat(rows, ignore_index=True) if rows else measure_block(np.zeros((1, 1), np.uint8))
+    inputs = {"labels": labels.name, "channels": [img.name for img in images]}
+    if one_by_one is not None:
+        inputs["inclusion_labels"] = one_by_one.name
+    if parents is not None:
+        inputs["parents"] = parents.name
+    out.attrs[steps.RECORD_KEY] = step.record(settings, inputs)
     return out
+
+
+# ---- how each table was made, saved with the workspace ------------------------------------
+
+def records_of(tables):
+    """{table name: how it was measured (the `measure` step's record)} of the tables that have one."""
+    from .steps import RECORD_KEY
+
+    return {name: t.attrs[RECORD_KEY] for name, t in tables.items() if t.attrs.get(RECORD_KEY)}
+
+
+def _save_records(viewer, folder):
+    return records_of(tables_of(viewer)) or None
+
+
+def _load_records(viewer, folder, data):
+    from .steps import RECORD_KEY
+
+    tables = _tables.get(viewer, {})
+    for name, record in (data or {}).items():
+        if name in tables:
+            tables[name].attrs[RECORD_KEY] = record
+    return []
+
+
+def _register_workspace():
+    from . import _workspace
+
+    _workspace.register_extension("measurements", _save_records, _load_records)
+
+
+_register_workspace()
 
 
 def keys_of(table):

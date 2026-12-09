@@ -26,10 +26,10 @@ from qtpy.QtWidgets import (
 
 import logging
 
-from . import _cellpose
+from . import _cellpose, steps
 from ._process import Cancelled, get_process
 from ._remote import RemoteProcess, load_servers
-from ._region import add_region_layer, keep_inside, painted_mask, region_crop
+from ._region import add_region_layer, painted_mask, region_crop
 from ._util import current_volume, layer_axes
 from ._util import on_rename
 
@@ -529,6 +529,10 @@ class CellposeWidget(QWidget):
 
     def _add_batch_labels(self, record, labels, path):
         meta = {"ibif_axes": record.axes, "ibif_cellpose": True, "ibif_batch": record.id}
+        if record.params:
+            meta[steps.RECORD_KEY] = _cellpose_step().record(
+                record.params, {"image": record.source} if record.source else None,
+                ran_on=f"cluster {record.cluster}, batch job {record.job_id}")
         self.viewer.add_labels(labels, name=record.name, scale=record.scale, translate=record.translate, metadata=meta)
 
     def _stop_sessions(self):
@@ -829,13 +833,14 @@ class CellposeWidget(QWidget):
                 yield from self._load(params)
                 if not self.remote:  # a server reports its own progress
                     yield _segmenting_message(vol.shape, params)
-                masks = yield from self.process.call("segment", vol, nuc_vol, **params)
+                out = yield from _cellpose_step().execute({"image": vol, "nuclei": nuc_vol, "mask": mask},
+                                                          params, self._context())
             except Cancelled:
                 return None
-            return keep_inside(masks, mask)
+            return out["labels"]
 
         worker = work()
-        worker.returned.connect(self._add_labels_cb(layer, scale, translate, kept, tag))
+        worker.returned.connect(self._add_labels_cb(layer, scale, translate, kept, tag, params, nuc))
         return worker
 
     def _run_all(self, layer, nuc, axes, keep, params, crop, mask, tag):
@@ -863,28 +868,34 @@ class CellposeWidget(QWidget):
                 vol = np.asarray(layer.data[index])
                 nuc_vol = np.asarray(nuc.data[index]) if nuc is not None else None
                 try:
-                    masks = yield from self.process.call("segment", vol, nuc_vol, **params)
+                    out = yield from _cellpose_step().execute({"image": vol, "nuclei": nuc_vol, "mask": mask},
+                                                              params, self._context())
                 except Cancelled:
                     return None
-                labels[tuple(out_index)] = keep_inside(masks, mask)
+                labels[tuple(out_index)] = out["labels"]
             return labels
 
         worker = work()
         worker.returned.connect(
-            self._add_labels_cb(layer, list(layer.scale), translate, axes, "all" + tag)
+            self._add_labels_cb(layer, list(layer.scale), translate, axes, "all" + tag, params, nuc)
         )
         return worker
 
-    def _load(self, params):
-        if not self.remote:
-            yield from _cellpose.ensure_weights(params["model"])
-        yield from self.process.load(params["model"], params["gpu"])
+    def _context(self):
+        return steps.Context(backend=self.process, remote=self.remote)
 
-    def _add_labels_cb(self, layer, scale, translate, axes, tag):
+    def _load(self, params):
+        yield from _cellpose_step().start(params, self._context())
+
+    def _add_labels_cb(self, layer, scale, translate, axes, tag, params=None, nuc=None):
         def add(labels):
             if labels is None or self._cancelling:
                 return
             meta = {**(layer.metadata or {}), "ibif_axes": axes, "ibif_cellpose": True}
+            if params is not None:
+                meta[steps.RECORD_KEY] = _cellpose_step().record(
+                    params, {"image": layer.name, **({"nuclei": nuc.name} if nuc is not None else {})},
+                    region=bool(tag.endswith("region")), ran_on=getattr(self.process, "name", "a server") if self.remote else "this computer")
             name = f"{layer.name} cellpose {tag}".strip()
             self.viewer.add_labels(labels, name=name, scale=scale, translate=translate, metadata=meta)
             self.status.setText(f"{name}: {int(labels.max())} objects (max label).")
@@ -915,6 +926,10 @@ class CellposeWidget(QWidget):
             else:
                 self.status.setText("Cancelled. Reloading the model in the background…")
                 self.preload_model()
+
+
+def _cellpose_step():
+    return steps.get("segment.cellpose")
 
 
 def _segmenting_message(shape, params):

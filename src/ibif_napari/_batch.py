@@ -106,6 +106,7 @@ class BatchRecord:
     count: int
     submitted: str
     fetched: str = ""  # TIFF path once fetched
+    params: dict = None  # Cellpose settings (records from before 0.43 have none)
 
     @classmethod
     def from_dict(cls, d):
@@ -191,7 +192,7 @@ class BatchClient:
                 buf = io.BytesIO()
                 np.save(buf, np.asarray(mask))
                 ssh.put_bytes(f"{folder}/mask.npy", buf.getvalue())
-            params = {k: v for k, v in params.items() if k != "gpu"}
+            params = {k: v for k, v in params.items() if k != "gpu"}  # the job's own GPU
             ssh.write_file(f"{folder}/job.json", json.dumps({"count": total, "params": params, "axes": info["axes"]}))
             ssh.write_file(f"{folder}/batch.sh", p.batch_script(folder), 0o700)
             yield f"Submitting the batch job on {p.name}…"
@@ -201,7 +202,7 @@ class BatchClient:
                 raise ClusterError("sbatch did not return a job ID")
             record = BatchRecord(
                 id=batch_id, cluster=p.name, remote_dir=folder, job_id=job_id,
-                submitted=datetime.datetime.now().isoformat(timespec="seconds"),
+                submitted=datetime.datetime.now().isoformat(timespec="seconds"), params=dict(params),
                 **{k: info[k] for k in ("name", "source", "axes", "scale", "translate", "out_shape", "outer", "count")},
             )
             update_record(record, records_path)
