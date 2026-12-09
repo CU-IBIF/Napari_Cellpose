@@ -373,3 +373,53 @@ def test_stardist_unavailable_is_greyed(qtbot, monkeypatch):
     _use_cellpose(w)
     item = w.finder.model().item(SPOT_METHODS.index(STARDIST))
     assert not item.isEnabled() and "not installed" in item.toolTip()
+
+
+def test_panel_logic_operators(qtbot):
+    from ibif_napari._secondary_widget import LOGIC, NUMBERINGS
+
+    v = make_viewer()
+    nuclei = v.layers["nuclei"]
+    w = SecondaryWidget(v)
+    qtbot.addWidget(w)
+    w.method.setCurrentText(EXPAND)
+    w.distance.setValue(1.5)
+    run(w, qtbot)
+    w.primary.setCurrentText("nuclei expanded 1.5 µm")
+    w.method.setCurrentText(LOGIC)
+    assert w.operation.isVisibleTo(w) and w.second.isVisibleTo(w) and not w.distance.isVisibleTo(w)
+    assert not w.min_overlap.isVisibleTo(w)
+    w.second.setCurrentText("nuclei")
+
+    # Cells NOT nuclei: the band around each nucleus, numbered like the cells.
+    w.operation.setCurrentText("NOT: first without the second")
+    run(w, qtbot)
+    band = v.layers["nuclei expanded 1.5 µm NOT nuclei"]
+    assert band.data.shape == nuclei.data.shape and list(band.translate) == list(nuclei.translate)
+    assert not band.data[nuclei.data > 0].any() and set(np.unique(band.data)) == {0, 1, 2}
+    assert band.metadata["ibif_seeds"] == "nuclei expanded 1.5 µm"
+    assert band.metadata["ibif_logic"]["operator"] == "not"
+    assert "2 objects" in w.status.text()
+
+    # Related layers: OR keeps the shared numbers (the expanded nuclei again).
+    w.operation.setCurrentText("OR: where either is")
+    run(w, qtbot)
+    either = v.layers["nuclei expanded 1.5 µm OR nuclei"]
+    assert np.array_equal(either.data, v.layers["nuclei expanded 1.5 µm"].data)
+    assert either.metadata["ibif_logic"]["numbering"] == "shared"
+
+    # Whole objects, new numbering: new primary objects, linked to neither layer.
+    w.level.setCurrentText("Whole objects (keep or drop each)")
+    assert w.min_overlap.isVisibleTo(w)
+    w.operation.setCurrentText("AND: where both are")
+    w.numbering.setCurrentText(next(k for k, val in NUMBERINGS.items() if val == "new"))
+    run(w, qtbot)
+    new = v.layers["nuclei expanded 1.5 µm AND nuclei (whole objects)"]
+    assert "ibif_seeds" not in new.metadata and "primary" in w.status.text()
+    assert [len(np.unique(new.data[t])) - 1 for t in range(2)] == [2, 2]
+
+    # Layers on different grids cannot be combined.
+    v.add_labels(np.zeros((2, 3, 40, 60), np.uint16), name="other", scale=(1, 2, 0.5, 0.5))
+    w.second.setCurrentText("other")
+    w.run()
+    assert "same grid" in w.status.text() and w._worker is None

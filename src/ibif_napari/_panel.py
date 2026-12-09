@@ -56,7 +56,8 @@ SECTIONS = (
             "or a classical threshold + watershed on the CPU (no GPU needed)",
             "._segmentation_widget:SegmentationWidget"),
     Section("secondary_objects", "Secondary objects",
-            "Expand, rings, rims and whole cells grown from the segmented nuclei",
+            "Expand, rings, rims and whole cells grown from the segmented nuclei, inclusions "
+            "inside objects, and new objects from two segmentations by AND, OR, NOT or XOR",
             "._secondary_widget:SecondaryWidget"),
     Section("measurements", "Measurements",
             "Size, position and intensity statistics of every object, as tables",
