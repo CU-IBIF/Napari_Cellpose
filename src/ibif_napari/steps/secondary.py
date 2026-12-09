@@ -1,0 +1,237 @@
+"""Secondary objects steps: expand, ring, rim, whole cells, structures (inclusions) and
+logic (AND, OR, NOT, XOR of two labels layers), on one block.
+
+Distances are in the units of `ctx.spacing` (µm when the voxel size is known).
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from . import Param, Port, Step, register
+
+OBJECTS = Port("objects", "labels", "Objects")
+CHANNELS = Port("channels", "images", "Channels")
+
+
+def _combined(inputs):
+    """The channels (name -> array, or a list) scaled to 0-1 and averaged."""
+    from .. import _secondary
+
+    channels = inputs["channels"]
+    channels = list(channels.values()) if isinstance(channels, dict) else list(channels)
+    return _secondary.combine_channels(channels)
+
+
+def _gen(fn):
+    """A step's run from a plain function (CPU steps never wait)."""
+    def run(inputs, settings, ctx):
+        return fn(inputs, settings, ctx)
+        yield  # noqa: unreachable: makes run a generator, like every step
+
+    return run
+
+
+# ---- expand, ring, rim -------------------------------------------------------------------
+
+def _expand(inputs, settings, ctx):
+    from .. import _secondary
+
+    return {"labels": _secondary.expand(inputs["objects"], settings["distance"], ctx.spacing)}
+
+
+def _ring(inputs, settings, ctx):
+    from .. import _secondary
+
+    return {"labels": _secondary.ring(inputs["objects"], settings["width"], settings["gap"], ctx.spacing)}
+
+
+def _rim(inputs, settings, ctx):
+    from .. import _secondary
+
+    return {"labels": _secondary.ring(inputs["objects"], settings["width"], spacing=ctx.spacing, inside=True)}
+
+
+EXPAND = register(Step(
+    key="secondary.expand", title="Expand (dilate)", section="Secondary objects",
+    description="Grow every object by a distance; where two meet, each pixel goes to the nearer one",
+    run=_gen(_expand), params=(Param("distance", "Distance", "float", 2.0, minimum=0.0, unit="µm"),),
+    inputs=(OBJECTS,), outputs=(Port("labels", "labels", "Expanded objects"),),
+))
+
+RING = register(Step(
+    key="secondary.ring", title="Ring around each object", section="Secondary objects",
+    description="A band of a given width around each object, starting a gap from its edge",
+    run=_gen(_ring),
+    params=(Param("width", "Width", "float", 2.0, minimum=0.0, unit="µm"),
+            Param("gap", "Gap", "float", 0.0, minimum=0.0, unit="µm")),
+    inputs=(OBJECTS,), outputs=(Port("labels", "labels", "Rings"),),
+))
+
+RIM = register(Step(
+    key="secondary.rim", title="Rim inside each object", section="Secondary objects",
+    description="The band just inside each object's edge",
+    run=_gen(_rim), params=(Param("width", "Width", "float", 2.0, minimum=0.0, unit="µm"),),
+    inputs=(OBJECTS,), outputs=(Port("labels", "labels", "Rims"),),
+))
+
+
+# ---- whole cells from seeds ---------------------------------------------------------------
+
+def _cells(inputs, settings, ctx):
+    from .. import _secondary
+
+    seeds = inputs["objects"]
+    cells, used = _secondary.seeded_cells(
+        seeds, _combined(inputs), ctx.spacing, settings["kind"], settings["threshold"], settings["value"],
+        settings["factor"], settings["max_distance"], settings["smooth"])
+    out = {"labels": cells, "info": {"threshold": used}}
+    if settings["cytoplasm"]:
+        out["cytoplasm"] = _secondary.cytoplasm(cells, seeds)
+    return out
+
+
+def _cells_params():
+    from .. import _secondary
+
+    return (
+        Param("kind", "Channel shows", "choice", "membrane", options=_secondary.CHANNEL_KINDS),
+        Param("threshold", "Foreground", "choice", "otsu", options=_secondary.THRESHOLDS),
+        Param("value", "Manual threshold", "float", 0.2, optional=True, minimum=0.0, maximum=1.0),
+        Param("factor", "Threshold ×", "float", 1.0, minimum=0.0),
+        Param("max_distance", "Max distance", "float", None, optional=True, minimum=0.0, unit="µm"),
+        Param("smooth", "Smoothing", "float", 0.5, minimum=0.0, unit="µm"),
+        Param("cytoplasm", "Also add cytoplasm (cell minus seed)", "bool", True),
+    )
+
+
+CELLS = register(Step(
+    key="secondary.cells", title="Whole cells from these seeds", section="Secondary objects",
+    description="Each seed (nucleus) grown into its cell in one channel or the average of several",
+    run=_gen(_cells), params=_cells_params(), inputs=(OBJECTS, CHANNELS),
+    outputs=(Port("labels", "labels", "Cells"), Port("cytoplasm", "labels", "Cytoplasm", optional=True)),
+))
+
+
+# ---- structures (inclusions) ----------------------------------------------------------------
+
+def _structures(inputs, settings, ctx):
+    from .. import _secondary
+
+    found, used, one_by_one = _secondary.structures(
+        inputs["objects"], _combined(inputs), ctx.spacing, settings["structure"], settings["size"],
+        settings["threshold"], settings["value"], settings["factor"], settings["per_object"], settings["dark"],
+        settings["smooth"], settings["min_size"], split=settings["split"], diameter=settings["diameter"],
+        return_inclusions=True)
+    return {"labels": found, "inclusions": one_by_one, "info": {"thresholds": list(used)}}
+
+
+def _structure_params():
+    from .. import _secondary
+
+    return (
+        Param("structure", "Find", "choice", "spots", options=_secondary.STRUCTURE_KINDS),
+        Param("size", "Size", "float", 1.0, minimum=0.0, unit="µm"),
+        Param("threshold", "Threshold", "choice", "otsu", options=("otsu", "li", "triangle", "manual")),
+        Param("value", "Manual threshold", "float", 0.2, optional=True, minimum=0.0, maximum=1.0),
+        Param("factor", "Threshold ×", "float", 1.0, minimum=0.0),
+        Param("per_object", "Threshold each object on its own", "bool", False),
+        Param("dark", "Darker than their surroundings", "bool", False),
+        Param("smooth", "Smoothing", "float", 0.5, minimum=0.0, unit="µm"),
+        Param("min_size", "Smallest inclusion", "float", 0.0, minimum=0.0, unit="µm³"),
+        Param("split", "Split touching", "choice", "distance", options=_secondary.INCLUSION_SPLITS),
+        Param("diameter", "Inclusion diameter", "float", 0.0, minimum=0.0, unit="µm"),
+    )
+
+
+INCLUSION_OUTPUTS = (Port("labels", "labels", "Structures, numbered by their object"),
+                     Port("inclusions", "labels", "Inclusions, numbered one by one"))
+
+STRUCTURES = register(Step(
+    key="secondary.structures", title="Structures inside each object", section="Secondary objects",
+    description="Spots, filaments or bright regions inside each object, by intensity and a watershed",
+    run=_gen(_structures), params=_structure_params(), inputs=(OBJECTS, CHANNELS), outputs=INCLUSION_OUTPUTS,
+))
+
+
+def _prepare_deep(settings, ctx):
+    if ctx.backend is None:
+        raise ValueError("Cellpose / StarDist needs a process to run in")
+    yield from ctx.backend.load()
+
+
+def _structures_deep(inputs, settings, ctx):
+    """Inclusions found by Cellpose or StarDist (`ctx.backend`, with `.process.call`), shown
+    only the objects (`_secondary.CellposePlan`), each given to the object holding most of it."""
+    from .. import _secondary
+
+    if ctx.backend is None:
+        raise ValueError("Cellpose / StarDist needs a process to run in")
+    objects = np.asarray(inputs["objects"])
+    spacing = ctx.spacing or (1.0,) * objects.ndim
+    margin = [max(1, int(np.ceil(settings["size"] / s))) for s in spacing]
+    image = _combined(inputs)
+    plan = _secondary.CellposePlan(objects, image, margin)
+    masks = np.zeros(objects.shape, np.uint32)
+    if plan.pieces:
+        share = f"{plan.size / objects.size:.0%} of the image{' (packed)' if plan.packed else ''}"
+        engine = settings["engine"]
+        if settings["finder"] == "stardist":
+            yield f"StarDist on {len(plan.pieces)} objects: {share}{ctx.where}…"
+        else:
+            work, rescale = _secondary.cellpose_work(plan.image.shape, engine)
+            scale = (f"enlarged {rescale:.1f}× for spots of {engine['diameter']:.1f} px"
+                     if rescale != 1 else "not rescaled")
+            yield (f"Cellpose on {len(plan.pieces)} objects: {share}, {scale}, so it works on "
+                   f"{work / 1e6:,.0f} million voxels{ctx.where}…")
+        found = yield from ctx.backend.process.call("segment", np.ascontiguousarray(plan.image), None, **engine)
+        masks = plan.unpack(found, settings["max_outside"])
+    labels, one_by_one = _secondary.assign_to_parents(objects, masks, ctx.spacing, settings["max_outside"],
+                                                      settings["min_size"])
+    return {"labels": labels, "inclusions": one_by_one, "info": {}}
+
+
+STRUCTURES_DEEP = register(Step(
+    key="secondary.structures_deep", title="Structures inside each object (Cellpose / StarDist)",
+    section="Secondary objects",
+    description="Spots or round regions found by Cellpose or StarDist, shown only the objects",
+    run=_structures_deep, prepare=_prepare_deep, gpu=True,
+    params=(
+        Param("finder", "Method", "choice", "cellpose", options=("cellpose", "stardist")),
+        Param("size", "Spot / object diameter", "float", 1.0, minimum=0.0, unit="µm",
+              tip="Also the margin shown around each object"),
+        Param("max_outside", "Outside the object", "float", 0.5, minimum=0.0, maximum=1.0,
+              tip="A spot with more than this share outside its object is dropped"),
+        Param("min_size", "Smallest inclusion", "float", 0.0, minimum=0.0, unit="µm³"),
+        Param("engine", "Cellpose / StarDist settings", "mapping", {},
+              tip="Passed to Cellpose or StarDist as they are (model, diameter, thresholds...)"),
+    ),
+    inputs=(OBJECTS, CHANNELS), outputs=INCLUSION_OUTPUTS,
+))
+
+
+# ---- logic -------------------------------------------------------------------------------
+
+def _logic(inputs, settings, ctx):
+    from .. import _logic as logic
+
+    return {"labels": logic.combine(inputs["objects"], inputs["second"], settings["operator"], settings["level"],
+                                    settings["numbering"], settings["min_overlap"])}
+
+
+def _logic_params():
+    from .. import _logic as logic
+
+    return (
+        Param("operator", "Operation", "choice", "and", options=logic.OPERATORS),
+        Param("level", "Apply to", "choice", "pixels", options=logic.LEVELS),
+        Param("numbering", "Numbering", "choice", "auto", options=logic.NUMBERINGS),
+        Param("min_overlap", "Overlap needed", "float", 0.0, minimum=0.0, maximum=1.0),
+    )
+
+
+LOGIC = register(Step(
+    key="secondary.logic", title="Combine with another layer (AND, OR, NOT, XOR)", section="Secondary objects",
+    description="Two labels layers combined by a logic operator, pixel by pixel or as whole objects",
+    run=_gen(_logic), params=_logic_params(),
+    inputs=(OBJECTS, Port("second", "labels", "Second layer")), outputs=(Port("labels", "labels", "Result"),),
+))

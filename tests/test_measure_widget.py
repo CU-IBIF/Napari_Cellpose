@@ -37,6 +37,18 @@ def test_measurements_panel(qtbot, tmp_path):
     assert combined["nuclei: s Membrane mean"].iloc[0] == pytest.approx(0.3)
     assert combined["cells: s Membrane max"].iloc[0] == pytest.approx(1.0)
     assert w.model.rowCount() == 4 and tables_of(v)[COMBINED] is combined
+    record = w.tables["cells"].attrs["ibif_step"]
+    assert record["key"] == "measure" and record["settings"] == {"units": "µm", "inclusions": False}
+    assert record["inputs"] == {"labels": "cells", "channels": ["s Membrane"]}
+    # Saved with the workspace and restored with the tables.
+    from napari.components import ViewerModel
+
+    from ibif_napari._workspace import load_workspace, save_workspace
+
+    folder, _ = save_workspace(v, tmp_path / "ws")
+    v2 = ViewerModel()
+    load_workspace(v2, folder)
+    assert tables_of(v2)["cells"].attrs["ibif_step"] == record
 
     # Clicking a row goes to that object: time point 1, nucleus 2.
     assert w.proxy_row(T=1, label=2).row() == 3  # shown in natural order

@@ -81,7 +81,13 @@ def test_parameters_are_checked():
     with pytest.raises(ValueError, match="not one of the options"):
         Param("c", "C", "choice", "z", options=("a",))
     with pytest.raises(ValueError, match="unknown parameter kind"):
-        Param("q", "Q", "text", "")
+        Param("q", "Q", "colour", "")
+    # Text (a model name or path), plain-data mappings, and optional (None) values.
+    assert Param("m", "Model", "text", "").check("cpsam") == "cpsam"
+    with pytest.raises(ValueError, match="expected text"):
+        Param("m", "Model", "text", "").check(3)
+    assert Param("e", "Engine", "mapping", {}).check({"a": (1, 2)}) == {"a": [1, 2]}
+    assert Param("d", "Max distance", "float", None, optional=True).check(None) is None
 
 
 # ---- pipelines -----------------------------------------------------------------------------

@@ -14,13 +14,15 @@ from .._process import Cancelled  # noqa: F401  (raised by a progress callback t
 
 AVAILABLE = "available"
 COMING_SOON = "coming_soon"
-KINDS = ("float", "int", "choice", "bool")
+KINDS = ("float", "int", "choice", "bool", "text", "mapping")
 
 
 @dataclass(frozen=True)
 class Param:
-    """One setting of a step. `kind` is float / int / choice / bool; `options` lists the
-    choices; `unit` is shown after the value (µm, px, %...)."""
+    """One setting of a step. `kind` is float / int / choice / bool / text (a string, e.g. a
+    model name or path) / mapping (plain JSON data, e.g. an engine's own settings, checked
+    by that engine); `options` lists the choices; `unit` is shown after the value (µm, px,
+    %...). An `optional` setting may also be None (e.g. "no limit", "automatic")."""
 
     name: str
     label: str
@@ -33,6 +35,7 @@ class Param:
     decimals: int = 2
     unit: str = ""
     options: tuple = ()
+    optional: bool = False
 
     def __post_init__(self):
         if self.kind not in KINDS:
@@ -42,6 +45,21 @@ class Param:
 
     def check(self, value):
         """`value` converted to this parameter's type, or ValueError if it does not fit."""
+        if value is None and self.optional:
+            return None
+        if self.kind == "text":
+            if not isinstance(value, str):
+                raise ValueError(f"{self.label}: expected text, got {value!r}")
+            return value
+        if self.kind == "mapping":
+            import json
+
+            if not isinstance(value, dict):
+                raise ValueError(f"{self.label}: expected a set of settings, got {value!r}")
+            try:  # plain data only: it is saved and sent as JSON
+                return json.loads(json.dumps(value))
+            except (TypeError, ValueError):
+                raise ValueError(f"{self.label}: settings must be plain data (numbers, text, lists)") from None
         if self.kind == "bool":
             if not isinstance(value, bool):
                 raise ValueError(f"{self.label}: expected yes / no, got {value!r}")

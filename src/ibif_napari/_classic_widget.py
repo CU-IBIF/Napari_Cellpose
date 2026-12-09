@@ -23,8 +23,8 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from . import _classic
-from ._region import add_region_layer, keep_inside, painted_mask, region_crop
+from . import _classic, steps
+from ._region import add_region_layer, painted_mask, region_crop
 from ._util import current_volume, layer_axes
 from ._util import on_rename
 
@@ -343,11 +343,9 @@ class ClassicWidget(QWidget):
         return worker
 
     def _segment(self, vol, scale, req):
-        if req["planes"]:
-            labels, info = _classic.segment_planes(vol, scale, req["settings"])
-        else:
-            labels, info = _classic.segment(vol, scale, req["settings"])
-        return keep_inside(labels, req["mask"]), info
+        out = _classic_step().call({"image": vol, "mask": req["mask"]}, step_settings(req),
+                                  steps.Context(spacing=tuple(scale)))
+        return out["labels"], out["info"]
 
     def _run_current(self, req):
         layer = req["layer"]
@@ -398,7 +396,9 @@ class ClassicWidget(QWidget):
             labels, info = result
             settings = {k: v for k, v in vars(req["settings"]).items()}
             meta = {**(layer.metadata or {}), "ibif_axes": axes, "ibif_cellpose": True,
-                    "ibif_segmentation": "threshold + watershed", "ibif_classic": settings}
+                    "ibif_segmentation": "threshold + watershed", "ibif_classic": settings,
+                    steps.RECORD_KEY: _classic_step().record(step_settings(req), {"image": layer.name},
+                                                            region=bool(req["tag"]))}
             name = f"{layer.name} threshold {tag}".strip()
             self.viewer.add_labels(labels, name=name, scale=scale, translate=translate, metadata=meta)
             threshold = info.get("threshold")
@@ -426,6 +426,15 @@ class ClassicWidget(QWidget):
         if self._cancelling:
             self._cancelling = False
             self.status.setText("Cancelled.")
+
+
+def _classic_step():
+    return steps.get("segment.classic")
+
+
+def step_settings(req):
+    """The Threshold + watershed step's settings for a run prepared by `_prepare`."""
+    return {**vars(req["settings"]), "planes": bool(req["planes"])}
 
 
 def _crop_translate(layer, index):
