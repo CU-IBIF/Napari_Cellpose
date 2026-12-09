@@ -1,6 +1,34 @@
 # Plan: Experiment record, protocols and batch runs
 
-Status: **proposed, awaiting review**. Nothing here is built yet. Target: 0.43.0 – 0.48.0.
+Status: **reviewed (2026-12-09)**: all decisions answered. D1–D3 and D5–D10 accepted as
+recommended; D4 changed (drawn regions can be chosen per dataset when setting up a batch).
+Nothing is built yet. Target: 0.43.0 – 0.48.0.
+
+## Decisions (from review, 2026-12-09)
+
+1. **D1 Protocol format**: our own `*.ibif-protocol.json`, built on vtea-core's principles
+   and reusing its gate format.
+2. **D2 Record**: keeps everything, including trial, failed and cancelled runs and deleted
+   layers. Protocols are made from it by following only what led to the chosen results.
+3. **D3 Cluster data**: both uploads and paths on the cluster's filesystem, with cluster
+   paths first.
+4. **D4 Manual steps**, changed in review: **when setting up a batch, drawn regions for
+   segmentation can be chosen per dataset in the GUI** (draw one, take one from a layer or a
+   saved workspace, or a region file); the **default is the whole image**. Manual label edits
+   are skipped and drawn gates are applied as fixed limits, each with a warning in the report;
+   *stop for review* stays available per step. See RQ-BAT-09 and §2F.
+5. **D5 Channel matching**: name, then emission wavelength (± 15 nm); position only when the
+   protocol allows it; a dataset that doesn't match is skipped and reported.
+6. **D6 Time points and positions**: a batch runs **every** time point and position by
+   default; a protocol can restrict this (e.g. "time points 1–10"). A step recorded on the
+   current position only is widened to all when it becomes a protocol step, and the editor
+   says so.
+7. **D7 Remote workstation**: both the facility server for GPU steps and any workstation
+   over SSH for the whole batch.
+8. **D8 Editor**: a new **Protocol** section with its own icon, after Cytometry.
+9. **D9 Outputs**: TIFF labels, CSV tables, a report, a workspace per dataset (on by
+   default) and a pooled table.
+10. **D10 Acceptance**: the requester provides the datasets and signs off (P7).
 
 This plan covers one request with three parts:
 
@@ -62,7 +90,7 @@ points to the V&V check that tests it (§5).
 |---|---|---|
 | UN-3 | Turn the steps worked out interactively into a reusable recipe. | **RQ-PROT-01** A **protocol** is an ordered list of steps with their settings, the **inputs** they need from a dataset (channels, matched as in RQ-PROT-05) and the **outputs** to keep. **RQ-PROT-02** *Make protocol from layers*: choosing one or more result layers (e.g. a measurement table, or *nuclei cells*) shall make the shortest protocol that reproduces them, by following the record back from those layers. Steps that made nothing used (trial runs, cancelled runs, layers later deleted) are left out. |
 | UN-4 | Review, edit, assemble and test it. | **RQ-PROT-03** A new **Protocol** section shall show the protocol's steps (add from the library, remove, reorder, enable/disable, edit settings in a form built from each step's schema, as Processing does), and the experiment record beside it, from which steps can be copied in. **RQ-PROT-04** *Check* shall validate the protocol without running it: every step known, every setting in range, every input produced by an earlier step or matched in the dataset, and no step that needs manual input without a rule for it (RQ-PROT-07). **RQ-PROT-05** Channel inputs shall be matched by **name**, then **emission wavelength** (within a tolerance), and by **position in the file** only if the protocol allows it. *Check* on a dataset shall list how each input was matched or why it wasn't. **RQ-PROT-06** *Test on this dataset* and *Test on another file* shall run the protocol into the viewer, with the layers marked `[test]` and nothing overwritten, and compare them with the session's own layers where both exist (object counts, mean IoU, table differences). |
-| UN-4 | Steps that were done by hand. | **RQ-PROT-07** Steps that can't be repeated automatically shall be marked **manual**: painted regions, manual label edits and hand-drawn gates. For each, the protocol shall say what a batch does: use a rule instead (a drawn gate is kept as fixed limits; a region becomes the whole image or a region file per dataset), skip the step, or stop that dataset for review. |
+| UN-4 | Steps that were done by hand. | **RQ-PROT-07** Steps that can't be repeated automatically shall be marked **manual**: painted regions, manual label edits and hand-drawn gates. For each, the protocol shall say what a batch does: use a rule instead (a drawn gate is kept as fixed limits), skip the step, or stop that dataset for review. A painted segmentation region becomes a **per-dataset region input**, chosen when the batch is set up (RQ-BAT-09). |
 | UN-5 | Save, share and version protocols. | **RQ-PROT-08** Protocols shall be saved as plain, versioned JSON (§6, D1). Nothing in them is executed as code: on load, every step key and setting is checked against the step library, and unknown steps, unknown settings and out-of-range values are refused with the step named. A protocol from a newer format version is refused clearly. **RQ-PROT-09** A protocol shall carry its own description, author, date and the software versions it was made with, and shall diff cleanly in version control (stable key order, one step per block). |
 
 ### 1C. Batch runs
@@ -71,6 +99,7 @@ points to the V&V check that tests it (§5).
 |---|---|---|
 | UN-6 | Apply a protocol to many datasets. | **RQ-BAT-01** A headless runner shall apply a protocol to a list of datasets (files or folders; ND2, CZI, LIF, TIFF) with no napari window and no Qt: `ibif-napari-run protocol.json data/*.nd2 --out results/`. The same runner is used by the GUI (*Run batch…*) and from the command line. **RQ-BAT-02** Before any work, a **preflight** shall run *Check* (RQ-PROT-04, 05) on every dataset and report, per dataset, whether it can run. Datasets that fail are skipped and listed, unless the user asks to stop. **RQ-BAT-03** Each dataset's results shall go into its own folder: the kept labels (TIFF), tables (CSV), its experiment record, a **run report** (steps, settings, versions, timings, warnings, object counts) and, optionally, a workspace that opens in IBIF napari with the same layers and record. A pooled table shall join every dataset's measurements, with a `dataset` column. |
 | UN-7 | Run where the GPU and the data are: this computer, a remote workstation, or a cluster. | **RQ-BAT-04** **This computer**: datasets run one after the other, each step on the CPU or local GPU. **RQ-BAT-05** **Facility server / remote workstation**: GPU steps (Cellpose, StarDist, deconvolution) can be sent to an `ibif-napari-server` while the rest runs locally, as the panels do today. The whole runner can also run on a workstation reached over SSH (a cluster profile without Slurm, §6 D7). **RQ-BAT-06** **Slurm cluster**: one array job with one task per dataset, using the existing cluster profiles. Datasets are either uploaded from this computer or read from paths on the cluster's filesystem (§6 D3). Progress, cancel, resubmit and fetch shall work through the Batch jobs dialog, which then lists protocol batches as well as Cellpose batches. **RQ-BAT-07** Batches shall resume: a re-run or resubmitted batch skips datasets, and steps within a dataset, that already finished with the same protocol and inputs. |
+| UN-8 | Segment only the part of each dataset that matters, as with **Region** in Segmentation. | **RQ-BAT-09** When setting up a batch, every dataset shall have a **Region** for its segmentation steps, chosen in the GUI. The default shall be **Whole image**. The other choices are: **Draw…** (the dataset opens in the viewer with a *region* labels layer in paint mode, using the same brush and Z-plane range as Segmentation's **Draw…**; *Use this region* saves it for that dataset); **From a layer** (a region labels or shapes layer in the open viewer or in a saved workspace of that dataset); and **From a file** (a region TIFF, or a shapes CSV, matched to the dataset by name). One region can be applied to several selected datasets when they have the same size and voxel size. The dialog shall show, per dataset, the region chosen and a thumbnail of it over a projection of the image. **RQ-BAT-10** The region shall restrict the segmentation exactly as it does interactively (bounding box read and segmented, objects mostly outside a painted region dropped when that option is on in the step). The region is stored with the batch (and uploaded with it for cluster batches), and the run report shall record, per dataset, the region's source and a fingerprint of it. |
 | UN-6 | Trust that a batch does what the editor did. | **RQ-BAT-08** Running a protocol on a dataset in the editor, from the command line, on a server and on the cluster shall give the same layers and tables: exactly for CPU steps, and within GPU round-off for GPU steps (VV-PROT-02). |
 
 ### Non-functional requirements
@@ -179,6 +208,15 @@ A new section in the panel, after Cytometry, with a new icon:
   on a cluster), where to run (this computer, this computer with GPU steps on a server, a
   workstation, a cluster), and the output folder. It shows the preflight result, then
   submits. Running batches appear in **Batch jobs**.
+- **Regions in the batch dialog** (D4, RQ-BAT-09): the datasets are listed in a table with
+  a **Region** column, *Whole image* by default. Selecting one or more rows and choosing
+  **Draw…**, **From a layer…**, **From a file…** or **Whole image** sets their region.
+  *Draw…* opens the dataset lazily in the viewer (the current time point and position, as
+  Configuration does) with a region layer in paint mode, and *Use this region* brings the
+  dialog back with the region set. Regions are kept in world units (µm), as `_region.py`
+  already maps them, and saved in the batch folder as `regions/<dataset>.tif`, so a
+  resubmitted batch uses the same regions. A protocol step records only that it takes a
+  region; the region itself belongs to the batch, not to the protocol.
 
 ### 2E. Runner (`ibif_napari/protocol/runner.py`, `ibif-napari-run`)
 
@@ -205,7 +243,7 @@ A new section in the panel, after Cytometry, with a new icon:
 
 | Manual step | Batch rule offered | Default |
 |---|---|---|
-| Painted region (Segmentation region) | Whole image; a region file per dataset (`<dataset>.region.tif`); stop for review | Whole image, with a warning in the report |
+| Painted region (Segmentation region) | Chosen per dataset when the batch is set up: whole image, draw one, from a layer or workspace, or from a file (RQ-BAT-09) | Whole image |
 | Manual label edits | Skip (use the automatic result); stop for review | Skip, with a warning |
 | Hand-drawn gate | Apply the same gate (its limits are data); stop for review | Apply the same gate |
 | Clustering (Cytometry) | Re-run per dataset; pool all datasets after the batch and cluster once | Pool after the batch (§4) |
@@ -220,12 +258,12 @@ runs the rest.
 
 | # | Milestone | Deliverables | Exit criteria |
 |---|---|---|---|
-| **P0** | Plan review | This document, with the decisions in §6 answered | Decisions recorded at the top of this file |
+| **P0** | Plan review | This document, with the decisions in §6 answered | Decisions recorded at the top of this file (**done**) |
 | **P1** | Step library (0.43.0) | `steps/` registry with schemas; panels call the steps; Cellpose, Secondary objects and Measurements record their full settings; widget behaviour unchanged | RQ-REC-05 passes; the whole existing test suite and V&V pass unchanged |
 | **P2** | Experiment record (0.44.0) | `protocol/record.py`; layer ids; saved and restored with the workspace; the Protocol section's record view; JSON and methods-text export | RQ-REC-01…07 pass; VV-PROT-06 |
 | **P3** | Protocols and the local runner (0.45.0) | Protocol format, load checks, *Make protocol from layers*; `ibif-napari-run` on this computer with preflight, outputs, report, pooled table and resume | RQ-PROT-01, 02, 04, 05, 08, 09 and RQ-BAT-01…04, 07 pass; VV-PROT-01, 03, 04, 05, 07 |
-| **P4** | Protocol editor (0.46.0) | Protocol section: edit, check, test on this or another dataset, manual-step rules, *Run batch…* (this computer) | RQ-PROT-03, 06, 07 pass |
-| **P5** | Remote batches (0.47.0) | GPU steps on a server during a batch; workstation over SSH; Slurm array batches with upload or cluster paths; Batch jobs dialog for protocol batches | RQ-BAT-05, 06, 08 pass; VV-PROT-02 with the in-process server and fake Slurm |
+| **P4** | Protocol editor (0.46.0) | Protocol section: edit, check, test on this or another dataset, manual-step rules, *Run batch…* (this computer) with per-dataset regions | RQ-PROT-03, 06, 07 and RQ-BAT-09, 10 pass; VV-PROT-08 |
+| **P5** | Remote batches (0.47.0) | GPU steps on a server during a batch; workstation over SSH; Slurm array batches with upload or cluster paths; Batch jobs dialog for protocol batches | RQ-BAT-05, 06, 08 pass (regions uploaded with cluster batches); VV-PROT-02 with the in-process server and fake Slurm |
 | **P6** | Cytometry in protocols (0.48.0) | `cytometry.gate` and `cytometry.classify` steps; pooled post-batch table ready for Cytometry | Gates and trained classifiers give the same classes in batch as interactively |
 | **P7** | Real-data acceptance | The requester's datasets and sign-off (§5.4); manual chapter with screenshots | §5.4 met; requester signs off |
 
@@ -274,6 +312,7 @@ truth.
 | VV-PROT-05 | verification | A batch killed mid-dataset and resumed | Same outputs as an uninterrupted run; no step run twice to completion |
 | VV-PROT-06 | verification | Record completeness: each section's actions, run in a script | One entry per action, with every setting needed to repeat it |
 | VV-PROT-07 | verification | A batch over 5 synthetic datasets equals running each interactively; the pooled table equals the per-dataset tables joined | Exact (CPU steps) |
+| VV-PROT-08 | verification | Per-dataset regions: a batch with a drawn region, a region from a layer and a region file each equals segmenting that dataset interactively with the same region; *Whole image* equals no region | Exact (CPU steps) |
 
 ### 5.3 Real-data acceptance (P7)
 
@@ -292,16 +331,19 @@ closes.
 
 ---
 
-## 6. Decisions to review
+## 6. Decisions (as proposed)
+
+The answers from the review are at the top of this file; D4 was changed, the rest accepted.
+
 
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
 | D1 | **Protocol format** | (a) Our own `*.ibif-protocol.json`, built on vtea-core's principles and reusing its gate format; (b) vtea-core's `*.vtea.json` with IBIF steps registered in its step registry | **(a)**. vtea-core's registry holds VTEA's functions, and IBIF's steps (Cellpose on a server, inclusions, painted regions) don't fit it without changes there; the pin to a fixed vtea-core commit would also tie every format change to a vtea-core release. An export to `*.vtea.json` can follow if the projects converge. |
 | D2 | **What the record keeps** | (a) Everything, including trial, failed and cancelled runs and deleted layers; (b) only steps whose layers still exist | **(a)**. It is an experimental record. Protocols are made from it by following only what led to the chosen results (RQ-PROT-02). |
 | D3 | **Where the data is for cluster batches** | (a) Uploaded from this computer, as Cellpose batches are; (b) read from paths on the cluster's filesystem; (c) both | **(c)**, with (b) first: datasets for a batch are usually large and are often already on the cluster's storage. Upload reuses `_batch.py` and suits small datasets. |
-| D4 | **Manual steps in a batch** | Rules in §2F | The defaults in §2F (whole image for regions, skip manual edits, apply drawn gates), each with a warning in the report, and *stop for review* available per step. |
+| D4 | **Manual steps in a batch** | Rules in §2F | Proposed: whole image for regions, skip manual edits, apply drawn gates, each with a warning, and *stop for review* per step. **Changed in review**: regions are chosen per dataset in the batch dialog, whole image by default (RQ-BAT-09). |
 | D5 | **Matching channels across datasets** | By name; by emission wavelength; by position in the file | Name, then wavelength (± 15 nm), with position only when the protocol explicitly allows it. A dataset that doesn't match is skipped and reported in preflight, never run on a guessed channel. |
-| D6 | **Time points and positions** | Each step's recorded scope (all, or the current one); always all in a batch | A batch runs **every** time point and position by default; a protocol can restrict this (e.g. "time points 1–10"). A step recorded on "current position only" is widened to all when it becomes a protocol step, and the editor says so. |
+| D6 | **Time points and positions** | Each step's recorded scope (all, or the current one); always all in a batch | Proposed: a batch runs **every** time point and position by default; a protocol can restrict this (e.g. "time points 1–10"). A step recorded on "current position only" is widened to all when it becomes a protocol step, and the editor says so. Accepted. |
 | D7 | **"Remote workstation"** | (a) The facility server (`ibif-napari-server`) running GPU steps; (b) any workstation over SSH running the whole batch | **Both**: (a) works with today's servers; (b) is the cluster code without Slurm and suits a workstation that has the data on its own disks. |
 | D8 | **Where the editor lives** | A new *Protocol* section; a tab in *Save workspace*; a separate window | A new **Protocol** section with its own icon, after Cytometry. |
 | D9 | **Batch outputs** | TIFF labels, CSV tables, report; workspace per dataset; pooled table | All of them, with the per-dataset workspace on by default (it can be turned off to save space). |
