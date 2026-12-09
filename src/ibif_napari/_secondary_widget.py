@@ -1,5 +1,6 @@
-"""Secondary objects panel: expand, ring, rim, whole cells grown from nuclei, or structures
-(vesicles, nucleoli, filaments...) inside each object."""
+"""Secondary objects panel: expand, ring, rim, whole cells grown from nuclei, structures
+(vesicles, nucleoli, filaments...) inside each object, or two labels layers combined with a
+logic operator (AND, OR, NOT, XOR)."""
 from __future__ import annotations
 
 import numpy as np
@@ -20,7 +21,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from . import _secondary
+from . import _logic, _secondary
 from ._process import Cancelled
 from ._util import aligned_image, spatial_ndim  # noqa: F401  (aligned_image is re-exported)
 from ._util import on_rename
@@ -30,6 +31,24 @@ RING = "Ring around each object"
 RIM = "Rim inside each object"
 CELLS = "Whole cells from these seeds"
 STRUCTURES = "Structures inside each object"
+LOGIC = "Combine with another layer (AND, OR, NOT, XOR)"
+OPERATIONS = {
+    "AND: where both are": "and",
+    "OR: where either is": "or",
+    "NOT: first without the second": "not",
+    "XOR: where only one is": "xor",
+}
+OPERATION_NAMES = {"and": "AND", "or": "OR", "not": "NOT", "xor": "XOR"}
+LEVELS = {
+    "Pixels": "pixels",
+    "Whole objects (keep or drop each)": "objects",
+}
+NUMBERINGS = {
+    "Automatic": "auto",
+    "Same numbers in both (related layers)": "shared",
+    "First layer's; new ones for the second's": "first",
+    "New: each piece 1…N (new primary objects)": "new",
+}
 KINDS = {
     "Membranes (bright cell borders)": "membrane",
     "Cytoplasm (bright cell interior)": "cytoplasm",
@@ -105,8 +124,38 @@ class SecondaryWidget(QWidget):
         self.primary = QComboBox()
         form.addRow("Objects", self.primary)
         self.method = QComboBox()
-        self.method.addItems([EXPAND, RING, RIM, CELLS, STRUCTURES])
+        self.method.addItems([EXPAND, RING, RIM, CELLS, STRUCTURES, LOGIC])
         form.addRow("Make", self.method)
+
+        self.operation = QComboBox()
+        self.operation.addItems(list(OPERATIONS))
+        self.operation.setToolTip(
+            "AND: the pixels (or objects) in both layers. OR: in either. NOT: in the first layer "
+            "(Objects) but not in the second (e.g. cells NOT nuclei = cytoplasm). XOR: in exactly one")
+        form.addRow("Operation", self.operation)
+        self.second = QComboBox()
+        self.second.setToolTip("The second labels layer, on the same grid as Objects")
+        form.addRow("Second layer", self.second)
+        self.level = QComboBox()
+        self.level.addItems(list(LEVELS))
+        self.level.setToolTip(
+            "Pixels: combine pixel by pixel, so objects can be cut. Whole objects: keep or drop each "
+            "object as it is, by whether it overlaps the other layer (e.g. nuclei AND marker: the "
+            "whole nuclei that touch the marker)")
+        form.addRow("Apply to", self.level)
+        self.min_overlap = _spin(0, 100, 0.0, "How much of an object must lie in the other layer for "
+                                 "it to count as overlapping (0 = any pixel)", unit="%", step=5)
+        self.min_overlap.setSpecialValueText("any pixel")
+        form.addRow("Overlap needed", self.min_overlap)
+        self.numbering = QComboBox()
+        self.numbering.addItems(list(NUMBERINGS))
+        self.numbering.setToolTip(
+            "Objects from the first layer keep its numbers (a secondary object of it). For objects "
+            "only in the second layer (OR, XOR): keep its numbers when both layers number the same "
+            "objects (e.g. nuclei and their cells), or give them new numbers after the first's. "
+            "Automatic picks one from the layers. New: number every piece 1…N, new primary objects "
+            "linked to neither layer")
+        form.addRow("Numbering", self.numbering)
 
         self.distance = _spin(0, 1000, 2.0, "How far to grow each object")
         form.addRow("Distance", self.distance)
@@ -225,7 +274,8 @@ class SecondaryWidget(QWidget):
             self.factor, self.manual, self.max_distance, self.smooth, self.add_cytoplasm,
             self.structure, self.size, self.dark, self.per_object, self.min_size, self.split,
             self.diameter, self.finder, self.cellpose_info, self.cellprob, self.max_outside, self.cp_mode,
-            self.cp_scaling, self.sd_model, self.sd_prob, self.sd_scale)}
+            self.cp_scaling, self.sd_model, self.sd_prob, self.sd_scale, self.operation, self.second,
+            self.level, self.min_overlap, self.numbering)}
         self.method.currentTextChanged.connect(self._update)
         self.kind.currentTextChanged.connect(self._update)
         self.structure.currentTextChanged.connect(self._update)
@@ -233,6 +283,7 @@ class SecondaryWidget(QWidget):
         self.split.currentTextChanged.connect(self._update)
         self.finder.currentTextChanged.connect(self._update)
         self.primary.currentTextChanged.connect(self._update)
+        self.level.currentTextChanged.connect(self._update)
         for ev in (self.viewer.layers.events.inserted, self.viewer.layers.events.removed,
                    self.viewer.layers.events.reordered):
             ev.connect(self._refresh)
@@ -250,6 +301,13 @@ class SecondaryWidget(QWidget):
         if current in names:
             self.primary.setCurrentText(current)
         self.primary.blockSignals(False)
+        second = self.second.currentText()
+        self.second.clear()
+        self.second.addItems(names)
+        if second in names:
+            self.second.setCurrentText(second)
+        elif len(names) > 1:  # a layer other than Objects
+            self.second.setCurrentText(next(n for n in names if n != self.primary.currentText()))
         checked = {self.channels.item(i).text() for i in range(self.channels.count())
                    if self.channels.item(i).checkState() == Qt.Checked}
         self.channels.clear()
@@ -298,6 +356,9 @@ class SecondaryWidget(QWidget):
             self.cellpose_info: cellpose, self.cellprob: cellpose, self.max_outside: deep is not None,
             self.cp_mode: deep is not None and self._is_3d(), self.cp_scaling: cellpose,
             self.sd_model: stardist, self.sd_prob: stardist, self.sd_scale: stardist,
+            self.operation: method == LOGIC, self.second: method == LOGIC, self.level: method == LOGIC,
+            self.min_overlap: method == LOGIC and LEVELS[self.level.currentText()] == "objects",
+            self.numbering: method == LOGIC,
         }
         self._rows[self.size].setText("Spot diameter" if cellpose else "Object diameter" if stardist else "Size")
         self._rows[self.cp_mode].setText("StarDist in 3D" if stardist else "Cellpose in 3D")
@@ -404,6 +465,9 @@ class SecondaryWidget(QWidget):
             return
         if method == STRUCTURES and not channels:
             self.status.setText("Tick the channel(s) that show the structures.")
+            return
+        if method == LOGIC:
+            self._run_logic(labels)
             return
         if method == STRUCTURES and THRESHOLDS[self.threshold.currentText()] == "none":
             self.status.setText("Choose a threshold (e.g. Otsu) to find the structures.")
@@ -558,6 +622,60 @@ class SecondaryWidget(QWidget):
         self.status.setText("Working…")
         worker.start()
 
+    def _run_logic(self, first):
+        second = self._layer(self.second.currentText())
+        if second is None:
+            self.status.setText("Choose the second labels layer.")
+            return
+        if second is first:
+            self.status.setText("Choose a second layer other than Objects.")
+            return
+        if np.shape(second.data) != np.shape(first.data) or not (
+                np.allclose(second.scale, first.scale) and np.allclose(second.translate, first.translate)):
+            self.status.setText(f"{first.name} and {second.name} are not on the same grid (size, pixel "
+                                "size or position differ), so they cannot be combined.")
+            return
+        settings = dict(
+            operator=OPERATIONS[self.operation.currentText()], level=LEVELS[self.level.currentText()],
+            numbering=NUMBERINGS[self.numbering.currentText()], min_overlap=self.min_overlap.value() / 100.0,
+            second=second.name,
+        )
+        n_sp = spatial_ndim(first)
+        lead_shape = first.data.shape[: first.ndim - n_sp]
+
+        @thread_worker
+        def work():
+            a_all, b_all = np.asarray(first.data), np.asarray(second.data)
+            # Decided once for the whole stack, so every time point is numbered the same way.
+            numbering = _logic.resolve_numbering(settings["numbering"], a_all, b_all)
+            positions = list(np.ndindex(*lead_shape))
+            blocks = []
+            for n, pos in enumerate(positions):
+                yield (n, len(positions))
+                blocks.append(_logic.combine(a_all[pos], b_all[pos], settings["operator"], settings["level"],
+                                             numbering, settings["min_overlap"]))
+            dtype = np.result_type(*[b.dtype for b in blocks])
+            out = np.stack([b.astype(dtype, copy=False) for b in blocks]).reshape(a_all.shape)
+            return out, numbering
+
+        def done(result):
+            out, numbering = result
+            self._add(first, LOGIC, {**settings, "numbering": numbering}, out, None, [])
+
+        worker = work()
+        worker.yielded.connect(self._on_progress)
+        worker.returned.connect(done)
+        worker.errored.connect(lambda e: self.status.setText(f"Failed: {e}"))
+        worker.finished.connect(self._finished)
+        self._worker = worker
+        self._backend = None
+        self._cancelling = False
+        self.run_btn.setEnabled(False)
+        self.progress.setVisible(True)
+        self.progress.setRange(0, 0)
+        self.status.setText("Working…")
+        worker.start()
+
     def _on_progress(self, value):
         if value is None or self._cancelling:
             return
@@ -580,6 +698,9 @@ class SecondaryWidget(QWidget):
         self.progress.setVisible(False)
 
     def _add(self, labels, method, settings, out, cyto, thresholds, inclusions=None):
+        if method == LOGIC:
+            self._add_logic(labels, settings, out)
+            return
         units = self._units()
         name = {
             EXPAND: f"{labels.name} expanded {settings['distance']:g} {units}",
@@ -623,6 +744,37 @@ class SecondaryWidget(QWidget):
             missing = len(np.unique(labels.data)) - len(np.unique(out))
             if missing > 0:
                 text += f" {missing} seeds got no cell."
+        self.status.setText(text)
+
+
+    def _add_logic(self, first, settings, out):
+        op = OPERATION_NAMES[settings["operator"]]
+        whole = settings["level"] == "objects"
+        name = f"{first.name} {op} {settings['second']}" + (" (whole objects)" if whole else "")
+        meta = {key: value for key, value in (first.metadata or {}).items()
+                if key not in ("ibif_seeds", "ibif_secondary", "ibif_pieces", "ibif_inclusions",
+                               "ibif_inclusion_layer", "ibif_inclusion_ids", "ibif_found_by")}
+        meta.update(ibif_cellpose=True, ibif_logic={
+            "first": first.name, "operator": settings["operator"], "second": settings["second"],
+            "level": settings["level"], "numbering": settings["numbering"],
+            "min_overlap": settings["min_overlap"]})
+        new = settings["numbering"] == "new"
+        if not new:  # numbered like the first layer: a secondary object of it
+            meta.update(ibif_secondary=LOGIC, ibif_seeds=first.name)
+        self.viewer.add_labels(out, name=name, scale=first.scale, translate=first.translate, metadata=meta)
+        count = _logic.count_objects(out)  # distinct numbers, as for the other methods
+        text = f"{name}: {count} objects"
+        if new:
+            text += ", numbered 1…N as new primary objects."
+        elif settings["operator"] in ("or", "xor"):
+            text += (", with the numbers of both layers (they number the same objects)."
+                     if settings["numbering"] == "shared" else
+                     f", with {first.name}'s numbers and new ones (after its largest) for objects only in "
+                     f"{settings['second']}.")
+        else:
+            text += f", with {first.name}'s numbers."
+        if not count:
+            text += " The result is empty."
         self.status.setText(text)
 
 

@@ -27,6 +27,7 @@ section.
 7. [Segmentation: Cellpose, or threshold + watershed](#7-segmentation-cellpose-or-threshold--watershed)
    - [7.7 StarDist: star-convex nuclei in 2D and 3D](#77-stardist-star-convex-nuclei-in-2d-and-3d)
 8. [Secondary objects: cells, cytoplasm, rings, rims and inclusions](#8-secondary-objects-cells-cytoplasm-rings-rims-and-inclusions)
+   - [8.1 Combining two segmentations: AND, OR, NOT, XOR](#81-combining-two-segmentations-and-or-not-xor)
 9. [Measurements](#9-measurements)
 10. [Cytometry: gating, phenotypes and clustering](#10-cytometry-gating-phenotypes-and-clustering)
 11. [Filament tracing](#11-filament-tracing)
@@ -65,7 +66,7 @@ flowchart LR
 | Configuration | Move through time points, stage positions and Z; turn channels on and off; 2D/3D view | — |
 | Processing | Correct the image before segmenting it: an ordered pipeline of steps | Stack registration (translation, rigid, affine, non-rigid; after IMART); deconvolution (Richardson–Lucy, or Wiener–Butterworth after Guo et al. 2020) with a computed PSF; deep-learning deconvolution (RLN, Li et al. 2022); illumination correction coming soon |
 | Segmentation | Find each nucleus or cell and give it a number | [Cellpose](https://www.cellpose.org) or StarDist deep-learning segmentation, or a classical threshold + watershed (no GPU needed) |
-| Secondary objects | Build whole cells, cytoplasm, rings or rims from the first objects, and find inclusions (vesicles, puncta, nucleoli) inside them | Distance transforms, seeded watershed; inclusions by intensity + watershed, Cellpose or StarDist |
+| Secondary objects | Build whole cells, cytoplasm, rings or rims from the first objects, find inclusions (vesicles, puncta, nucleoli) inside them, and combine two segmentations with AND, OR, NOT or XOR | Distance transforms, seeded watershed; inclusions by intensity + watershed, Cellpose or StarDist; logic operators on labels |
 | Measurements | Measure every object: size, position and intensity in every channel | Per-object statistics |
 | Cytometry | Classify objects into cell types by gating, clustering or a trained model; describe their surroundings and neighbourhoods; follow lineages | VTEA's methods: gating, UMAP / t-SNE / PCA, Leiden / Louvain / k-means, spatial features, neighbourhoods, deep-learning classification, Slingshot / tradeSeq trajectories |
 | Filament tracing | Trace and measure branched filaments (neurons, microtubules) | Multi-scale Hessian "tubeness", skeletonization |
@@ -761,6 +762,7 @@ Choose the **Objects** to start from (for example *nuclei*) and what to **Make**
 | **Rim inside each object** | The band just inside the edge, of a given **Width** | Nuclear envelope or membrane-associated signal |
 | **Whole cells from these seeds** | Each seed grown into its cell in a cell-stain channel | Whole cells from a membrane or cytoplasm stain |
 | **Structures inside each object** | Spots, filaments or bright regions found in a channel, inside each object. All the pieces inside object 17 together are object 17 | Vesicles in the cytoplasm, nucleoli in nuclei, mitochondria, cytoskeleton |
+| **Combine with another layer (AND, OR, NOT, XOR)** | The objects combined with a second labels layer by a logic operator (section 8.1) | Cells NOT nuclei, nuclei AND a marker, the union of two segmentations |
 
 **Whole cells from these seeds** is the most powerful option. Its settings:
 
@@ -911,6 +913,54 @@ and floods it from the seeds; cells meet where the floods meet. Growing cells fr
 this way follows CellProfiler's *IdentifySecondaryObjects* (Jones et al. 2005; Stirling et al.
 2021). The compact watershed (Neubert & Protzel 2014) adds a small penalty for distance from
 the seed, so noise cannot let one cell flood its neighbour.
+
+### 8.1 Combining two segmentations: AND, OR, NOT, XOR
+
+**Combine with another layer (AND, OR, NOT, XOR)** makes new objects from two labels layers
+on the same grid (same size, pixel size and position): the **Objects** (the *first* layer)
+and the **Second layer**. Choose the **Operation**:
+
+| Operation | Pixels | Whole objects |
+|---|---|---|
+| **AND: where both are** | The pixels in both layers | The first layer's objects that overlap the second layer |
+| **OR: where either is** | The pixels in either layer | All the first layer's objects, plus the second layer's objects that overlap none of them |
+| **NOT: first without the second** | The first layer's pixels that are not in the second (first minus second) | The first layer's objects that do not overlap the second layer |
+| **XOR: where only one is** | The pixels in exactly one of the layers | The objects of either layer that overlap nothing in the other |
+
+**Apply to** chooses the column. **Pixels** combines the layers pixel by pixel, so objects can
+be cut: *cells NOT nuclei* is the cytoplasm, and *nuclei AND a thresholded marker* is the
+marker-positive part of each nucleus. **Whole objects (keep or drop each)** keeps every object
+as it is, or drops it, by whether it overlaps the other layer: *nuclei AND marker* (whole
+objects) gives the marker-positive nuclei, *nuclei NOT marker* the negative ones. **Overlap
+needed** sets how much of an object must lie in the other layer for it to count (as a share of
+the object's own size; **any pixel** by default).
+
+To swap the two layers (for example *nuclei NOT cells* instead of *cells NOT nuclei*), choose
+the other layer as **Objects**.
+
+**Numbering.** Where the first layer is, the result takes the first layer's object, so it keeps
+its number and is a **secondary object** of the first layer (cell 17 NOT nucleus 17 is still
+17, and joins them in the Measurements). Pixels that come only from the second layer (OR and
+XOR) are numbered by **Numbering**:
+
+- **Same numbers in both (related layers)**: they keep the second layer's numbers. Right when
+  both layers number the same objects, such as nuclei and the cells grown from them (nucleus
+  17 OR cell 17 is 17).
+- **First layer's; new ones for the second's**: the second layer's objects are numbered after
+  the first layer's largest number, so unrelated objects (for example from two different
+  segmentations) never merge.
+- **New: each piece 1…N (new primary objects)**: every connected piece of the result gets its
+  own number. The result is a new **primary object**, linked to neither layer by number; use it
+  as **Objects** for further secondary objects. An object that the operation cuts in two
+  becomes two objects.
+- **Automatic** (the default) chooses **Same numbers** when most of the pixels the two layers
+  share carry the same number in both, and **First layer's; new ones** otherwise. The status
+  line says which was used.
+
+The new layer is named after the operation, for example *nuclei cells NOT nuclei* or
+*nuclei AND marker (whole objects)*, and records the operation and its settings in its
+metadata. In a time lapse or with several positions, each time point / position is combined
+on its own.
 
 ---
 

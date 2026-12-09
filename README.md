@@ -72,6 +72,11 @@ Cellpose from a [facility GPU server](docs/facility-server.md) or a
   watershed, and a second layer numbers them one by one with their object as `parent`.
   Spots can also be found by Cellpose, wherever the Cellpose tab runs it, and spots or
   round regions (nucleoli, droplets) by StarDist.
+  *Combine with another layer* makes new objects from two labels layers with a logic
+  operator: AND (in both), OR (in either), NOT (in the first but not the second, e.g. cells
+  NOT nuclei) or XOR (in exactly one), pixel by pixel or keeping or dropping whole objects
+  by their overlap (e.g. the whole nuclei that touch a marker). The result keeps the first
+  layer's numbers (a secondary object of it), or is numbered 1...N as new primary objects.
   Every new object keeps its seed's label number; distances are in µm using the real
   voxel size, so 3D stacks work too.
 - **Measurements**: tick objects layers (e.g. nuclei, cells, cytoplasm) and channels,
