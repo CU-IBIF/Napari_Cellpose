@@ -19,6 +19,8 @@ settings, enough to repeat it (RQ-REC-05).
 """
 from __future__ import annotations
 
+import datetime
+import uuid
 from dataclasses import dataclass, field
 
 from .._processing.base import Param  # noqa: F401  (the same schema as Processing steps)
@@ -121,15 +123,21 @@ class Step:
 
     def record(self, settings, inputs=None, **extra):
         """What goes in a layer's metadata (`ibif_step`): the step, its version, its complete
-        settings, and optionally what its inputs were (e.g. layer names)."""
+        settings, and optionally what its inputs were (e.g. layer names). `run` identifies
+        this run (the layers one run makes share it), `time` is when the record was made;
+        a panel may add `started` (when the run began) and `ran_on`."""
         from .. import __version__
 
         rec = {"key": self.key, "version": self.version, "settings": self.check_params(settings),
-               "ibif_napari": __version__}
+               "ibif_napari": __version__, "run": uuid.uuid4().hex[:12], "time": _now()}
         if inputs:
             rec["inputs"] = dict(inputs)
         rec.update(extra)
         return rec
+
+
+def _now():
+    return datetime.datetime.now().isoformat(timespec="seconds")
 
 
 def register(step):

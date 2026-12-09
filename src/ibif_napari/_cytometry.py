@@ -56,7 +56,20 @@ def state_of(viewer):
     objects (`Levels`), which acts as the level currently being analysed."""
     if viewer not in _states:
         _states[viewer] = Levels(viewer)
+        for callback in list(_state_watchers.get(viewer, [])):
+            callback(_states[viewer])
     return _states[viewer]
+
+
+_state_watchers = weakref.WeakKeyDictionary()
+
+
+def on_state(viewer, callback):
+    """Call `callback(state)` with the viewer's cytometry state: now if it has one, or when
+    it is made (the state is not made eagerly: it needs vtea-core)."""
+    _state_watchers.setdefault(viewer, []).append(callback)
+    if viewer in _states:
+        callback(_states[viewer])
 
 
 def root_of(viewer):

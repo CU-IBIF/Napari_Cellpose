@@ -23,7 +23,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from . import _classic, steps
+from . import _classic, _record, steps
 from ._region import add_region_layer, painted_mask, region_crop
 from ._util import current_volume, layer_axes
 from ._util import on_rename
@@ -332,6 +332,8 @@ class ClassicWidget(QWidget):
         worker = self._run_current(req) if self.scope.currentText() == SCOPE_CURRENT else self._run_all(req)
         worker.yielded.connect(self._on_progress)
         worker.errored.connect(lambda e: self.status.setText(f"Segmentation failed: {e}"))
+        req["started"] = _record.follow(self.viewer, worker, "segment.classic", step_settings(req),
+                                        {"image": req["layer"].name}, lambda: self._cancelling)
         worker.finished.connect(self._on_finished)
         self._worker = worker
         self.run_btn.setText("Cancel")
@@ -398,7 +400,7 @@ class ClassicWidget(QWidget):
             meta = {**(layer.metadata or {}), "ibif_axes": axes, "ibif_cellpose": True,
                     "ibif_segmentation": "threshold + watershed", "ibif_classic": settings,
                     steps.RECORD_KEY: _classic_step().record(step_settings(req), {"image": layer.name},
-                                                            region=bool(req["tag"]))}
+                                                            region=bool(req["tag"]), started=req.get("started"))}
             name = f"{layer.name} threshold {tag}".strip()
             self.viewer.add_labels(labels, name=name, scale=scale, translate=translate, metadata=meta)
             threshold = info.get("threshold")

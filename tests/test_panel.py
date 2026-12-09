@@ -9,7 +9,7 @@ from ibif_napari import _cellpose, _workspace  # noqa: E402
 from ibif_napari._panel import ICONS, SECTIONS, IbifPanel  # noqa: E402
 
 ORDER = ["Configuration", "Processing", "Segmentation", "Secondary objects", "Measurements", "Cytometry",
-         "Filament tracing", "Save workspace"]
+         "Protocol", "Filament tracing", "Save workspace"]
 
 
 @pytest.fixture

@@ -1,0 +1,180 @@
+"""A methods paragraph written from the experiment record (RQ-REC-07).
+
+Each finished step that made a result is described in a sentence with its settings;
+trial runs whose results were removed, failed and cancelled runs, renames and previews are
+left out. The text ends with the software versions and the references of the methods used.
+It is a draft to edit, not a finished methods section.
+"""
+from __future__ import annotations
+
+REFERENCES = {
+    "cellpose": "Stringer C, Wang T, Michaelos M, Pachitariu M. Cellpose: a generalist algorithm for cellular "
+                "segmentation. Nat Methods 18:100-106 (2021).",
+    "cellpose4": "Pachitariu M, Rariden M, Stringer C. Cellpose-SAM: superhuman generalization for cellular "
+                 "segmentation. bioRxiv (2025).",
+    "stardist": "Schmidt U, Weigert M, Broaddus C, Myers G. Cell detection with star-convex polygons. "
+                "MICCAI (2018); Weigert M, Schmidt U, Haase R, Sugawara K, Myers G. Star-convex polyhedra for 3D "
+                "object detection and segmentation in microscopy. WACV (2020).",
+    "otsu": "Otsu N. A threshold selection method from gray-level histograms. IEEE Trans Syst Man Cybern "
+            "9:62-66 (1979).",
+    "watershed": "Vincent L, Soille P. Watersheds in digital spaces: an efficient algorithm based on immersion "
+                 "simulations. IEEE Trans Pattern Anal Mach Intell 13:583-598 (1991).",
+    "cellprofiler": "Stirling DR, Swain-Bowden MJ, Lucas AM, Carpenter AE, Cimini BA, Goodman A. CellProfiler 4: "
+                    "improvements in speed, utility and usability. BMC Bioinformatics 22:433 (2021).",
+    "napari": "napari contributors. napari: a multi-dimensional image viewer for Python. "
+              "doi:10.5281/zenodo.3555620.",
+}
+
+SKIP = {"session.started", "layer.renamed", "layer.removed", "layer.added", "workspace.saved", "workspace.opened",
+        "region.added", "measure.combined"}
+
+
+def _fmt(value, unit=""):
+    if value is None:
+        return "none"
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, float):
+        value = f"{value:g}"
+    return f"{value} {unit}".strip()
+
+
+def _name(item, ctx):
+    """A layer's name as it is now (it may have been renamed since)."""
+    if isinstance(item, dict):
+        return ctx.get("names", {}).get(item.get("id"), item.get("name"))
+    return str(item)
+
+
+def _names(entry, ctx=None):
+    names = []
+    for value in (entry.get("inputs") or {}).values():
+        for item in value if isinstance(value, list) else [value]:
+            names.append(_name(item, ctx or {}))
+    return ", ".join(f"*{n}*" for n in names if n)
+
+
+def _made(entry, ctx=None):
+    ctx = ctx or {}
+    removed = ctx.get("removed", set())
+    return ", ".join(f"*{_name(o, ctx)}*" for o in entry.get("outputs") or []
+                     if o.get("name") and o.get("id") not in removed)
+
+
+def _context(entries):
+    """Layers' latest names (by id) and the ids of layers removed again."""
+    names, removed = {}, set()
+    for e in entries:
+        layer = (e.get("inputs") or {}).get("layer") or {}
+        if e["step"] == "layer.renamed":
+            names[layer.get("id")] = (e.get("settings") or {}).get("to")
+        elif e["step"] == "layer.removed":
+            removed.add(layer.get("id"))
+    return {"names": names, "removed": removed}
+
+
+def _sentence(entry, refs, ctx=None):
+    step, s = entry["step"], entry.get("settings") or {}
+    made = _made(entry, ctx)
+    src = _names(entry, ctx)
+    if step == "file.opened":
+        what = ", ".join(f"*{n}*" for n in [_name(o, ctx or {}) for o in entry.get("outputs") or []] if n)
+        return f"{what or 'Images'} were read from {s.get('file') or 'the microscope file'}."
+    if step == "processing":
+        steps = ", then ".join(x.get("title") or x.get("key", "?") for x in s.get("steps", []))
+        return f"{src or 'The images'} were processed ({steps or 'pipeline'}), giving {made}."
+    if step == "segment.cellpose":
+        refs.add("cellpose")
+        if str(s.get("model", "")).startswith("cpsam"):
+            refs.add("cellpose4")
+        mode = "in 3D" if s.get("do_3D") else ("in 2D per plane, stitched (threshold "
+                                               f"{_fmt(s.get('stitch_threshold'))})" if s.get("stitch_threshold")
+                                               else "in 2D")
+        diam = "an automatic diameter" if not s.get("diameter") else f"a diameter of {_fmt(s['diameter'])} px"
+        return (f"{made or 'Objects'} were segmented in {src} with Cellpose (model {s.get('model') or 'default'}) "
+                f"{mode}, with {diam}, flow threshold {_fmt(s.get('flow_threshold'))}, cell probability "
+                f"threshold {_fmt(s.get('cellprob_threshold'))} and a minimum size of {_fmt(s.get('min_size'))} px.")
+    if step == "segment.stardist":
+        refs.add("stardist")
+        return (f"{made or 'Objects'} were segmented in {src} with StarDist (model {s.get('model')}, "
+                f"{'per plane, stitched' if s.get('mode') == 'planes' else 'in 3D'}, probability threshold "
+                f"{_fmt(s.get('prob_thresh')) if s.get('prob_thresh') else 'the model default'}).")
+    if step == "segment.classic":
+        refs.update({"watershed"} | ({"otsu"} if s.get("threshold") == "otsu" else set()))
+        split = {"distance": "a watershed of the distance transform", "intensity": "an intensity watershed",
+                 "none": "connected components"}.get(s.get("split"), s.get("split"))
+        return (f"{made or 'Objects'} were segmented in {src} by a {s.get('threshold')} threshold "
+                f"(× {_fmt(s.get('factor'))}) after Gaussian smoothing (σ {_fmt(s.get('smooth'))} px), with "
+                f"touching objects split by {split} and objects under {_fmt(s.get('min_size'))} px removed.")
+    if step == "secondary.expand":
+        return f"{made} were made by expanding {src} by {_fmt(s.get('distance'), 'µm')} without overlap."
+    if step == "secondary.ring":
+        return (f"{made} were made as a band {_fmt(s.get('width'), 'µm')} wide, {_fmt(s.get('gap'), 'µm')} "
+                f"from the edge of {src}.")
+    if step == "secondary.rim":
+        return f"{made} were made as the {_fmt(s.get('width'), 'µm')} band inside the edge of {src}."
+    if step == "secondary.cells":
+        refs.update({"watershed", "cellprofiler"})
+        limit = f", up to {_fmt(s['max_distance'], 'µm')} from the seed" if s.get("max_distance") else ""
+        return (f"Whole cells ({made}) were grown from {src} by a seeded watershed ({s.get('kind')} stain, "
+                f"{s.get('threshold')} foreground{limit}).")
+    if step in ("secondary.structures", "secondary.structures_deep"):
+        how = ("by " + ("StarDist" if s.get("finder") == "stardist" else "Cellpose")) if step.endswith("deep") \
+            else f"by a {s.get('threshold')} threshold of the {s.get('structure')} response, split by {s.get('split')}"
+        if step.endswith("deep"):
+            refs.add("stardist" if s.get("finder") == "stardist" else "cellpose")
+        return f"Structures inside each object of {src} were found {how}, giving {made}."
+    if step == "secondary.logic":
+        op = {"and": "AND", "or": "OR", "not": "NOT", "xor": "XOR"}.get(s.get("operator"), s.get("operator"))
+        whole = " keeping or dropping whole objects" if s.get("level") == "objects" else ""
+        return f"{made} were made as {src.replace(', ', f' {op} ', 1)}{whole}."
+    if step == "measure":
+        return f"Size, position and intensity statistics of {src.split(', ')[0]} were measured ({s.get('units')})."
+    if step == "labels.edited":
+        n = s.get("strokes")
+        return f"{src} were corrected by hand ({n} edit{'' if n == 1 else 's'})." if n else \
+            f"{src} were corrected by hand."
+    if step == "extract":
+        what = s.get("what") or "current time point / position"
+        at = f" ({s['at']})" if s.get("at") and s.get("at") != "copy" else ""
+        return f"The {what}{at} of {src} was taken as {made}."
+    if step == "filaments":
+        return f"Filaments were traced in {src}, giving {made}."
+    if step.startswith("cytometry."):
+        title = entry.get("title", step)
+        return f"{title}: {s.get('name') or s.get('source') or ''}".rstrip(": ") + "."
+    return f"{entry.get('title', step)}{(' on ' + src) if src else ''}{(', giving ' + made) if made else ''}."
+
+
+def used(entries):
+    """The finished entries that belong in a methods text: those whose results were not all
+    removed again (trial runs), minus bookkeeping events."""
+    removed = _context(entries)["removed"]
+    out = []
+    for e in entries:
+        if e.get("status") != "finished" or e["step"] in SKIP:
+            continue
+        outputs = [o for o in e.get("outputs") or [] if o.get("id")]
+        if outputs and all(o["id"] in removed for o in outputs):
+            continue
+        out.append(e)
+    return out
+
+
+def methods_text(entries, references=True):
+    """A methods paragraph (Markdown) for the record's `entries`."""
+    entries = list(entries)
+    refs = {"napari"}
+    ctx = _context(entries)
+    sentences = [_sentence(e, refs, ctx) for e in used(entries)]
+    env = next((e.get("settings", {}) for e in reversed(entries) if e["step"] == "session.started"), {})
+    pkgs = env.get("packages") or {}
+    soft = ", ".join(f"{n} {pkgs[n]}" for n in ("ibif-napari", "napari", "cellpose", "stardist", "scikit-image",
+                                                 "scipy", "numpy") if n in pkgs)
+    text = "Images were analysed in IBIF napari"
+    text += f" ({soft}; Python {env['python']})." if soft and env.get("python") else "."
+    if sentences:
+        text += " " + " ".join(sentences)
+    if references:
+        text += "\n\n**References**\n\n" + "\n".join(f"- {REFERENCES[r]}" for r in sorted(refs))
+    return text + "\n"
