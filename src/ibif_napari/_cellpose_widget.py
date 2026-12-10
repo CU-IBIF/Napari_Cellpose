@@ -79,6 +79,12 @@ def remote_targets(viewer):
         session = sessions.get(name)
         out[name] = ((lambda session=session: session.process), None) if session is not None else (
             None, f"Connect to {name} in Segmentation → Cellpose first; the processing runs in that job.")
+    from ._environments import load_environments
+
+    for e in load_environments():
+        session = sessions.get(e.label)
+        out[e.label] = ((lambda session=session: session.process), None) if session is not None else (
+            None, f"Choose {e.label} under Run on in Segmentation → Cellpose first; that starts it.")
     return out
 
 
@@ -140,7 +146,9 @@ class CellposeWidget(QWidget):
 
         run_on_row = QHBoxLayout()
         self.run_on = QComboBox()
-        self.run_on.setToolTip("Where Cellpose runs: here, or on a facility GPU server")
+        self.run_on.setToolTip("Where Cellpose runs: here, on a facility GPU server or cluster, or in "
+                               "another Python environment on this computer (e.g. Cellpose 3 next to "
+                               "Cellpose 4: Environments…)")
         self.connect_btn = QPushButton("Connect")
         self.connect_btn.setToolTip("Start (or end) a GPU job on the cluster")
         self.connect_btn.clicked.connect(self.toggle_cluster)
@@ -149,10 +157,15 @@ class CellposeWidget(QWidget):
         servers_btn.clicked.connect(self.edit_servers)
         clusters_btn = QPushButton("Clusters…")
         clusters_btn.clicked.connect(self.edit_clusters)
+        envs_btn = QPushButton("Environments…")
+        envs_btn.setToolTip("Use Cellpose from another Python environment on this computer, e.g. "
+                            "Cellpose 3 (cyto3, nuclei…) next to Cellpose 4")
+        envs_btn.clicked.connect(self.edit_environments)
         run_on_row.addWidget(self.run_on, 1)
         run_on_row.addWidget(self.connect_btn)
         run_on_row.addWidget(servers_btn)
         run_on_row.addWidget(clusters_btn)
+        run_on_row.addWidget(envs_btn)
         form.addRow("Run on", run_on_row)
 
         model_row = QHBoxLayout()
@@ -280,6 +293,25 @@ class CellposeWidget(QWidget):
             if preload:
                 self.model.setEditText(preload)
             self.preload_model()
+            self.fetch_cellpose3_models()
+
+    def fetch_cellpose3_models(self):
+        """With Cellpose 3 installed: download its models that are not on this computer yet
+        (cyto3, nuclei, cyto2, cyto), in the background, so each is ready the first time it is
+        chosen (also offline). Off with --no-preload."""
+        if (_cellpose.cellpose_major() or 0) != 3 or not _cellpose.cellpose3_missing():
+            return None
+
+        @thread_worker
+        def fetch():
+            return (yield from _cellpose.download_cellpose3())
+
+        worker = fetch()
+        worker.errored.connect(lambda e: logging.getLogger(__name__).warning(
+            "Cellpose 3's models could not be downloaded now (%s); each downloads when first used.", e))
+        self._cp3_worker = worker
+        worker.start()
+        return worker
 
     # ---- where Cellpose runs ----------------------------------------------------------
 
@@ -292,8 +324,11 @@ class CellposeWidget(QWidget):
 
         current = self.run_on.currentText() or THIS_COMPUTER
         self._servers = {s["name"]: s for s in load_servers()}
+        from ._environments import load_environments
+
         self._clusters = {f"{p.name} (cluster)": p for p in load_profiles()}
-        names = [THIS_COMPUTER, *self._servers, *self._clusters]
+        self._envs = {e.label: e for e in load_environments()}
+        names = [THIS_COMPUTER, *self._envs, *self._servers, *self._clusters]
         self.run_on.blockSignals(True)
         self.run_on.clear()
         self.run_on.addItems(names)
@@ -323,7 +358,17 @@ class CellposeWidget(QWidget):
             self._prompts = QtPrompts(self)
         return self._prompts
 
-    def _set_run_on(self, name):
+    def edit_environments(self):
+        from ._environments_dialog import EnvironmentsDialog
+
+        EnvironmentsDialog(self).exec()
+        self._refresh_servers()
+        self._set_run_on(self.run_on.currentText())
+
+    def _set_run_on(self, name, start=True):
+        if name in getattr(self, "_envs", {}):
+            return self._set_run_on_environment(name, start)
+        self.connect_btn.setToolTip("Start (or end) a GPU job on the cluster")
         self.connect_btn.setVisible(name in self._clusters)
         self.batch_btn.setVisible(name in self._clusters)
         self.jobs_btn.setVisible(bool(self._clusters))
@@ -362,6 +407,32 @@ class CellposeWidget(QWidget):
         self.run_btn.setEnabled(True)
         self.preload_model()
 
+    def _set_run_on_environment(self, name, start=True):
+        """Another environment on this computer: its Cellpose starts when it is chosen (no
+        queue, no cost) and stops on Disconnect or when napari quits. ``start=False`` (after
+        Disconnect) leaves it stopped until Connect or it is chosen again."""
+        self.connect_btn.setVisible(True)
+        self.connect_btn.setToolTip("Stop (or start again) Cellpose in this environment")
+        self.batch_btn.setVisible(False)
+        self.jobs_btn.setVisible(bool(self._clusters))
+        self.gpu.setEnabled(False)
+        self.gpu.setToolTip("The environment's Cellpose uses its GPU when it has one")
+        session = self._sessions.get(name)
+        if session is not None:
+            self.process = session.process
+            self.run_btn.setEnabled(True)
+            self.connect_btn.setText("Disconnect")
+            self.preload_model()
+            return
+        self.process = None
+        self.run_btn.setEnabled(False)
+        if self._connecting == name:
+            self.connect_btn.setText("Cancel")
+        elif self._connecting is None and start:
+            self.connect_cluster(name)  # start it now
+        else:
+            self.connect_btn.setText("Connect")
+
     def toggle_cluster(self):
         name = self.run_on.currentText()
         if self._connecting is not None:  # Cancel while connecting
@@ -373,14 +444,19 @@ class CellposeWidget(QWidget):
             return
         if name in self._sessions:
             self.disconnect_cluster(name)
-        elif name in self._clusters:
+        elif name in self._clusters or name in self._envs:
             self.connect_cluster(name)
 
     def connect_cluster(self, name):
+        """Start a cluster job, or Cellpose in another environment, and connect to it."""
         from ._cluster import ClusterSession
+        from ._environments import EnvironmentSession
 
-        profile = self._clusters[name]
-        session = ClusterSession(profile, prompts=self._qt_prompts())
+        environment = name in self._envs
+        profile = self._envs[name] if environment else self._clusters[name]
+        session = EnvironmentSession(profile) if environment else ClusterSession(profile, prompts=self._qt_prompts())
+        cancelled = (f"Cancelled: Cellpose in {profile.name} was stopped." if environment
+                     else "Connection cancelled; the cluster job was removed.")
         self._connecting, self._connecting_session = name, session
 
         # Errors are shown in the status line (not also as a napari error popup).
@@ -396,7 +472,7 @@ class CellposeWidget(QWidget):
         def connected(process):
             outcome["settled"] = True
             if process is None:
-                self.status.setText("Connection cancelled; the cluster job was removed.")
+                self.status.setText(cancelled)
                 return
             self._sessions[name] = session
             if self.run_on.currentText() == name:
@@ -405,13 +481,13 @@ class CellposeWidget(QWidget):
         def failed(e):
             outcome["settled"] = True
             if session._stopped:
-                self.status.setText("Connection cancelled; the cluster job was removed.")
+                self.status.setText(cancelled)
             else:
                 self._show_error(f"Could not connect to {profile.name}", e)
 
         def finished():
             if not outcome["settled"]:  # quit() while connecting: no result, no error
-                self.status.setText("Connection cancelled; the cluster job was removed.")
+                self.status.setText(cancelled)
             self._connecting = self._connect_worker = None
             self.run_on.setEnabled(True)
             if self.run_on.currentText() == name:
@@ -433,8 +509,12 @@ class CellposeWidget(QWidget):
             return
         threading.Thread(target=session.stop, daemon=True).start()  # scancel over SSH
         if self.run_on.currentText() == name:
-            self._set_run_on(name)
-            self.status.setText(f"Disconnected: the job on {session.profile.name} was ended.")
+            self._set_run_on(name, start=False)  # stays stopped
+            from ._environments import EnvironmentSession
+
+            self.status.setText(f"Stopped Cellpose in {session.profile.name}; click Connect to start it "
+                                f"again." if isinstance(session, EnvironmentSession) else
+                                f"Disconnected: the job on {session.profile.name} was ended.")
 
     # ---- batch jobs (whole series on a cluster) ---------------------------------------
 
@@ -582,6 +662,11 @@ class CellposeWidget(QWidget):
             if info:
                 self._set_models(info.get("models") or [])
                 session = self._sessions.get(self.run_on.currentText())
+                if session is not None and session.profile.idle_minutes is None:  # another environment
+                    self.status.setText(
+                        f"Cellpose {info.get('cellpose')} in {session.profile.name}: {info.get('device')}. "
+                        f"Model '{name}' ready. It stops on Disconnect or when napari quits.")
+                    return
                 if session is not None:
                     self.status.setText(
                         f"Connected to {process.name}, job {session.job_id}: {info.get('device')}, "

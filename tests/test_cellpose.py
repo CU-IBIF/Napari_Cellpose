@@ -146,3 +146,107 @@ def test_cpdino_models_hidden_without_dinov3(fake_cp4, monkeypatch):
     assert _cellpose.builtin_models() == ["cpsam_v2", "cpsam"]
     monkeypatch.setattr(importlib.util, "find_spec", lambda n, *a: object() if n == "dinov3" else real(n, *a))
     assert _cellpose.builtin_models() == ["cpsam_v2", "cpdino", "cpdino-vitb", "cpsam"]
+
+
+def test_a_model_of_the_other_cellpose_version_is_refused(monkeypatch, tmp_path):
+    """Cellpose loads its default model, with only a warning, when given a name it does not
+    know (Cellpose 4 'cyto3' -> cpsam_v2): such a name is refused with the reason."""
+    monkeypatch.setattr(_cellpose, "_user_models", lambda: ["my_cells"])
+    monkeypatch.setattr(_cellpose, "cellpose_major", lambda: 4)
+    monkeypatch.setattr(_cellpose, "builtin_models", lambda: ["cpsam_v2", "cpsam"])
+    with pytest.raises(ValueError, match="'cyto3' is a Cellpose 3 model; this computer has Cellpose 4"):
+        _cellpose.check_model("cyto3")
+    with pytest.raises(ValueError, match="not a Cellpose 4 model"):
+        _cellpose.check_model("cpsam_v9")
+    for ok in ("cpsam", "my_cells", str(tmp_path)):  # built-in, Cellpose's own list, a file
+        _cellpose.check_model(ok)
+    with pytest.raises(ValueError, match="Cellpose 3 model"):
+        _cellpose.get_model("nuclei")  # refused before Cellpose is asked
+    monkeypatch.setattr(_cellpose, "cellpose_major", lambda: 3)
+    monkeypatch.setattr(_cellpose, "builtin_models", lambda: ["cyto3", "nuclei", "cyto2", "cyto"])
+    with pytest.raises(ValueError, match="'cpsam_v2' is a Cellpose 4 model; this computer has Cellpose 3"):
+        _cellpose.check_model("cpsam_v2")
+    _cellpose.check_model("cyto3")
+    monkeypatch.setattr(_cellpose, "cellpose_major", lambda: None)
+    _cellpose.check_model("anything")  # no Cellpose here: a server decides
+
+
+# ---- Cellpose 3's models, downloaded for an environment with Cellpose 3 ----------------------
+
+@pytest.fixture
+def cellpose_org(tmp_path, monkeypatch):
+    """A stand-in for www.cellpose.org/models serving every Cellpose 3 file, and an empty
+    Cellpose model folder."""
+    import functools
+    import http.server
+    import threading
+
+    site = tmp_path / "site"
+    site.mkdir()
+    for files in _cellpose.CP3_FILES.values():
+        for f in files:
+            (site / f).write_bytes(f.encode() * 100)
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(site))
+    handler.log_message = lambda *a: None
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    monkeypatch.setattr(_cellpose, "CP3_URL", f"http://127.0.0.1:{httpd.server_address[1]}/")
+    monkeypatch.setenv("CELLPOSE_LOCAL_MODELS_PATH", str(tmp_path / "models"))
+    for var in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
+        monkeypatch.delenv(var, raising=False)
+    yield site, tmp_path / "models"
+    httpd.shutdown()
+
+
+def test_cellpose3_models_download_into_cellposes_folder(cellpose_org):
+    from ibif_napari._process import wait
+
+    site, models = cellpose_org
+    assert _cellpose.models_dir() == models and _cellpose.cellpose3_missing() == ["cyto3", "nuclei", "cyto2", "cyto"]
+    done = wait(_cellpose.download_cellpose3(["nuclei"]))
+    assert done == ["nuclei"] and (models / "nucleitorch_0").read_bytes() == (site / "nucleitorch_0").read_bytes()
+    assert (models / "size_nucleitorch_0.npy").exists() and _cellpose.cellpose3_missing() == ["cyto3", "cyto2", "cyto"]
+    assert wait(_cellpose.download_cellpose3()) == ["cyto3", "cyto2", "cyto"]
+    assert _cellpose.cellpose3_missing() == [] and wait(_cellpose.download_cellpose3()) == []  # nothing to do
+    assert not list(models.glob("*.part"))
+    (site / "cytotorch_0").unlink()
+    (models / "cytotorch_0").unlink()
+    with pytest.raises(RuntimeError, match="could not download Cellpose model 'cyto'"):
+        wait(_cellpose.download_cellpose3(["cyto"]))
+    assert not (models / "cytotorch_0").exists() and not list(models.glob("*.part"))  # nothing half-written
+
+
+def test_download_models_command_fetches_cellpose3(cellpose_org, monkeypatch, capsys):
+    from ibif_napari import _stardist, launcher
+
+    _, models = cellpose_org
+    monkeypatch.setattr(_cellpose, "builtin_models", lambda: ["cpsam_v2"])
+    monkeypatch.setattr(_cellpose, "load_model", lambda name, gpu=False: iter([f"Cellpose {name} ready"]))
+    monkeypatch.setattr(_stardist, "available", lambda: (False, ""))
+    assert launcher.main(["--download-models", "--no-cellpose3"]) == 0
+    assert not models.exists() or not any(models.iterdir())
+    assert launcher.main(["--download-models"]) == 0
+    out = capsys.readouterr().out
+    assert "Cellpose 3's models (cyto3, nuclei, cyto2, cyto)" in out and str(models) in out
+    assert _cellpose.cellpose3_missing() == []
+    assert launcher.main(["--download-models"]) == 0  # already there: not mentioned again
+    assert "Cellpose 3's models" not in capsys.readouterr().out
+
+
+def test_cellpose3_environment_fetches_its_models_at_start(cellpose_org, qtbot, monkeypatch):
+    pytest.importorskip("napari")
+    from napari.components import ViewerModel
+
+    from ibif_napari import _cellpose_widget
+
+    monkeypatch.setenv(_cellpose.PRELOAD_ENV, "")
+    monkeypatch.setattr(_cellpose_widget.CellposeWidget, "preload_model", lambda self, name=None: None)
+    monkeypatch.setattr(_cellpose, "gpu_available", lambda: False)
+    monkeypatch.setattr(_cellpose, "cellpose_major", lambda: 4)
+    w4 = _cellpose_widget.CellposeWidget(ViewerModel())
+    qtbot.addWidget(w4)
+    assert getattr(w4, "_cp3_worker", None) is None  # Cellpose 4 cannot use them: not at start
+    monkeypatch.setattr(_cellpose, "cellpose_major", lambda: 3)
+    w = _cellpose_widget.CellposeWidget(ViewerModel())
+    qtbot.addWidget(w)
+    qtbot.waitUntil(lambda: not _cellpose.cellpose3_missing(), timeout=20000)
