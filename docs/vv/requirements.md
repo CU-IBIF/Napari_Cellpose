@@ -55,6 +55,7 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-PROT-04 | Protocols | Dataset channels are matched to the protocol's inputs | ibif-napari-run (preflight, --check) | verification |
 | VV-PROT-05 | Protocols | A stopped batch resumes with the same results | ibif-napari-run (resume) | verification |
 | VV-PROT-07 | Protocols | A batch equals running each dataset by hand, and pools their tables | ibif-napari-run (results per dataset, pooled tables) | verification |
+| VV-PROT-08 | Protocols | A region per dataset restricts a batch exactly as the Segmentation tab does | Run batch… (Region column), ibif-napari-run --regions | verification |
 | VV-SPA-01 | Spatial hierarchy | Neighbourhoods are drawn around every object and overlap | Cytometry workbench, Neighbourhoods tab: Run, Make a level from this (memberships column) | verification |
 | VV-SPA-02 | Spatial hierarchy | Neighbourhood types and regions recover known tissue structure | Neighbourhoods tab at two levels (cells, then their windows), Make regions… | validation |
 | VV-SPA-03 | Spatial hierarchy | Moving between levels is exact | Cytometry workbench: Follow selection to, Show on image (at a level), Columns from levels…, Save workspace / Open workspace | verification |
@@ -802,6 +803,25 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - every dataset finished
 - each dataset equals its steps run by hand
 - the pooled table equals the datasets' tables joined
+
+*scenes: `cells_3d`*
+
+## VV-PROT-08: A region per dataset restricts a batch exactly as the Segmentation tab does
+
+**Requirement.** A batch with a drawn region, a region from a layer and a region file shall each give what interactive segmentation gives with the same region (bounding-box crop, objects mostly outside a painted area dropped); Whole image shall equal no region. Exact for CPU steps.
+
+**Feature.** Run batch… (Region column), ibif-napari-run --regions
+
+**Method.** Four copies of cells_3d tiled 2 x 2: a painted disc, a Shapes rectangle in µm, a region TIFF, and the whole image, against the Segmentation tab's own region code on the same region layers.
+
+**Acceptance criteria.**
+
+- every dataset finished
+- a drawn region equals the tab's
+- a region from a layer equals the tab's
+- a region file equals the tab's
+- whole image equals no region
+- regions stored with the batch, source and fingerprint reported
 
 *scenes: `cells_3d`*
 

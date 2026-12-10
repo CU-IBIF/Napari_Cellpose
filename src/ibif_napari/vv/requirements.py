@@ -657,6 +657,18 @@ REQUIREMENTS = [
         ["every dataset finished", "each dataset equals its steps run by hand",
          "the pooled table equals the datasets' tables joined"],
         kind="verification", scenes=["cells_3d"]),
+    Requirement(
+        "VV-PROT-08", "Protocols", "A region per dataset restricts a batch exactly as the Segmentation tab does",
+        "A batch with a drawn region, a region from a layer and a region file shall each give what interactive "
+        "segmentation gives with the same region (bounding-box crop, objects mostly outside a painted area "
+        "dropped); Whole image shall equal no region. Exact for CPU steps.",
+        "Run batch… (Region column), ibif-napari-run --regions",
+        "Four copies of cells_3d tiled 2 x 2: a painted disc, a Shapes rectangle in µm, a region TIFF, and the whole image, "
+        "against the Segmentation tab's own region code on the same region layers.",
+        ["every dataset finished", "a drawn region equals the tab's", "a region from a layer equals the tab's",
+         "a region file equals the tab's", "whole image equals no region",
+         "regions stored with the batch, source and fingerprint reported"],
+        kind="verification", scenes=["cells_3d"]),
     # ---- spatial hierarchy -----------------------------------------------------------------
     Requirement(
         "VV-SPA-01", "Spatial hierarchy", "Neighbourhoods are drawn around every object and overlap",
