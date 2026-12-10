@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import tifffile
+from qtpy.QtCore import Qt
 from test_protocol import blobs, simple_protocol, write
 
 from ibif_napari.protocol import regions as R
@@ -276,9 +277,9 @@ def test_the_editor_builds_saves_and_tests_a_protocol(tmp_path, qtbot):
     assert e.check() and "ready" in e.status.text()
     e.remove_step("s1")
     assert "s1 is used by s2" in e.status.text()
-    e.steps.item(0).setCheckState(0)  # off
+    e.steps.item(0).setCheckState(Qt.Unchecked)
     assert e.protocol.step("s1")["enabled"] is False
-    e.steps.item(0).setCheckState(2)
+    e.steps.item(0).setCheckState(Qt.Checked)
     saved = e.save(str(tmp_path / "built"))
     assert saved.endswith("built.ibif-protocol.json")
     e.new()
