@@ -21,7 +21,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from . import _logic, _secondary, steps
+from . import _logic, _record, _secondary, steps
 from ._process import Cancelled
 from ._util import aligned_image, spatial_ndim  # noqa: F401  (aligned_image is re-exported)
 from ._util import on_rename
@@ -565,6 +565,8 @@ class SecondaryWidget(QWidget):
         worker.returned.connect(lambda r: None if r is None or self._cancelling
                                 else self._add(labels, method, settings, *r))
         worker.errored.connect(lambda e: self.status.setText(f"Failed: {e}"))
+        _record.follow(self.viewer, worker, step.key, step_settings, settings["step"].get("inputs"),
+                       lambda: self._cancelling)
         worker.finished.connect(self._finished)
         self._worker = worker
         self._backend = backend
@@ -619,13 +621,16 @@ class SecondaryWidget(QWidget):
         def done(result):
             out, numbering = result
             record = step.record({**step_settings, "numbering": numbering},
-                                 {"objects": first.name, "second": second.name}, numbering_asked=settings["numbering"])
+                                 {"objects": first.name, "second": second.name}, numbering_asked=settings["numbering"],
+                                 started=started)
             self._add(first, LOGIC, {**settings, "numbering": numbering, "step": record}, out, None, [])
 
         worker = work()
         worker.yielded.connect(self._on_progress)
         worker.returned.connect(done)
         worker.errored.connect(lambda e: self.status.setText(f"Failed: {e}"))
+        started = _record.follow(self.viewer, worker, step.key, step_settings,
+                                 {"objects": first.name, "second": second.name})
         worker.finished.connect(self._finished)
         self._worker = worker
         self._backend = None

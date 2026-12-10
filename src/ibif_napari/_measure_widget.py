@@ -23,7 +23,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from . import _measure
+from . import _measure, _record
 from .steps import RECORD_KEY
 from ._util import on_rename
 
@@ -218,6 +218,8 @@ class MeasureWidget(QWidget):
         worker.yielded.connect(self._on_progress)
         worker.returned.connect(self._measured)
         worker.errored.connect(lambda e: self.status.setText(f"Measuring failed: {e}"))
+        _record.follow(viewer, worker, "measure", {"images": [i.name for i in images] if images else []},
+                       {"labels": [layer.name for layer in layers]})
         worker.finished.connect(self._finished)
         self._worker = worker
         self.measure_btn.setEnabled(False)

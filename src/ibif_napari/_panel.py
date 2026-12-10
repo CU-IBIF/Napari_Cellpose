@@ -66,6 +66,10 @@ SECTIONS = (
             "Gate and cluster objects and build a hierarchy of phenotypes "
             "(more to come: spatial features, neighbourhoods)",
             "._cytometry_widget:CytometryWidget"),
+    Section("protocol", "Protocol",
+            "The experiment record: every step of this session with its complete settings, "
+            "exported as JSON or as a methods text",
+            "._protocol_widget:ProtocolWidget"),
     Section("filament_tracing", "Filament tracing",
             "Trace neurons, microtubules and other filaments in 2D or 3D",
             "._filament_widget:FilamentWidget"),
@@ -88,6 +92,9 @@ class IbifPanel(QWidget):
         super().__init__()
         self.viewer = napari_viewer
         self.pages = {}  # key -> section widget (None when not built yet)
+        from . import _record
+
+        _record.track(napari_viewer)  # the experiment record starts with the panel
         self.buttons = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)

@@ -1,6 +1,8 @@
 """Configuration section (formerly the Dimensions panel): named sliders with physical values, channel toggles, 2D/3D, projections."""
 from __future__ import annotations
 
+import uuid
+
 import numpy as np
 from napari.layers import Image
 from qtpy.QtCore import Qt
@@ -271,17 +273,23 @@ class DimensionsWidget(QWidget):
         return [l for l in self._image_layers() if l.visible and not l.rgb]
 
     def max_projection(self):
+        run = uuid.uuid4().hex[:12]
         for layer in self._visible_images():
             if "Z" not in layer_axes(layer):
                 continue
             vol, kept, scale, _ = current_volume(self.viewer, layer, keep="ZYX")
             mip = vol.max(axis=kept.index("Z"))
-            self._add_like(layer, mip, scale[kept.index("Z") + 1 :], f"{layer.name} MIP", "YX")
+            self._add_like(layer, mip, scale[kept.index("Z") + 1 :], f"{layer.name} MIP", "YX",
+                           {"run": run, "from": layer.name, "what": "maximum projection",
+                            "at": self._position_tag()})
 
     def extract_current(self):
+        run = uuid.uuid4().hex[:12]
         for layer in self._visible_images():
             vol, kept, scale, _ = current_volume(self.viewer, layer, keep="ZYX")
-            self._add_like(layer, vol, scale, f"{layer.name} {self._position_tag()}", kept)
+            self._add_like(layer, vol, scale, f"{layer.name} {self._position_tag()}", kept,
+                           {"run": run, "from": layer.name, "what": "current time point / position",
+                            "at": self._position_tag()})
 
     def _position_tag(self):
         dims = self.viewer.dims
@@ -292,8 +300,10 @@ class DimensionsWidget(QWidget):
                 parts.append(f"{label[0].upper()}{dims.current_step[axis]}")
         return " ".join(parts) or "copy"
 
-    def _add_like(self, layer, data, scale, name, axes):
+    def _add_like(self, layer, data, scale, name, axes, extracted=None):
         meta = {**(layer.metadata or {}), "ibif_axes": axes}
+        if extracted:
+            meta["ibif_extracted"] = extracted  # how the experiment record knows what this is
         self.viewer.add_image(
             np.asarray(data),
             name=name,

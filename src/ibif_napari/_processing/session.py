@@ -2,6 +2,8 @@
 a `Stack` and results become layers again, and saving the pipeline with the workspace."""
 from __future__ import annotations
 
+import uuid
+
 import numpy as np
 
 from .base import Stack
@@ -82,10 +84,12 @@ def add_result_layers(viewer, layers, result, index):
     stack = result.stack
     steps = [{k: (_records_jsonable(v) if k == "records" else v) for k, v in s.items()} for s in result.steps]
     added = []
+    run = uuid.uuid4().hex[:12]  # the layers of one run are one entry of the experiment record
     for layer in layers:
         kept = [i for i, ix in enumerate(index) if isinstance(ix, slice)]
         meta = {k: v for k, v in dict(layer.metadata or {}).items() if k not in SOURCE_KEYS}
-        meta.update(ibif_axes=stack.axes, ibif_processed_from=layer.name, ibif_processing=steps)
+        meta.update(ibif_axes=stack.axes, ibif_processed_from=layer.name, ibif_processing=steps,
+                    ibif_processing_run=run)
         kwargs = dict(
             name=layer.name + SUFFIX, metadata=meta,
             scale=[layer.scale[i] for i in kept], translate=[layer.translate[i] for i in kept],

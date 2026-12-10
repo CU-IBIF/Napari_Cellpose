@@ -19,7 +19,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from . import _stardist, steps
+from . import _record, _stardist, steps
 from ._classic_widget import _crop_translate, _float_spin, _index_tag
 from ._process import Cancelled
 from ._region import add_region_layer, painted_mask, region_crop
@@ -329,6 +329,8 @@ class StarDistWidget(QWidget):
         worker = self._run_current(req) if self.scope.currentText() == SCOPE_CURRENT else self._run_all(req)
         worker.yielded.connect(self._on_progress)
         worker.errored.connect(lambda e: self.status.setText(f"StarDist failed: {e}"))
+        req["started"] = _record.follow(self.viewer, worker, "segment.stardist", req["params"],
+                                        {"image": req["layer"].name}, lambda: self._cancelling)
         worker.finished.connect(self._on_finished)
         self._worker = worker
         self.run_btn.setText("Cancel")
@@ -398,7 +400,8 @@ class StarDistWidget(QWidget):
             meta = {**(layer.metadata or {}), "ibif_axes": axes, "ibif_cellpose": True,
                     "ibif_segmentation": "stardist", "ibif_stardist": dict(req["params"]),
                     steps.RECORD_KEY: _stardist_step().record(req["params"], {"image": layer.name},
-                                                              region=bool(req["tag"]), ran_on=self.device or "this computer")}
+                                                              region=bool(req["tag"]), ran_on=self.device or "this computer",
+                                                              started=req.get("started"))}
             name = f"{layer.name} stardist {tag}".strip()
             self.viewer.add_labels(labels, name=name, scale=scale, translate=translate, metadata=meta)
             on = f" StarDist ran on {self.device}." if self.device else ""

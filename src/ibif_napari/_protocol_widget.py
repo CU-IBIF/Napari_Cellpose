@@ -1,0 +1,228 @@
+"""Protocol section: the experiment record of this session (every step, with its complete
+settings, what it read and what it made), exported as JSON or as a methods text."""
+from __future__ import annotations
+
+import json
+
+from qtpy.QtCore import QObject, Qt, QTimer, Signal
+from qtpy.QtGui import QPalette
+from qtpy.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QComboBox,
+    QFileDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from . import _record
+from .protocol.methods import SKIP, methods_text, used
+
+SHOW_ALL = "Everything"
+SHOW_RESULTS = "Steps that made results"
+SHOW_PROBLEMS = "Failed and cancelled"
+COLUMNS = ("#", "Time", "Step", "From", "Made", "Status")
+
+
+class _Relay(QObject):
+    """Brings the record's news (which may come from a worker thread) to the GUI thread."""
+    changed = Signal()
+
+
+class ProtocolWidget(QWidget):
+    def __init__(self, napari_viewer):
+        super().__init__()
+        self.viewer = napari_viewer
+        self.tracker = _record.track(napari_viewer)
+        self._shown = []  # the entries in the table, in its row order
+        layout = QVBoxLayout(self)
+        intro = QLabel(
+            "Everything done in this session is recorded here as it happens: each step with its "
+            "complete settings, the layers it read and made, and the software versions. The record "
+            "is saved with the workspace. Export it as JSON, or as a methods text for a paper."
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+
+        row = QHBoxLayout()
+        self.filter = QComboBox()
+        self.filter.addItems([SHOW_ALL, SHOW_RESULTS, SHOW_PROBLEMS])
+        self.filter.setToolTip("Steps that made results: the steps a methods text is written from "
+                               "(trial runs whose results were all removed are left out)")
+        self.filter.currentIndexChanged.connect(lambda _=0: self.refresh())
+        row.addWidget(self.filter)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search steps, layers, settings…")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(lambda _="": self.refresh())
+        row.addWidget(self.search, 1)
+        layout.addLayout(row)
+
+        split = QSplitter(Qt.Vertical)
+        self.table = QTableWidget(0, len(COLUMNS))
+        self.table.setHorizontalHeaderLabels(COLUMNS)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.itemSelectionChanged.connect(self._selected)
+        split.addWidget(self.table)
+        self.details = QPlainTextEdit()
+        self.details.setReadOnly(True)
+        self.details.setPlaceholderText("Choose a step to see everything recorded about it.")
+        split.addWidget(self.details)
+        split.setSizes([300, 160])
+        layout.addWidget(split, 1)
+
+        buttons = QHBoxLayout()
+        self.export_btn = QPushButton("Export record…")
+        self.export_btn.setToolTip("The whole record as JSON (format ibif-napari-record)")
+        self.export_btn.clicked.connect(lambda: self.export_record())
+        buttons.addWidget(self.export_btn)
+        self.methods_btn = QPushButton("Export methods…")
+        self.methods_btn.setToolTip("A methods paragraph with the settings and references, as Markdown or text")
+        self.methods_btn.clicked.connect(lambda: self.export_methods())
+        buttons.addWidget(self.methods_btn)
+        self.copy_btn = QPushButton("Copy methods text")
+        self.copy_btn.clicked.connect(lambda: self.copy_methods())
+        buttons.addWidget(self.copy_btn)
+        layout.addLayout(buttons)
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+
+        self._relay = _Relay()
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(50)
+        self._timer.timeout.connect(self.refresh)
+        self._relay.changed.connect(self._timer.start)
+        self._listen()
+        self.refresh()
+
+    @property
+    def record(self):
+        return self.tracker.record
+
+    def _listen(self):
+        """Listen to the record (again, if a workspace replaced it)."""
+        record = self.tracker.record
+        if self._news not in record._listeners:  # a replaced record keeps its listeners
+            record.listen(self._news)
+
+    def _news(self, entry=None):
+        self._relay.changed.emit()
+
+    # ---- the table ---------------------------------------------------------------------------
+
+    def entries(self):
+        """The entries the filter and search keep, in order."""
+        entries = self.record.entries
+        mode = self.filter.currentText()
+        if mode == SHOW_RESULTS:
+            keep = {e["id"] for e in used(entries)}
+            entries = [e for e in entries if e["id"] in keep]
+        elif mode == SHOW_PROBLEMS:
+            entries = [e for e in entries if e.get("status") != "finished"]
+        text = self.search.text().strip().lower()
+        if text:
+            entries = [e for e in entries if text in json.dumps(e, ensure_ascii=False).lower()]
+        return entries
+
+    def refresh(self):
+        self._listen()
+        selected = self._current_id()
+        self._shown = self.entries()
+        self.table.setRowCount(len(self._shown))
+        for r, e in enumerate(self._shown):
+            cells = (e["id"][1:], (e.get("time") or "").replace("T", " "), e.get("title") or e["step"],
+                     _layers(e.get("inputs")), ", ".join(o.get("name", "") for o in e.get("outputs") or []),
+                     e.get("status", ""))
+            for c, text in enumerate(cells):
+                item = QTableWidgetItem(str(text))
+                item.setToolTip(str(text))
+                if e["step"] in SKIP:  # bookkeeping: greyed
+                    item.setForeground(self.palette().color(QPalette.Disabled, QPalette.Text))
+                self.table.setItem(r, c, item)
+            if e.get("status") != "finished":
+                self.table.item(r, 5).setToolTip(e.get("message") or e.get("status"))
+        self.table.resizeColumnsToContents()
+        n = len(self.record)
+        self.status.setText(f"{n} entr{'y' if n == 1 else 'ies'} in the record"
+                            + (f", {len(self._shown)} shown." if len(self._shown) != n else "."))
+        if selected is not None:
+            self.select(selected)
+        elif not self.table.selectedItems():
+            self.details.clear()
+
+    def _current_id(self):
+        rows = self.table.selectionModel().selectedRows() if self.table.selectionModel() else []
+        if rows and rows[0].row() < len(self._shown):
+            return self._shown[rows[0].row()]["id"]
+        return None
+
+    def select(self, entry_id):
+        for r, e in enumerate(self._shown):
+            if e["id"] == entry_id:
+                self.table.selectRow(r)
+                return True
+        return False
+
+    def _selected(self):
+        entry_id = self._current_id()
+        entry = next((e for e in self._shown if e["id"] == entry_id), None)
+        self.details.setPlainText("" if entry is None else json.dumps(entry, indent=1, ensure_ascii=False))
+
+    # ---- exports -----------------------------------------------------------------------------
+
+    def export_record(self, path=None):
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(self, "Export the experiment record", "record.json",
+                                                  "Experiment record (*.json)")
+            if not path:
+                return None
+        self.tracker.close_edits()
+        self.record.save(path)
+        self.status.setText(f"Saved the record ({len(self.record)} entries) to {path}.")
+        return path
+
+    def methods(self):
+        self.tracker.close_edits()
+        return methods_text(self.record.entries)
+
+    def export_methods(self, path=None):
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(self, "Export a methods text", "methods.md",
+                                                  "Markdown (*.md);;Text (*.txt)")
+            if not path:
+                return None
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(self.methods())
+        self.status.setText(f"Saved the methods text to {path}.")
+        return path
+
+    def copy_methods(self):
+        QApplication.clipboard().setText(self.methods())
+        self.status.setText("The methods text is on the clipboard.")
+
+
+def _layers(inputs):
+    names = []
+    for value in (inputs or {}).values():
+        for item in value if isinstance(value, list) else [value]:
+            if isinstance(item, dict) and item.get("name"):
+                names.append(item["name"])
+            elif isinstance(item, str):
+                names.append(item)
+    return ", ".join(names)

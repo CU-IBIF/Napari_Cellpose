@@ -32,6 +32,7 @@ section.
 10. [Cytometry: gating, phenotypes and clustering](#10-cytometry-gating-phenotypes-and-clustering)
 11. [Filament tracing](#11-filament-tracing)
 12. [Saving your work](#12-saving-your-work)
+   - [12.1 The experiment record: the Protocol section](#121-the-experiment-record-the-protocol-section)
 13. [Using a GPU server or cluster](#13-using-a-gpu-server-or-cluster)
 14. [Good practice and reporting your analysis](#14-good-practice-and-reporting-your-analysis)
 15. [Can I trust the numbers? Verification and validation](#15-can-i-trust-the-numbers-verification-and-validation)
@@ -183,7 +184,7 @@ under the buttons.
 ![The IBIF napari panel and its section buttons](images/03_panel.png)
 
 *The panel. The buttons are, from left to right: Configuration, Processing, Segmentation,
-Secondary objects, Measurements, Cytometry, Filament tracing and Save workspace.*
+Secondary objects, Measurements, Cytometry, Protocol, Filament tracing and Save workspace.*
 
 Useful napari basics:
 
@@ -1565,6 +1566,52 @@ layer's metadata under `ibif_step`, and is saved with the workspace (for tables,
 `workspace.json`). Use it to fill in your methods section, or to check later how a layer
 was made. Layers made with earlier versions have no such record.
 
+### 12.1 The experiment record: the Protocol section
+
+Since version 0.44, IBIF napari keeps an **experiment record** of the whole session, like a
+lab notebook that writes itself. Every action that makes, changes or removes a layer or a
+table adds an entry, in order:
+
+- opening a file (with its size and modification date), Processing runs, *Extract current
+  time / position* and projections;
+- every Segmentation and Secondary objects run, with **all** its settings, the layers it
+  read and the layers it made, how long it took and where it ran (for Cellpose, also the
+  sha256 fingerprint of the model file);
+- Measurements; Cytometry objects, gates, phenotypes (with their rules), clusterings and
+  levels; filament tracing and painted regions;
+- painting or erasing labels by hand (one entry per editing session, with the number of
+  strokes and a fingerprint of the labels afterwards);
+- renaming and removing layers; saving and opening the workspace;
+- runs that **failed** or were **cancelled**, with the error.
+
+Nothing is ever rewritten or deleted: trial runs you removed stay in the record, marked by
+the removal that follows them. Each layer carries an id (`ibif_output` in its metadata) that
+does not change when you rename it, so the record always knows which layer was which. When
+the session starts, the record notes the versions of Python, IBIF napari, napari, Cellpose,
+StarDist and the other packages that can change the results.
+
+The **Protocol** section (the clipboard button) shows the record as a table: number, time,
+step, the layers it was made from, the layers it made, and whether it finished. Click an
+entry to see everything recorded about it. Above the table, choose **Steps that made
+results** to hide trial runs and bookkeeping, or **Failed and cancelled**, and type in the
+search box to find a layer, step or setting.
+
+- **Export record…** saves the whole record as JSON, to keep with your data or attach to
+  a paper's supplementary material.
+- **Export methods…** writes a methods paragraph (Markdown or text) from the steps that made
+  your results: the software versions, each step with its settings, the layer names as they
+  are now, and the references to cite. **Copy methods text** puts it on the clipboard.
+  Read it and edit it: it is a draft, not a finished methods section.
+
+The record is saved with the workspace (`record.json`) and comes back when the workspace is
+opened, continuing where it left off. Opening a workspace into a session that has its own
+layers (without replacing them) appends the workspace's record. A workspace saved before
+0.44 has no record; opening it notes that.
+
+Later versions will build on the record: a **protocol** is the series of steps that led to
+your results, reviewed and tested, then run on many datasets on this computer, a server or a
+cluster (see the [plan](https://github.com/CU-IBIF/Napari_Cellpose/blob/main/docs/protocols-and-batch-plan.md)).
+
 ---
 
 ## 13. Using a GPU server or cluster
@@ -1623,7 +1670,8 @@ and reproducible (Senft et al. 2023; Aaron & Chew 2021; Schmied et al. 2024):
   transforms). Say which layers were processed and which were measured.
 - Segmentation settings: mode (3D or 2D stitched), diameter, flow and cell-probability
   thresholds, minimum size, and any manual corrections. The labels layer's `ibif_step`
-  record (section 12) lists them all.
+  record (section 12) lists them all, and **Export methods…** in the Protocol section
+  (section 12.1) drafts a methods paragraph from them.
 - Secondary objects: method, channel, threshold method and factor, distances. For
   inclusions: what was found (spots, filaments, regions), the method (intensity +
   watershed, or Cellpose and its model), the split of touching inclusions and the inclusion

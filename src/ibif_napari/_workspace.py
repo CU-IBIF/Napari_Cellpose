@@ -292,7 +292,7 @@ def _open_source(path, selection=None, tiff_layout=None):
 # saves into workspace.json under "extensions" and restores itself on load. Modules are
 # imported on demand, so a workspace opens fully even if a section was never shown.
 _EXTENSION_MODULES = {"cytometry": "._cytometry", "processing": "._processing.session",
-                      "measurements": "._measure"}
+                      "measurements": "._measure", "record": "._record"}
 _extensions = {}  # name -> (save(viewer, folder) -> JSON-able or None, load(viewer, folder, data) -> notes)
 
 
@@ -317,15 +317,45 @@ def on_loaded(viewer, callback):
     _loaded.setdefault(viewer, []).append(callback)
 
 
+_loading = weakref.WeakKeyDictionary()  # viewer -> {"folder", "replace"} while a workspace opens
+
+
+def is_loading(viewer):
+    """True while a workspace is being opened into `viewer` (its layers are not new work)."""
+    return viewer in _loading
+
+
+def loading_replaces(viewer):
+    return bool(_loading.get(viewer, {}).get("replace", True))
+
+
+def loading_folder(viewer):
+    return _loading.get(viewer, {}).get("folder")
+
+
 def load_workspace(viewer, path, replace=True):
     """Open a workspace folder (or its workspace.json) into `viewer`. Returns notes on
     anything that could not be restored."""
+    path = Path(path)
+    folder = path.parent if path.name == "workspace.json" else path
+    try:
+        from . import _record
+
+        _record.track(viewer)
+    except Exception:  # the record is not needed to open a workspace
+        pass
+    _loading[viewer] = {"folder": str(folder), "replace": bool(replace)}
+    try:
+        return _load_workspace(viewer, folder, replace)
+    finally:
+        _loading.pop(viewer, None)
+
+
+def _load_workspace(viewer, folder, replace):
     from napari.layers import Layer
 
     from . import _measure
 
-    path = Path(path)
-    folder = path.parent if path.name == "workspace.json" else path
     state = json.loads((folder / "workspace.json").read_text())
     if state.get("format") != FORMAT:
         raise ValueError(f"{folder} is not an IBIF napari workspace")

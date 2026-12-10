@@ -9,7 +9,7 @@ from ibif_napari import _cellpose, _workspace  # noqa: E402
 from ibif_napari._panel import ICONS, SECTIONS, IbifPanel  # noqa: E402
 
 ORDER = ["Configuration", "Processing", "Segmentation", "Secondary objects", "Measurements", "Cytometry",
-         "Filament tracing", "Save workspace"]
+         "Protocol", "Filament tracing", "Save workspace"]
 
 
 @pytest.fixture
@@ -53,6 +53,10 @@ def test_opens_on_configuration_and_switches(panel):
     from ibif_napari._cytometry_widget import CytometryWidget
 
     assert isinstance(panel.show_section("cytometry"), CytometryWidget)
+    from ibif_napari._protocol_widget import ProtocolWidget
+
+    protocol = panel.show_section("protocol")
+    assert isinstance(protocol, ProtocolWidget) and protocol.record is panel.pages["protocol"].tracker.record
 
 
 def test_loading_a_workspace_goes_back_to_configuration(panel, tmp_path):
@@ -77,4 +81,4 @@ def test_manifest_lists_the_panel_and_sections():
     names = [w["display_name"] for w in manifest["contributions"]["widgets"]]
     assert names == ["IBIF napari", "Configuration", "Processing", "Segmentation (Cellpose)",
                      "Segmentation (threshold + watershed)", "Segmentation (StarDist)", "Secondary objects",
-                     "Measurements", "Cytometry", "Filament tracing", "Save workspace"]
+                     "Measurements", "Cytometry", "Protocol", "Filament tracing", "Save workspace"]

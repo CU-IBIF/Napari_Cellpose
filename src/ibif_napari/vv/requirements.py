@@ -595,6 +595,20 @@ REQUIREMENTS = [
         "Save workspace section: Save workspace / Open workspace", "Test on cells_3d.",
         ["arrays identical", "scale and translate identical", "measurement tables identical"],
         kind="verification", needs=["napari"], scenes=["cells_3d"]),
+    Requirement(
+        "VV-PROT-06", "Saving", "The experiment record is complete",
+        "Every action that makes, changes or removes a layer or a table shall add one entry to the "
+        "experiment record, with every setting needed to repeat it and its inputs linked to the "
+        "layers they were, and the record shall reopen unchanged from a saved workspace.",
+        "Protocol section: the experiment record; Save workspace / Open workspace",
+        "Test on cells_3d: threshold + watershed, expand, NOT, Measurements, a manual edit, a rename, a "
+        "removal and a failed run, done as the panels do them; each step is then run again from its "
+        "entry alone.",
+        ["one entry per action, in order, each finished or failed as it was",
+         "every step's entry holds all its settings and links each input to a layer by id",
+         "each step run again from its entry gives its layer bit for bit",
+         "the record reopens from the workspace with the same entries"],
+        kind="verification", needs=["napari"], scenes=["cells_3d"]),
     # ---- spatial hierarchy -----------------------------------------------------------------
     Requirement(
         "VV-SPA-01", "Spatial hierarchy", "Neighbourhoods are drawn around every object and overlap",
