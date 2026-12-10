@@ -533,8 +533,8 @@ itself would quietly use its default model instead). To use Cellpose 3 models:
   (`cyto3`, `nuclei`, `cyto2`, `cyto`, and Cellpose 3 custom models). **This computer** gives
   your usual Cellpose 4 models again: switch between them under **Run on** in one session.
   Secondary objects (spots by Cellpose) and Processing use whichever is chosen. It runs only
-  for this computer (127.0.0.1, with a one-off password) and stops on **Disconnect** or when
-  napari quits. You can also simply start `ibif-napari` from that environment instead. Their weights
+  for this computer (127.0.0.1, with a one-off password) and stops on **Disconnect** (**Connect** starts it
+  again) or when napari quits. You can also simply start `ibif-napari` from that environment instead. Their weights
   are fetched by `ibif-napari --download-models` from either environment (both use
   `~/.cellpose/models`), and, if any are missing, in the background when IBIF napari starts
   with Cellpose 3; otherwise each downloads the first time it is chosen. Both environments

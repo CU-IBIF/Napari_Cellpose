@@ -365,9 +365,9 @@ class CellposeWidget(QWidget):
         self._refresh_servers()
         self._set_run_on(self.run_on.currentText())
 
-    def _set_run_on(self, name):
+    def _set_run_on(self, name, start=True):
         if name in getattr(self, "_envs", {}):
-            return self._set_run_on_environment(name)
+            return self._set_run_on_environment(name, start)
         self.connect_btn.setToolTip("Start (or end) a GPU job on the cluster")
         self.connect_btn.setVisible(name in self._clusters)
         self.batch_btn.setVisible(name in self._clusters)
@@ -407,9 +407,10 @@ class CellposeWidget(QWidget):
         self.run_btn.setEnabled(True)
         self.preload_model()
 
-    def _set_run_on_environment(self, name):
+    def _set_run_on_environment(self, name, start=True):
         """Another environment on this computer: its Cellpose starts when it is chosen (no
-        queue, no cost) and stops on Disconnect or when napari quits."""
+        queue, no cost) and stops on Disconnect or when napari quits. ``start=False`` (after
+        Disconnect) leaves it stopped until Connect or it is chosen again."""
         self.connect_btn.setVisible(True)
         self.connect_btn.setToolTip("Stop (or start again) Cellpose in this environment")
         self.batch_btn.setVisible(False)
@@ -427,7 +428,7 @@ class CellposeWidget(QWidget):
         self.run_btn.setEnabled(False)
         if self._connecting == name:
             self.connect_btn.setText("Cancel")
-        elif self._connecting is None:
+        elif self._connecting is None and start:
             self.connect_cluster(name)  # start it now
         else:
             self.connect_btn.setText("Connect")
@@ -508,11 +509,11 @@ class CellposeWidget(QWidget):
             return
         threading.Thread(target=session.stop, daemon=True).start()  # scancel over SSH
         if self.run_on.currentText() == name:
-            self._set_run_on(name)
+            self._set_run_on(name, start=False)  # stays stopped
             from ._environments import EnvironmentSession
 
-            self.status.setText(f"Stopped Cellpose in {session.profile.name}; choose it again under Run on "
-                                f"to start it." if isinstance(session, EnvironmentSession) else
+            self.status.setText(f"Stopped Cellpose in {session.profile.name}; click Connect to start it "
+                                f"again." if isinstance(session, EnvironmentSession) else
                                 f"Disconnected: the job on {session.profile.name} was ended.")
 
     # ---- batch jobs (whole series on a cluster) ---------------------------------------

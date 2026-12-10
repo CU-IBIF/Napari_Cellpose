@@ -138,6 +138,9 @@ def test_tab_lists_starts_uses_and_stops_an_environment(tab, qtbot):
     assert names == ["This computer", "Cellpose 3 (environment)"]
     w.run_on.setCurrentText("Cellpose 3 (environment)")  # starts it: no Connect needed
     qtbot.waitUntil(lambda: "Cellpose 3 (environment)" in w._sessions, timeout=60000)
+    # The start-up worker's finished signal follows its result: wait for it, or it can reach
+    # this tab's widgets after they are deleted (in a later test).
+    qtbot.waitUntil(lambda: w._connect_worker is None, timeout=20000)
     qtbot.waitUntil(lambda: "Model 'fake' ready" in w.status.text() or "ready" in w.status.text(), timeout=30000)
     assert w.run_btn.isEnabled() and w.connect_btn.text() == "Disconnect" and not w.gpu.isEnabled()
     assert [w.model.itemText(i) for i in range(w.model.count())] == ["fake"]  # the environment's models
@@ -152,6 +155,12 @@ def test_tab_lists_starts_uses_and_stops_an_environment(tab, qtbot):
     w.toggle_cluster()  # Disconnect
     assert "Cellpose 3 (environment)" not in w._sessions and "Stopped Cellpose in Cellpose 3" in w.status.text()
     qtbot.waitUntil(lambda: session._proc is None, timeout=20000)
+    # Disconnect leaves it stopped (it does not start again by itself) until Connect
+    assert w._connecting is None and w.connect_btn.text() == "Connect" and not w.run_btn.isEnabled()
+    w.toggle_cluster()  # Connect
+    qtbot.waitUntil(lambda: "Cellpose 3 (environment)" in w._sessions, timeout=60000)
+    qtbot.waitUntil(lambda: w._connect_worker is None, timeout=20000)
+    assert w.connect_btn.text() == "Disconnect"
 
 
 def test_dialog_checks_and_adds_an_environment(qtbot, tmp_path):
