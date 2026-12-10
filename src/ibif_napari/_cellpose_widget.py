@@ -643,11 +643,18 @@ class CellposeWidget(QWidget):
         @thread_worker
         def load():
             nonlocal name
+            if not getattr(process, "local", True):
+                # Another computer or environment, maybe another Cellpose version: show its
+                # models first, and load one it has (a name from here may not exist there,
+                # e.g. cpsam_v2 in Cellpose 3).
+                info = process.status()
+                models = info.get("models") or []
+                if models and name not in models:
+                    default = info.get("default")
+                    name = default if default in models else models[0]
+                yield ("models", models, name)
             if not name:
-                # No Cellpose here, so no model list yet: use the server's first model.
-                name = (process.status().get("models") or [None])[0]
-                if not name:
-                    return
+                return
             if getattr(process, "local", True):
                 yield from _cellpose.ensure_weights(name)
             try:
@@ -663,9 +670,12 @@ class CellposeWidget(QWidget):
                 self._set_models(info.get("models") or [])
                 session = self._sessions.get(self.run_on.currentText())
                 if session is not None and session.profile.idle_minutes is None:  # another environment
+                    cpu = info.get("device") == "CPU" and self._local_gpu()
                     self.status.setText(
                         f"Cellpose {info.get('cellpose')} in {session.profile.name}: {info.get('device')}. "
-                        f"Model '{name}' ready. It stops on Disconnect or when napari quits.")
+                        f"Model '{name}' ready. It stops on Disconnect or when napari quits."
+                        + (" It runs on the CPU: that environment's PyTorch cannot use this computer's "
+                           "GPU; install the CUDA build of PyTorch there (user guide, 7.1)." if cpu else ""))
                     return
                 if session is not None:
                     self.status.setText(
@@ -688,7 +698,21 @@ class CellposeWidget(QWidget):
         self._preload_worker = worker
         worker.start()
 
+    def _local_gpu(self):
+        """Whether this computer's own Cellpose can use a GPU."""
+        if not hasattr(self, "_gpu_here"):
+            self._gpu_here = self._local_available and _cellpose.gpu_available()
+        return self._gpu_here
+
     def _show_preload_status(self, message):
+        if isinstance(message, tuple):  # ("models", the server's models, the one being loaded)
+            _, models, name = message
+            self._set_models(models)
+            if name:
+                self.model.blockSignals(True)
+                self.model.setCurrentText(name)
+                self.model.blockSignals(False)
+            return
         if message and self._worker is None:  # a run reports its own progress
             self.status.setText(message)
 

@@ -58,6 +58,38 @@ def test_2d_image(fake):
     assert kw["z_axis"] is None and kw["do_3D"] is False and kw["anisotropy"] is None
 
 
+class FakeSize:
+    """Cellpose 3's size model: 2D images only (a Z stack made it fail, issue in 0.48.3)."""
+    diam_mean = 30.0
+
+    def __init__(self):
+        self.planes = []
+
+    def eval(self, x, channels=None, channel_axis=None, **kwargs):
+        plane = x if channel_axis is None else np.moveaxis(x, channel_axis, 0)[0]
+        assert plane.ndim == 2, "Cellpose 3's size model was given more than one plane"
+        self.planes.append(float(plane.mean()))
+        return np.array([10.0 + plane.mean()]), None
+
+
+@pytest.mark.parametrize("do_3D", [False, True])
+@pytest.mark.parametrize("with_nuclei", [False, True])
+def test_cellpose3_estimates_the_diameter_of_a_z_stack_on_planes(monkeypatch, do_3D, with_nuclei):
+    model = FakeModel()
+    model.sz = FakeSize()
+    monkeypatch.setattr(_cellpose, "cellpose_major", lambda: 3)
+    monkeypatch.setattr(_cellpose, "get_model", lambda name, gpu: model)
+    img = np.stack([np.full((8, 8), v, float) for v in (0, 1, 5, 2, 4, 0)])  # brightest: 5, 4, 2
+    _cellpose.segment(img, img.copy() if with_nuclei else None, do_3D=do_3D, stitch_threshold=0.3)
+    assert sorted(model.sz.planes) == [2.0, 4.0, 5.0]  # one 2D plane at a time
+    _, kw = model.calls[0]
+    assert kw["diameter"] == 14.0  # the median of the planes' estimates
+    # a diameter given is used as is; a 2D image is left to Cellpose 3's own estimate
+    _cellpose.segment(img, do_3D=do_3D, diameter=25)
+    _cellpose.segment(img[2])
+    assert model.calls[1][1]["diameter"] == 25 and model.calls[2][1]["diameter"] == 0
+
+
 def test_bad_shapes(fake):
     with pytest.raises(ValueError):
         _cellpose.segment(np.zeros((2, 2, 2, 2)))

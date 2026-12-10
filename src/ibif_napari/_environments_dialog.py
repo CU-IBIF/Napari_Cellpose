@@ -123,8 +123,14 @@ class EnvironmentsDialog(QDialog):
         self.environments.append(E.Environment(name, str(python)))
         E.save_environments(self.environments, self.path)
         self._show()
-        self.status.setText(f"Added {name}: Cellpose {info['cellpose']}, IBIF napari {info['ibif_napari']}. "
-                            f"Choose “{name}{E.SUFFIX}” under Run on.")
+        gpu = {True: "GPU", False: "CPU only"}.get(info.get("gpu"), "GPU unknown")
+        message = (f"Added {name}: Cellpose {info['cellpose']}, IBIF napari {info['ibif_napari']}, {gpu}. "
+                   f"Choose “{name}{E.SUFFIX}” under Run on.")
+        if info.get("gpu") is False and _gpu_here():
+            message += (" Its PyTorch cannot use this computer's GPU: in that environment run "
+                        "pip uninstall -y torch, then install the CUDA build of PyTorch "
+                        "(pytorch.org/get-started/locally; user guide, 7.1).")
+        self.status.setText(message)
         return info
 
     def remove_selected(self):
@@ -134,6 +140,13 @@ class EnvironmentsDialog(QDialog):
             E.save_environments(self.environments, self.path)
             self._show()
             self.status.setText(f"Removed {removed.name}.")
+
+
+def _gpu_here():
+    """Whether this environment's PyTorch can use a GPU (so another one without it lacks it)."""
+    from . import _cellpose
+
+    return _cellpose.cellpose_major() is not None and _cellpose.gpu_available()
 
 
 __all__ = ["EnvironmentsDialog", "conda_environments"]

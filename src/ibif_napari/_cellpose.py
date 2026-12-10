@@ -246,6 +246,21 @@ def get_model(name, gpu=False):
         return _models[key]
 
 
+def _cellpose3_diameter(m, x, channels, channel_axis, planes=3):
+    """Cellpose 3's automatic diameter for a Z stack: its size model run on the brightest
+    `planes` single planes (it takes 2D images only), and the median of those."""
+    signal = x[:, 0] if channel_axis == 1 else x  # the channel segmented
+    order = np.argsort([-float(np.mean(p)) for p in signal])[:planes]
+    estimates = []
+    for z in sorted(order):
+        diam, _ = m.sz.eval(np.asarray(x[z]), channels=channels,
+                            channel_axis=0 if channel_axis == 1 else None)
+        diam = float(np.ravel(diam)[0])
+        if np.isfinite(diam) and diam > 0:
+            estimates.append(diam)
+    return float(np.median(estimates)) if estimates else float(getattr(m.sz, "diam_mean", 30.0))
+
+
 def segment(
     image,
     nuclei=None,
@@ -296,8 +311,14 @@ def segment(
         # Cellpose 3 picks channels by 1-based index; 0 means grayscale / none.
         kwargs["channels"] = [1, 2] if nuclei is not None else [0, 0]
         if kwargs["diameter"] is None:
-            # The Cellpose wrapper (it has a size model) estimates the diameter when given 0.
-            kwargs["diameter"] = 0 if hasattr(m, "sz") else 30.0
+            if not hasattr(m, "sz"):  # no size model (e.g. a custom model): its training size
+                kwargs["diameter"] = float(getattr(m, "diam_mean", 30.0) or 30.0)
+            elif is_3d:
+                # Cellpose 3's size model takes 2D images only: on a Z stack it fails (per
+                # plane) or is skipped for 30 px (true 3D). Estimate it on 2D planes instead.
+                kwargs["diameter"] = _cellpose3_diameter(m, x, kwargs["channels"], channel_axis)
+            else:
+                kwargs["diameter"] = 0  # the Cellpose wrapper estimates it when given 0
     if kwargs["do_3D"]:
         kwargs["stitch_threshold"] = 0.0
     masks = m.eval(x, **kwargs)[0]

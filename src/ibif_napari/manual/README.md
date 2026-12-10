@@ -521,22 +521,38 @@ itself would quietly use its default model instead). To use Cellpose 3 models:
   ```bash
   conda create -n ibif-napari-cp3 python=3.11 -y
   conda activate ibif-napari-cp3
+  ```
+
+  With an NVIDIA GPU, first install the CUDA build of PyTorch in it, as for your usual
+  environment (the command for your system from
+  [pytorch.org/get-started/locally](https://pytorch.org/get-started/locally/), e.g.
+  `pip install torch --index-url https://download.pytorch.org/whl/cu126`); otherwise `pip`
+  installs a PyTorch that runs Cellpose 3 on the CPU only. Then:
+
+  ```bash
   pip install "git+https://github.com/CU-IBIF/Napari_Cellpose"
   pip install "cellpose>=3,<4"
   ibif-napari --download-models
+  python -c "import torch; print(torch.cuda.is_available())"
   ```
+
+  The last line should print `True` on a computer with an NVIDIA GPU. If it prints `False`,
+  run `pip uninstall -y torch` in that environment and install the CUDA build as above.
 
   Then, in your usual IBIF napari, add it once under **Segmentation → Cellpose → Environments…**:
   give it a name (e.g. *Cellpose 3*) and choose the environment's folder (your conda
   environments are listed; or **Browse…** to it), and click **Check and add**, which checks
-  that IBIF napari and Cellpose are installed there. It is then listed under **Run on** as
+  that IBIF napari and Cellpose are installed there and whether its PyTorch can use the GPU.
+  It is then listed under **Run on** as
   *Cellpose 3 (environment)*: choosing it starts that environment's Cellpose on this computer
-  (a few seconds; nothing to start by hand), and the **Model** list shows its models
-  (`cyto3`, `nuclei`, `cyto2`, `cyto`, and Cellpose 3 custom models). **This computer** gives
+  (a few seconds; nothing to start by hand), and the **Model** list changes to its models
+  (`cyto3`, `nuclei`, `cyto2`, `cyto`, and Cellpose 3 custom models), with `cyto3` loaded. **This computer** gives
   your usual Cellpose 4 models again: switch between them under **Run on** in one session.
   Secondary objects (spots by Cellpose) and Processing use whichever is chosen. It runs only
   for this computer (127.0.0.1, with a one-off password) and stops on **Disconnect** (**Connect** starts it
-  again) or when napari quits. You can also simply start `ibif-napari` from that environment instead. Their weights
+  again) or when napari quits. When you update IBIF napari, update it in that environment too: its
+  Cellpose runs with that environment's own copy. You can also simply start `ibif-napari` from
+  that environment instead. Their weights
   are fetched by `ibif-napari --download-models` from either environment (both use
   `~/.cellpose/models`), and, if any are missing, in the background when IBIF napari starts
   with Cellpose 3; otherwise each downloads the first time it is chosen. Both environments
@@ -2067,6 +2083,9 @@ datasets to check by eye. The whole procedure, with a sign-off form, is in
 | StarDist fails on Windows with *WinError 1314: A required privilege is not held by the client* | Fixed in 0.38.3: update IBIF napari. (StarDist's downloader links the model folder, which Windows allows only with administrator rights or Developer Mode; the model is used from its unpacked folder instead.) With an older version, choose the folder `…\.keras\models\StarDist2D\2D_versatile_fluo\2D_versatile_fluo_extracted` with **Browse…**. |
 | Saving a workspace on another drive than the data fails on Windows (*path is on mount 'C:', start on mount 'D:'*) | Fixed in 0.39.1: update. With an older version, save the workspace on the same drive as the microscope files, or tick **Include copies of the images**. |
 | *'cyto3' is a Cellpose 3 model; this computer has Cellpose 4* (or the other way round) | One environment holds one Cellpose version. Add an environment with Cellpose 3 under **Environments…** and choose it under **Run on**, or use a server that has it ([section 7.1](#71-what-cellpose-is)). |
+| Under an environment, **Model** still lists Cellpose 4's models | Fixed in 0.48.5: update IBIF napari in both environments, then choose the environment under **Run on** again. |
+| An environment says *runs on the CPU* (or **Check and add** says *CPU only*) | That environment's PyTorch was installed from PyPI without GPU support. In it, run `pip uninstall -y torch`, then install the CUDA build from [pytorch.org](https://pytorch.org/get-started/locally/); check with `python -c "import torch; print(torch.cuda.is_available())"`. Then **Disconnect** and **Connect** it. |
+| Cellpose 3 on a Z stack fails with *The truth value of an array with more than one element is ambiguous* | Fixed in 0.48.5 (automatic diameter for Cellpose 3 on Z stacks): update IBIF napari in the Cellpose 3 environment. Until then, set **Diameter (px)**. |
 | An environment does not start (*stopped while starting*) | The message ends with what its server printed. Check that IBIF napari is up to date in that environment too (`pip install --upgrade …` there), and that its Cellpose imports (`python -c "import cellpose"` in it). |
 | A renamed layer is missing from Measurements (or cannot be measured) | Fixed in 0.38.4: update. With an older version, measure before renaming, or reopen the section. |
 | StarDist says *ready on CPU* although the computer has a GPU | On Windows TensorFlow cannot use the GPU (use WSL2); on Linux install `tensorflow[and-cuda]` ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). |
