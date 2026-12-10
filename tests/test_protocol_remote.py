@@ -158,6 +158,35 @@ def wait_done(client, record, timeout=180):
     raise TimeoutError(seen)
 
 
+def test_status_while_a_batch_runs_and_after_it_stopped(tmp_path):
+    """Status from the progress files and whether the job is still there (no timing involved)."""
+    import subprocess
+
+    from ibif_napari._cluster import LocalShell
+
+    profile = local_profile(tmp_path, "none")
+    client = C.ProtocolBatchClient(profile, ssh=LocalShell(profile))
+    folder = tmp_path / "work" / "pbatch-x"
+    (folder / "progress").mkdir(parents=True)
+    job = subprocess.Popen(["sleep", "60"])
+    try:
+        record = C.ProtocolBatchRecord(id="x", cluster=profile.name, remote_dir=str(folder), job_id=f"pid:{job.pid}",
+                                       name="p", count=3, submitted="2026-12-10T10:00:00", datasets=["a", "b", "c"],
+                                       scheduler="none")
+        st = client.status(record)
+        assert st["state"] == "running" and st["done"] == 0
+        C._write_json(folder / "progress" / "00000.json", {"dataset": "a", "state": "finished", "message": "done"})
+        C._write_json(folder / "progress" / "00001.json", {"dataset": "b", "state": "running", "message": "s2 Expand"})
+        st = client.status(record)
+        assert (st["state"], st["done"], st["message"]) == ("running", 1, "b: s2 Expand")
+        assert st["datasets"] == {"a": "finished", "b": "running", "c": "waiting"}
+    finally:
+        job.kill()
+        job.wait()
+    st = client.status(record)  # the job ended with b and c unfinished
+    assert st["state"] == "stopped" and st["done"] == 1 and "resubmit" in st["message"]
+
+
 @pytest.mark.parametrize("scheduler", ["slurm", "none"])
 def test_a_batch_on_the_cluster_equals_one_here(tmp_path, data, scheduler, standin):
     from ibif_napari._cluster import LocalShell
@@ -183,7 +212,8 @@ def test_a_batch_on_the_cluster_equals_one_here(tmp_path, data, scheduler, stand
     else:
         assert record.job_id.startswith("pid:") and "SBATCH" not in script
     st, seen = wait_done(client, record)
-    assert st["state"] == "done" and st["done"] == 3 and "running" in seen
+    assert st["state"] == "done" and st["done"] == 3
+    assert set(seen) <= {"queued", "running", "done"}  # a fast machine may finish before the first look
     assert set(st["datasets"].values()) == {"finished"}
     summary, progress = drive(client.fetch(record, records_path=records))
     assert summary["status"] == "finished" and progress[-1] == (progress[-1][1], progress[-1][1])
