@@ -130,8 +130,14 @@ Use a fresh conda environment (Python 3.10–3.12).
 conda create -n ibif-napari python=3.11 -y
 conda activate ibif-napari
 pip install "git+https://github.com/CU-IBIF/Napari_Cellpose"
-ibif-napari --download-models     # fetch the Cellpose weights once (about 1.2 GB)
+ibif-napari --download-models     # fetch the models once (Cellpose about 1.2 GB, Cellpose 3's 100 MB)
 ```
+
+`--download-models` fetches the installed Cellpose's default model, and also Cellpose 3's models
+(`cyto3`, `nuclei`, `cyto2`, `cyto`, about 100 MB): Cellpose 4 cannot run them, but every
+Cellpose version keeps its models in one folder (`~/.cellpose/models`), so an environment with
+Cellpose 3 on the same computer finds them ready, also offline ([section 7.1](#71-what-cellpose-is)).
+Add `--no-cellpose3` to leave them out.
 
 For the optional **StarDist** tab, also run `pip install "ibif-napari[stardist]"` before
 `ibif-napari --download-models`, which then fetches StarDist's default model too
@@ -165,6 +171,7 @@ Keep the terminal window open: Cellpose prints its progress and any errors there
 
 ```bash
 pip install --upgrade "git+https://github.com/CU-IBIF/Napari_Cellpose"
+ibif-napari --download-models     # models a new version uses; those already there are skipped
 ```
 
 ---
@@ -518,7 +525,10 @@ itself would quietly use its default model instead). To use Cellpose 3 models:
   ```
 
   Start `ibif-napari` from this environment when you want `cyto3`, `nuclei`, `cyto2` or
-  `cyto` (and your Cellpose 3 custom models); the Model list then shows them. Both environments
+  `cyto` (and your Cellpose 3 custom models); the Model list then shows them. Their weights
+  are fetched by `ibif-napari --download-models` from either environment (both use
+  `~/.cellpose/models`), and, if any are missing, in the background when IBIF napari starts
+  with Cellpose 3; otherwise each downloads the first time it is chosen. Both environments
   open the same files and workspaces, so you can segment in one and continue in the other.
 - **A facility server or cluster with the other version.** **Run on** lists the models of the
   computer Cellpose runs on: with Cellpose 4 on your computer and a server running Cellpose 3

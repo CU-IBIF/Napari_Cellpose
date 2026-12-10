@@ -134,32 +134,81 @@ def ensure_weights(name):
     try:
         if dst.exists():
             return
-        dst.parent.mkdir(parents=True, exist_ok=True)
         url = getattr(models, "_MODEL_URL", _CP4_URL) + name
-        yield f"Connecting to {url}…"
-        tmp = dst.with_name(dst.name + ".part")
-        try:
-            with urlopen(url, timeout=DOWNLOAD_TIMEOUT_S) as response, open(tmp, "wb") as f:
-                total = int(response.headers.get("Content-Length") or 0)
-                done, last = 0, 0.0
-                while chunk := response.read(1 << 20):
-                    f.write(chunk)
-                    done += len(chunk)
-                    if time.monotonic() - last > 0.5:
-                        last = time.monotonic()
-                        size = f" of {total / 1e6:.0f} MB" if total else " MB"
-                        yield f"Downloading Cellpose model '{name}': {done / 1e6:.0f}{size}"
-            os.replace(tmp, dst)
-        except BaseException as e:
-            tmp.unlink(missing_ok=True)
-            if isinstance(e, Exception):
-                raise RuntimeError(
-                    f"could not download Cellpose model '{name}' from {url} ({e}). "
-                    f"Check the internet connection/proxy, or copy the file to {dst}."
-                ) from e
-            raise
+        yield from _download(url, dst, name)
     finally:
         _download_lock.release()
+
+
+def _download(url, dst, name):
+    """Download `url` to `dst` (through a temporary file, so a broken download leaves
+    nothing behind), yielding progress messages; a stalled connection raises after
+    DOWNLOAD_TIMEOUT_S."""
+    dst = Path(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    yield f"Connecting to {url}…"
+    tmp = dst.with_name(dst.name + ".part")
+    try:
+        with urlopen(url, timeout=DOWNLOAD_TIMEOUT_S) as response, open(tmp, "wb") as f:
+            total = int(response.headers.get("Content-Length") or 0)
+            done, last = 0, 0.0
+            while chunk := response.read(1 << 20):
+                f.write(chunk)
+                done += len(chunk)
+                if time.monotonic() - last > 0.5:
+                    last = time.monotonic()
+                    size = f" of {total / 1e6:.0f} MB" if total else " MB"
+                    yield f"Downloading Cellpose model '{name}': {done / 1e6:.0f}{size}"
+        os.replace(tmp, dst)
+    except BaseException as e:
+        tmp.unlink(missing_ok=True)
+        if isinstance(e, Exception):
+            raise RuntimeError(
+                f"could not download Cellpose model '{name}' from {url} ({e}). "
+                f"Check the internet connection/proxy, or copy the file to {dst}."
+            ) from e
+        raise
+
+
+# ---- Cellpose 3's models, wherever they will be used --------------------------------------
+
+# Cellpose 3 downloads each model (network and size model) from here, by these file names,
+# into the same folder as Cellpose 4 (~/.cellpose/models, or CELLPOSE_LOCAL_MODELS_PATH).
+CP3_URL = "https://www.cellpose.org/models/"
+CP3_FILES = {
+    "cyto3": ("cyto3", "size_cyto3.npy"),
+    "nuclei": ("nucleitorch_0", "size_nucleitorch_0.npy"),
+    "cyto2": ("cyto2torch_0", "size_cyto2torch_0.npy"),
+    "cyto": ("cytotorch_0", "size_cytotorch_0.npy"),
+}
+
+
+def models_dir():
+    """Where Cellpose (3 and 4 alike) keeps its models."""
+    env = os.environ.get("CELLPOSE_LOCAL_MODELS_PATH")
+    return Path(env) if env else Path.home() / ".cellpose" / "models"
+
+
+def cellpose3_missing(names=None):
+    """The Cellpose 3 models (of `names`, by default all four) not yet downloaded."""
+    folder = models_dir()
+    return [n for n in (names or CP3_FILES) if not all((folder / f).exists() for f in CP3_FILES[n])]
+
+
+def download_cellpose3(names=None):
+    """Generator: download Cellpose 3's models (cyto3, nuclei, cyto2, cyto; about 100 MB) into
+    Cellpose's model folder, yielding progress messages. They do not need Cellpose 3 here:
+    an environment with Cellpose 3 on this computer then finds them, also offline (Cellpose 4
+    cannot run them). Models already there are skipped; returns the names downloaded."""
+    folder = models_dir()
+    done = []
+    for name in cellpose3_missing(names):
+        for basename in CP3_FILES[name]:
+            dst = folder / basename
+            if not dst.exists():
+                yield from _download(CP3_URL + basename, dst, name)
+        done.append(name)
+    return done
 
 
 def load_model(name, gpu=False):

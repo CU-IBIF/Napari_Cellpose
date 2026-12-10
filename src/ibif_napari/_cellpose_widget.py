@@ -280,6 +280,25 @@ class CellposeWidget(QWidget):
             if preload:
                 self.model.setEditText(preload)
             self.preload_model()
+            self.fetch_cellpose3_models()
+
+    def fetch_cellpose3_models(self):
+        """With Cellpose 3 installed: download its models that are not on this computer yet
+        (cyto3, nuclei, cyto2, cyto), in the background, so each is ready the first time it is
+        chosen (also offline). Off with --no-preload."""
+        if (_cellpose.cellpose_major() or 0) != 3 or not _cellpose.cellpose3_missing():
+            return None
+
+        @thread_worker
+        def fetch():
+            return (yield from _cellpose.download_cellpose3())
+
+        worker = fetch()
+        worker.errored.connect(lambda e: logging.getLogger(__name__).warning(
+            "Cellpose 3's models could not be downloaded now (%s); each downloads when first used.", e))
+        self._cp3_worker = worker
+        worker.start()
+        return worker
 
     # ---- where Cellpose runs ----------------------------------------------------------
 
