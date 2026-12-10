@@ -9,6 +9,7 @@ from qtpy.QtGui import QPalette
 from qtpy.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
@@ -98,6 +99,18 @@ class ProtocolWidget(QWidget):
         self.copy_btn.clicked.connect(lambda: self.copy_methods())
         buttons.addWidget(self.copy_btn)
         layout.addLayout(buttons)
+        make = QHBoxLayout()
+        self.make_btn = QPushButton("Make protocol from selected layers…")
+        self.make_btn.setToolTip(
+            "Select the results to repeat in the layer list (e.g. the cells, the measured objects), then "
+            "save the shortest protocol that makes them again from the files, for ibif-napari-run")
+        self.make_btn.clicked.connect(lambda: self.make_protocol_file())
+        make.addWidget(self.make_btn, 1)
+        self.with_tables = QCheckBox("with their measurements")
+        self.with_tables.setChecked(True)
+        self.with_tables.setToolTip("Also repeat the Measurements tables of the selected layers")
+        make.addWidget(self.with_tables)
+        layout.addLayout(make)
         self.status = QLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
@@ -211,6 +224,49 @@ class ProtocolWidget(QWidget):
             f.write(self.methods())
         self.status.setText(f"Saved the methods text to {path}.")
         return path
+
+    def targets(self, layers=None):
+        """Output ids of the selected layers (and their measurement tables)."""
+        layers = list(self.viewer.layers.selection) if layers is None else list(layers)
+        ids = [_record.layer_id(layer) for layer in layers if _record.layer_id(layer)]
+        if self.with_tables.isChecked():
+            from . import _measure
+
+            tables = _measure.tables_of(self.viewer)
+            ids += [f"table:{layer.name}" for layer in layers if layer.name in tables]
+        return ids
+
+    def make_protocol(self, layers=None, name=""):
+        from .protocol.make import make_protocol
+
+        self.tracker.close_edits()
+        return make_protocol(self.record.entries, self.targets(layers), name=name)
+
+    def make_protocol_file(self, path=None, layers=None):
+        """Make a protocol from the selected layers and save it; returns the Protocol."""
+        try:
+            protocol = self.make_protocol(layers)
+        except ValueError as e:
+            self.status.setText(f"No protocol: {e}")
+            return None
+        from .protocol.format import SUFFIX
+
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(self, "Save the protocol", f"protocol{SUFFIX}",
+                                                  f"IBIF napari protocol (*{SUFFIX})")
+            if not path:
+                return None
+        if not str(path).endswith(SUFFIX):
+            path = str(path).removesuffix(".json") + SUFFIX
+        from pathlib import Path
+
+        protocol.name = protocol.name or Path(path).name[: -len(SUFFIX)]
+        protocol.save(path)
+        steps = ", ".join(protocol.title(s) for s in protocol.steps)
+        notes = "".join(f"<br>• {n}" for n in protocol.notes)
+        self.status.setText(f"Saved a protocol of {len(protocol.steps)} steps ({steps}) to {path}. Run it with "
+                            f"<code>ibif-napari-run</code> on other datasets.{notes}")
+        return protocol
 
     def copy_methods(self):
         QApplication.clipboard().setText(self.methods())

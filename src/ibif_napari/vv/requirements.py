@@ -609,6 +609,54 @@ REQUIREMENTS = [
          "each step run again from its entry gives its layer bit for bit",
          "the record reopens from the workspace with the same entries"],
         kind="verification", needs=["napari"], scenes=["cells_3d"]),
+    # ---- protocols and batch runs ------------------------------------------------------------
+    Requirement(
+        "VV-PROT-01", "Protocols", "A session made into a protocol and replayed gives the same results",
+        "A protocol made from the experiment record of an interactive session shall, run by ibif-napari-run on "
+        "the same file, give the same layers and tables.",
+        "Protocol section: Make protocol from selected layers; ibif-napari-run",
+        "Test on timelapse_3d: registration, threshold + watershed, a trial expansion removed again, expand, "
+        "NOT, Measurements and a rename, done as the sections do them; the protocol is made from the record and "
+        "replayed on the file.",
+        ["the protocol has the steps that made the results, in order (the trial left out)", "the replay finished",
+         "labels identical (CPU steps)", "measurement table equal"],
+        kind="verification", needs=["napari"], scenes=["timelapse_3d"]),
+    Requirement(
+        "VV-PROT-03", "Protocols", "Protocols reopen exactly and wrong ones are refused",
+        "A saved protocol shall reopen identical; an unknown step, unknown setting, out-of-range value, input "
+        "that is not an earlier step or a dataset input, extra field or newer format version shall be refused, "
+        "naming the step.",
+        "Protocol files (*.ibif-protocol.json); ibif-napari-run",
+        "A protocol of four steps is saved and reopened, then eight kinds of wrong protocol are loaded.",
+        ["JSON round trip exact", "every wrong protocol refused", "every refusal names the step (or the format)"],
+        kind="verification"),
+    Requirement(
+        "VV-PROT-04", "Protocols", "Dataset channels are matched to the protocol's inputs",
+        "A protocol's inputs shall be matched to each dataset's channels by name, then emission wavelength "
+        "(± 15 nm), then position if allowed; a dataset that does not match shall be reported and not run.",
+        "ibif-napari-run (preflight, --check)",
+        "Five copies of cells_3d: as is, channels reordered, renamed with emissions, a channel missing, renamed "
+        "without emissions.",
+        ["every match or mismatch as expected", "the matched datasets ran", "nothing ran on a mismatched dataset"],
+        kind="verification", scenes=["cells_3d"]),
+    Requirement(
+        "VV-PROT-05", "Protocols", "A stopped batch resumes with the same results",
+        "A dataset stopped part-way shall resume after its last finished step and give the same results as a "
+        "run never stopped; a finished dataset shall be skipped.",
+        "ibif-napari-run (resume)",
+        "A run on cells_3d is stopped as its third step starts, then run again, and compared with a clean run.",
+        ["the run was stopped part-way", "same outputs as an uninterrupted run", "no step run twice to completion",
+         "a finished dataset is skipped"],
+        kind="verification", scenes=["cells_3d"]),
+    Requirement(
+        "VV-PROT-07", "Protocols", "A batch equals running each dataset by hand, and pools their tables",
+        "Each dataset of a batch shall get the same results as its steps run one by one, and the pooled table "
+        "shall be the datasets' tables joined with a dataset column.",
+        "ibif-napari-run (results per dataset, pooled tables)",
+        "Five datasets made from cells_3d (shifted, each with its own noise), against the steps called directly.",
+        ["every dataset finished", "each dataset equals its steps run by hand",
+         "the pooled table equals the datasets' tables joined"],
+        kind="verification", scenes=["cells_3d"]),
     # ---- spatial hierarchy -----------------------------------------------------------------
     Requirement(
         "VV-SPA-01", "Spatial hierarchy", "Neighbourhoods are drawn around every object and overlap",

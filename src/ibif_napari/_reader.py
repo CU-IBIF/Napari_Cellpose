@@ -8,6 +8,8 @@ Cellpose panels know which axis is time, stage position or Z.
 """
 from __future__ import annotations
 
+import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -117,8 +119,24 @@ def _emission(nm):
     return {"ibif_emission_nm": nm} if np.isfinite(nm) and nm > 0 else {}
 
 
+_headless = threading.local()
+
+
+@contextmanager
+def headless():
+    """Read files without importing napari (for the batch runner): no napari-only options."""
+    before = getattr(_headless, "on", False)
+    _headless.on = True
+    try:
+        yield
+    finally:
+        _headless.on = before
+
+
 def _axis_kwargs(kept):
     """Axis labels/units for napari versions whose layers accept them (0.6+)."""
+    if getattr(_headless, "on", False):
+        return {}
     try:
         import inspect
 

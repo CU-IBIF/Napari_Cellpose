@@ -33,6 +33,7 @@ section.
 11. [Filament tracing](#11-filament-tracing)
 12. [Saving your work](#12-saving-your-work)
    - [12.1 The experiment record: the Protocol section](#121-the-experiment-record-the-protocol-section)
+   - [12.2 Protocols: repeating an analysis on many datasets](#122-protocols-repeating-an-analysis-on-many-datasets)
 13. [Using a GPU server or cluster](#13-using-a-gpu-server-or-cluster)
 14. [Good practice and reporting your analysis](#14-good-practice-and-reporting-your-analysis)
 15. [Can I trust the numbers? Verification and validation](#15-can-i-trust-the-numbers-verification-and-validation)
@@ -1608,9 +1609,74 @@ opened, continuing where it left off. Opening a workspace into a session that ha
 layers (without replacing them) appends the workspace's record. A workspace saved before
 0.44 has no record; opening it notes that.
 
-Later versions will build on the record: a **protocol** is the series of steps that led to
-your results, reviewed and tested, then run on many datasets on this computer, a server or a
-cluster (see the [plan](https://github.com/CU-IBIF/Napari_Cellpose/blob/main/docs/protocols-and-batch-plan.md)).
+### 12.2 Protocols: repeating an analysis on many datasets
+
+Once an analysis works on one dataset, a **protocol** repeats it on the others. A protocol
+is the series of steps that made your results, with all their settings, saved as a small
+text file (`*.ibif-protocol.json`).
+
+**Making a protocol.** In the layer list, select the results you want (for example the
+cells and the nuclei you measured), then click **Make protocol from selected layers…** in
+the Protocol section and save the file. IBIF napari follows the experiment record back from
+those layers to the file they came from and keeps only the steps that led to them, in the
+order you did them. Trial runs, failed and cancelled runs, and layers you removed are left
+out. With **with their measurements** ticked, the selected layers' Measurements tables are
+repeated too. The message under the button lists the steps and anything a batch does
+differently:
+
+- **Hand edits** to labels are not repeated: a batch uses the automatic result, and its
+  report says so.
+- A segmentation run on a **painted region** runs on the whole image in a batch. (Regions per
+  dataset, chosen when the batch is set up, come with the batch dialog in a later version.)
+- A step run on **one time point or position** (after *Extract current time / position*)
+  runs on every time point and position. The protocol's `scope` can restrict this, for
+  example `"scope": {"T": [0, 9]}` for the first ten time points.
+
+**Channels.** The protocol names the channels it needs (its *inputs*) by the names they had
+in your file and their emission wavelengths. Each dataset's channels are matched **by name**,
+then **by emission wavelength** (within 15 nm, so *Hoechst* at 461 nm stands in for *DAPI* at
+455 nm), and **by position in the file** only if the protocol says `"allow_position": true`.
+A dataset whose channels do not match is reported and not run.
+
+**Running a batch.** Batches run from a terminal (the dialog comes in a later version),
+in the environment IBIF napari is installed in. napari is not opened:
+
+```
+ibif-napari-run my.ibif-protocol.json data/*.nd2 --out results
+```
+
+Give files, or folders (with `--pattern '*.czi'` to choose files in them). Every dataset is
+checked first (`--check` only checks, and says how each channel was matched). Datasets that
+fail the check are skipped and listed, unless `--stop-on-fail` is given. Then the datasets run
+one after the other, each step over every time point and position, on this computer (Cellpose
+and StarDist on its GPU if it has one). Each dataset gets its own folder:
+
+| File | What it holds |
+|---|---|
+| `<layer>.tif` | each result layer (labels), readable by Fiji |
+| `<table>.csv` | each Measurements table, with `T` / `P` columns for time and position |
+| `report.md`, `report.json` | how each channel was matched, each step with its settings, timing and object count, warnings, software versions |
+| `record.json` | the dataset's experiment record |
+| `<dataset>.ibif` | a workspace: open it in IBIF napari to see the image with the results and the record |
+
+`results/pooled/<table>.csv` joins each table over all datasets with a `dataset` column, ready
+for statistics, and `results/batch.json` lists what happened to each dataset.
+
+**Stopping and resuming.** A batch run again with the same protocol skips the datasets that
+finished, and continues a dataset that was stopped part-way after its last finished step
+(results so far are kept in its `.checkpoint` folder until it finishes). Change the protocol
+and everything runs again. `--no-resume` redoes everything; `--no-workspace` writes no
+workspaces.
+
+**Checking a protocol.** A protocol file is plain JSON that you can read, keep with your data,
+put in version control or share. Nothing in it is run as code: when it is opened, every step
+and setting is checked against IBIF napari's steps, and a protocol with an unknown step or
+setting, a value out of range, or a step using something that is not made before it is
+refused, with the step named.
+
+Coming next: editing and testing protocols in the Protocol section, a **Run batch…** dialog
+with a region per dataset, and batches on a facility server or a cluster (see the
+[plan](https://github.com/CU-IBIF/Napari_Cellpose/blob/main/docs/protocols-and-batch-plan.md)).
 
 ---
 
@@ -1672,6 +1738,8 @@ and reproducible (Senft et al. 2023; Aaron & Chew 2021; Schmied et al. 2024):
   thresholds, minimum size, and any manual corrections. The labels layer's `ibif_step`
   record (section 12) lists them all, and **Export methods…** in the Protocol section
   (section 12.1) drafts a methods paragraph from them.
+- Batches: the protocol file and each dataset's run report (section 12.2), which together say
+  exactly what was done to every dataset.
 - Secondary objects: method, channel, threshold method and factor, distances. For
   inclusions: what was found (spots, filaments, regions), the method (intensity +
   watershed, or Cellpose and its model), the split of touching inclusions and the inclusion

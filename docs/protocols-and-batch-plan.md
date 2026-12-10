@@ -2,7 +2,8 @@
 
 Status: **reviewed (2026-12-09)**: all decisions answered. D1–D3 and D5–D10 accepted as
 recommended; D4 changed (drawn regions can be chosen per dataset when setting up a batch).
-Built so far: **P1** step library (0.43.0) and **P2** experiment record (0.44.0). Target:
+Built so far: **P1** step library (0.43.0), **P2** experiment record (0.44.0) and **P3**
+protocols and the local runner (0.45.0). Target:
 0.43.0 – 0.48.0.
 
 ## Decisions (from review, 2026-12-09)

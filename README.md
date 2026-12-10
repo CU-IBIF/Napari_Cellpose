@@ -107,8 +107,13 @@ Cellpose from a [facility GPU server](docs/facility-server.md) or a
   complete settings, the layers it read and made, its duration and where it ran, plus
   manual label edits, renames, removals and failed or cancelled runs, and the software
   versions. It is saved with the workspace and can be exported as JSON or as a draft
-  methods paragraph with references. Reusable protocols and batch runs built from it are
-  planned ([docs/protocols-and-batch-plan.md](docs/protocols-and-batch-plan.md)).
+  methods paragraph with references. **Make protocol from selected layers…** turns the
+  steps that made chosen results into a **protocol** (`*.ibif-protocol.json`), and
+  `ibif-napari-run my.ibif-protocol.json data/*.nd2 --out results` runs it on many
+  datasets without napari: channels matched by name or emission wavelength, every time
+  point and position, labels, tables, a run report and a workspace per dataset, pooled
+  tables, and resume after a stop. An editor, a batch dialog and batches on servers and
+  clusters are planned ([docs/protocols-and-batch-plan.md](docs/protocols-and-batch-plan.md)).
 - **Save workspace**: **Save workspace…** keeps everything to come back to or share in
   one `.ibif` folder: all layers with their display settings, the view and the
   measurement tables. Microscope files (ND2 / CZI / LIF) are referenced, not copied, and
