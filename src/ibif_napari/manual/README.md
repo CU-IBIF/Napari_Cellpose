@@ -524,8 +524,17 @@ itself would quietly use its default model instead). To use Cellpose 3 models:
   ibif-napari --download-models
   ```
 
-  Start `ibif-napari` from this environment when you want `cyto3`, `nuclei`, `cyto2` or
-  `cyto` (and your Cellpose 3 custom models); the Model list then shows them. Their weights
+  Then, in your usual IBIF napari, add it once under **Segmentation → Cellpose → Environments…**:
+  give it a name (e.g. *Cellpose 3*) and choose the environment's folder (your conda
+  environments are listed; or **Browse…** to it), and click **Check and add**, which checks
+  that IBIF napari and Cellpose are installed there. It is then listed under **Run on** as
+  *Cellpose 3 (environment)*: choosing it starts that environment's Cellpose on this computer
+  (a few seconds; nothing to start by hand), and the **Model** list shows its models
+  (`cyto3`, `nuclei`, `cyto2`, `cyto`, and Cellpose 3 custom models). **This computer** gives
+  your usual Cellpose 4 models again: switch between them under **Run on** in one session.
+  Secondary objects (spots by Cellpose) and Processing use whichever is chosen. It runs only
+  for this computer (127.0.0.1, with a one-off password) and stops on **Disconnect** or when
+  napari quits. You can also simply start `ibif-napari` from that environment instead. Their weights
   are fetched by `ibif-napari --download-models` from either environment (both use
   `~/.cellpose/models`), and, if any are missing, in the background when IBIF napari starts
   with Cellpose 3; otherwise each downloads the first time it is chosen. Both environments
@@ -534,8 +543,13 @@ itself would quietly use its default model instead). To use Cellpose 3 models:
   computer Cellpose runs on: with Cellpose 4 on your computer and a server running Cellpose 3
   (or the other way round), choosing the server under **Run on** gives its models, in the same
   session. A facility can run one server of each version ([section 13](#13-using-a-gpu-server-or-cluster)).
+
 - **Custom models** (**…** next to **Model**): a model file trained with Cellpose 3 needs
   Cellpose 3, one trained with Cellpose 4 needs Cellpose 4.
+
+Both environments share the GPU (and its memory) when both are in use. A future release may run
+Cellpose 3's models inside Cellpose 4's environment, with no second environment
+(see [docs/cellpose3-port-plan.md](https://github.com/CU-IBIF/Napari_Cellpose/blob/main/docs/cellpose3-port-plan.md)).
 
 To see which version an environment has, run `pip show cellpose`; the Cellpose tab's status line
 also gives it when connected to a server.
@@ -1939,7 +1953,8 @@ ibif-napari-vv all vv --backend classic
 | The **StarDist** tab or Method is greyed out | StarDist is not installed: `pip install "ibif-napari[stardist]"`, then restart. |
 | StarDist fails on Windows with *WinError 1314: A required privilege is not held by the client* | Fixed in 0.38.3: update IBIF napari. (StarDist's downloader links the model folder, which Windows allows only with administrator rights or Developer Mode; the model is used from its unpacked folder instead.) With an older version, choose the folder `…\.keras\models\StarDist2D\2D_versatile_fluo\2D_versatile_fluo_extracted` with **Browse…**. |
 | Saving a workspace on another drive than the data fails on Windows (*path is on mount 'C:', start on mount 'D:'*) | Fixed in 0.39.1: update. With an older version, save the workspace on the same drive as the microscope files, or tick **Include copies of the images**. |
-| *'cyto3' is a Cellpose 3 model; this computer has Cellpose 4* (or the other way round) | One environment holds one Cellpose version. Use a second environment with Cellpose 3, or a server that has it ([section 7.1](#71-what-cellpose-is)). |
+| *'cyto3' is a Cellpose 3 model; this computer has Cellpose 4* (or the other way round) | One environment holds one Cellpose version. Add an environment with Cellpose 3 under **Environments…** and choose it under **Run on**, or use a server that has it ([section 7.1](#71-what-cellpose-is)). |
+| An environment does not start (*stopped while starting*) | The message ends with what its server printed. Check that IBIF napari is up to date in that environment too (`pip install --upgrade …` there), and that its Cellpose imports (`python -c "import cellpose"` in it). |
 | A renamed layer is missing from Measurements (or cannot be measured) | Fixed in 0.38.4: update. With an older version, measure before renaming, or reopen the section. |
 | StarDist says *ready on CPU* although the computer has a GPU | On Windows TensorFlow cannot use the GPU (use WSL2); on Linux install `tensorflow[and-cuda]` ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). |
 | StarDist fails while *Loading StarDist model* (no internet, proxy, firewall) | Run `ibif-napari --download-stardist-models` where the internet can be reached, or download the model's zip by hand, unzip it and choose the folder with **Browse…** ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). |
