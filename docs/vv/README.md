@@ -6,10 +6,13 @@ on them (the same functions the panels call), compares the results with the trut
 standard metrics, and writes a report that explains why the tool can be trusted, or where it
 cannot.
 
-- **Requirements:** [requirements.md](requirements.md). There are 25, each tied to a feature
+- **Requirements:** [requirements.md](requirements.md). There are 55, each tied to a feature
   of the tool, with numeric acceptance criteria.
 - **Code:** `src/ibif_napari/vv/`, with the command `ibif-napari-vv`.
 - **Tests of the suite itself:** `tests/test_vv.py`.
+- **Real-data acceptance** of protocols and batches: [protocol-acceptance.md](protocol-acceptance.md)
+  (a checklist, `ibif-napari-vv acceptance`, and the sign-off template; signed-off records go in
+  [acceptance/](acceptance/)).
 - **Automatic runs:** `.github/workflows/vv.yml` runs the suite with real Cellpose on pull
   requests that touch the checked code, and on demand.
 

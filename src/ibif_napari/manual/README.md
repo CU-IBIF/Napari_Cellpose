@@ -36,6 +36,8 @@ section.
    - [12.2 Protocols: repeating an analysis on many datasets](#122-protocols-repeating-an-analysis-on-many-datasets)
    - [12.3 Editing and testing a protocol](#123-editing-and-testing-a-protocol)
    - [12.4 Running a batch, with a region per dataset](#124-running-a-batch-with-a-region-per-dataset)
+   - [12.5 Batches on a GPU server, a cluster or a workstation](#125-batches-on-a-gpu-server-a-cluster-or-a-workstation)
+   - [12.6 Cytometry in a protocol: gates, classifiers and the pooled table](#126-cytometry-in-a-protocol-gates-classifiers-and-the-pooled-table)
 13. [Using a GPU server or cluster](#13-using-a-gpu-server-or-cluster)
 14. [Good practice and reporting your analysis](#14-good-practice-and-reporting-your-analysis)
 15. [Can I trust the numbers? Verification and validation](#15-can-i-trust-the-numbers-verification-and-validation)
@@ -1600,6 +1602,8 @@ entry to see everything recorded about it. Above the table, choose **Steps that 
 results** to hide trial runs and bookkeeping, or **Failed and cancelled**, and type in the
 search box to find a layer, step or setting.
 
+![The Record tab: the session's steps, and everything recorded about the chosen one](images/18_protocol_record.png)
+
 - **Export record…** saves the whole record as JSON, to keep with your data or attach to
   a paper's supplementary material.
 - **Export methods…** writes a methods paragraph (Markdown or text) from the steps that made
@@ -1624,7 +1628,8 @@ the Protocol section and save the file. IBIF napari follows the experiment recor
 those layers to the file they came from and keeps only the steps that led to them, in the
 order you did them. Trial runs, failed and cancelled runs, and layers you removed are left
 out. With **with their measurements** ticked, the selected layers' Measurements tables are
-repeated too. The message under the button lists the steps and anything a batch does
+repeated too, and with **and their Cytometry** their gates, phenotypes and classifiers
+(§12.6). The message under the button lists the steps and anything a batch does
 differently:
 
 - **Hand edits** to labels are not repeated: a batch uses the automatic result, and its
@@ -1700,7 +1705,12 @@ finds them), **Open…** a protocol file, or **New** for an empty one.
 - **The selected step's form**: the result's name, its inputs, every setting (made from the
   step's list of settings, as in Processing; *automatic* tick boxes for settings that can be
   left to the step), **Keep** (write its result out), and for segmentation steps the
-  **Region** rule and *Drop objects mostly outside a painted region*.
+  **Region** rule and *Drop objects mostly outside a painted region*. Steps that can use a
+  GPU (Cellpose, StarDist, some Processing steps) have **Send to the GPU (a server, or the
+  cluster's GPU)**, ticked for Cellpose when it is added; they are marked *[GPU]* in the
+  list (§12.5).
+
+![The protocol editor: a protocol made from the session, with its Cytometry gate step chosen](images/19_protocol_editor.png)
 
 **Steps done by hand.** Hand edits and painted regions cannot be repeated automatically. Each
 such step has a rule, shown in the step list as *[manual: …]*:
@@ -1726,7 +1736,8 @@ with a region. **Test on another file…** runs it on another file and brings in
 
 ### 12.4 Running a batch, with a region per dataset
 
-**Run batch…** in the Protocol tab opens the batch dialog, for this computer. **Add files…**
+**Run batch…** in the Protocol tab opens the batch dialog. Its **Run on** is *This computer*
+unless you choose a server, a cluster or a workstation (§12.5). **Add files…**
 or **Add folder…**: each dataset is checked against the protocol at once (the *Check* column
 says why one fails; hover for the channel matches).
 
@@ -1759,8 +1770,94 @@ From a terminal, `ibif-napari-run my.ibif-protocol.json data/ --out results --re
 regions/` takes each dataset's region from `regions/` (named as above); datasets without
 one are segmented whole.
 
-Coming next: batches on a facility server or a cluster (see the
-[plan](https://github.com/CU-IBIF/Napari_Cellpose/blob/main/docs/protocols-and-batch-plan.md)).
+### 12.5 Batches on a GPU server, a cluster or a workstation
+
+![Run batch…: four embryos checked, one with a drawn region, to run as a job on a Slurm cluster](images/20_protocol_batch.png)
+
+**Run on** in the batch dialog lists, after *This computer*:
+
+- **This computer, GPU steps on the server …**, for each facility server you have added
+  (**Servers…** in Segmentation; see §13). The steps marked *Send to the GPU* run on the
+  server, everything else here; only each step's input is sent. The report and the record
+  say where each step ran. From a terminal: `ibif-napari-run my.ibif-protocol.json data
+  --server "<saved server>"`.
+- **<cluster> (Slurm cluster): a batch job**, for each cluster you have added (**Clusters…**,
+  §13). The whole batch is one Slurm *array job*, one task per dataset, at most *Protocol
+  tasks at once* running together (a setting of the cluster), on the cluster's GPUs.
+- **<computer> (workstation over SSH): a batch job**: a lab computer you log in to with SSH.
+  The datasets run one after the other there, in the background.
+
+For a cluster or a workstation, choose where the data is:
+
+- **Upload the files from this computer** (the default): the datasets, their regions and the
+  protocol are copied to a `pbatch-<id>` folder in your work folder there.
+- **Files already on the cluster**: type their paths there (files or folders, separated by
+  `;`) and a pattern, then **Check on the cluster**. The check runs on the cluster, so the
+  table shows each dataset's channels as the cluster sees them.
+
+Regions are given as for a batch here (*Draw…* needs the file on this computer). Click
+**Submit batch job**. You can close napari: the job runs without it.
+
+![Batch jobs: a protocol batch running on the cluster, two of its four datasets finished](images/21_protocol_batch_jobs.png)
+
+**Batch jobs…** (in the batch dialog, or in Segmentation) lists protocol batches beside
+Cellpose batches. **Refresh** shows how many datasets have finished and what each is doing.
+**Fetch results** downloads each dataset's outputs, report and workspace (a fetched
+workspace opens the images from this computer's copies), the regions and the pooled tables,
+to the *Fetch results to* folder (by default `~/ibif-napari-results/<protocol> <id>`).
+**Resubmit** runs the batch again: finished datasets are skipped and stopped ones resume.
+**Cancel job** stops it; **Remove** forgets it (and deletes its folder on the cluster).
+
+The results are the same wherever the batch ran: the V&V checks VV-PROT-02 compare the same
+protocol run here, from a terminal, with a server and on a (simulated) Slurm cluster (§15).
+**Install / update on cluster** installs what a batch needs there, without napari. More in
+[docs/cluster.md](https://github.com/CU-IBIF/Napari_Cellpose/blob/main/docs/cluster.md#protocol-batches-many-datasets-on-a-cluster-or-workstation).
+
+### 12.6 Cytometry in a protocol: gates, classifiers and the pooled table
+
+What you did in **Cytometry** (§10) on a measured table can be repeated by a protocol.
+**Make protocol from selected layers…** with *and their Cytometry* ticked adds, after the
+table's Measurements step:
+
+- a **Cytometry: gates and phenotypes** step: your gates (each within the population it was
+  drawn in), image gates and phenotypes, in the order you made them. It adds the same columns
+  as the workbench's *Export…*: `gate: <name>`, `image gate: <name>`, `phenotype`, its path and
+  its levels, and `in phenotype: <name>`, and writes a table of counts (objects and % of all
+  for each gate and phenotype);
+- a **Cytometry: classify with a trained model** step for each classifier you applied
+  (§10, Classification): the same model on the same population, adding `<name> class`,
+  `<name> confidence`, a probability per class and `<name> class name`. Phenotypes made from
+  its classes follow in another gates and phenotypes step.
+
+Columns are renamed from your layer names to the protocol's inputs, so a gate drawn on
+`embryo1 DAPI mean` uses `DAPI mean` in every dataset (also inside `asinh(…)` or `log10(…)`).
+The protocol names the classifier's folder and its fingerprint: a moved model is found again
+in the model library by its name and fingerprint, and another version is refused. A cluster
+batch uploads the model with the datasets.
+
+**Gates are fixed limits.** A gate drawn on one dataset is applied with exactly the same
+vertices to every dataset. That is right only if the datasets were acquired and measured the
+same way (same microscope settings, same staining). The step's *Done by hand* rule says what
+a batch does (§12.3):
+
+- **Apply the drawn gate (with a warning)**, the default: every report notes it;
+- **Stop for review**: each dataset stops at that step, marked *needs review* in the batch,
+  so you can gate it yourself in Cytometry.
+
+*Gates drawn on the image* (image gates) are polygons on one image; choose **all** to let
+every object through them in a batch, as they rarely fit another embryo.
+
+**Clustering is not repeated per dataset**: clusters found in each dataset separately would
+not match from one to the next. Instead, every batch writes a **pooled table** of the last
+Cytometry step, `results/pooled/<table> cytometry.csv`, with a `dataset` column. In Cytometry,
+**Open a batch's pooled table…** opens it: all datasets' objects together, to cluster, gate or
+classify once, with phenotypes that apply to every dataset. They are not shown on an image
+(they come from many files); the workbench's *Export…* writes them with their `dataset`.
+
+![A batch's pooled table in Cytometry: 49 nuclei of four embryos, gated together](images/22_pooled_cytometry.png)
+
+The V&V check VV-PROT-09 runs a gate, a phenotype and a classifier trained on one dataset in a
+batch and in the workbench on each dataset: the columns are identical (§15).
 
 ---
 
@@ -1775,6 +1872,7 @@ computer has none, the facility may provide one:
 - **GPU cluster (Slurm, e.g. NSF ACCESS)**: add the cluster with **Clusters…**, then choose
   it under **Run on** and click **Connect**. **Submit batch job** runs a whole series as one
   job, and you can close napari while it runs. See [docs/cluster.md](https://github.com/CU-IBIF/Napari_Cellpose/blob/main/docs/cluster.md).
+- **Protocol batches** run on the same servers, clusters and workstations (§12.5).
 - **Processing on a server or cluster**: the Processing section's **Run on** lists the same
   servers and clusters (a cluster once Segmentation has connected to it). The image is sent
   one position at a time; the server checks the pipeline against its own list of steps and
@@ -1874,6 +1972,21 @@ example on a computer without Cellpose:
 ```bash
 ibif-napari-vv all vv --backend classic
 ```
+
+Protocols and batches (VV-PROT-01 to 09) are checked the same way on synthetic datasets. To
+check a protocol on **your** data, save the workspace of the session you built it in, run the
+batch, and compare the two:
+
+```bash
+ibif-napari-vv acceptance session.ibif results --built-on embryo1 --cytometry export.csv
+```
+
+`results/acceptance/acceptance.md` says whether the batch's results on *embryo1* match your
+session's (labels identical for CPU steps, a mean IoU of at least 0.99 for Cellpose and
+StarDist; tables equal; Cytometry gate, phenotype and class columns identical; `export.csv`
+is the Cytometry workbench's *Export…*), and `sample.csv` lists random objects of the other
+datasets to check by eye. The whole procedure, with a sign-off form, is in
+[docs/vv/protocol-acceptance.md](https://github.com/CU-IBIF/Napari_Cellpose/blob/main/docs/vv/protocol-acceptance.md).
 
 ---
 

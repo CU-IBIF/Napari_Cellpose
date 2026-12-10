@@ -189,7 +189,7 @@ def _add_cytometry(entries, table, producer, ref_of, steps, proto_inputs, manual
     if not made:
         raise ValueError(f"Cytometry: nothing was gated or classified in {table!r}")
     renames = _renames(producer[tid][0], ref_of, steps, proto_inputs)
-    source, analysis = ref_of[tid], {"actions": []}
+    source, analysis, gated = ref_of[tid], {"actions": []}, set()
     for n, (kind, data) in enumerate(made, 1):
         sid = new_id()
         if kind == "gates":
@@ -201,10 +201,14 @@ def _add_cytometry(entries, table, producer, ref_of, steps, proto_inputs, manual
                     "params": {"analysis": data, "renames": renames, "image_gates": "apply"},
                     "inputs": {"table": source}}
             if drawn:
-                plot = sum(a["do"] == "gate" for a in drawn)
-                manual[sid] = {"kind": "gate", "rule": "apply",
-                               "note": f"{plot} gate(s) drawn on the plot and {len(drawn) - plot} on the image "
-                                       "are applied with the same limits to every dataset"}
+                new = [a["name"] for a in drawn if a["name"] not in gated]
+                shown = new or [a["name"] for a in drawn]
+                names = ", ".join(f"'{g}'" for g in shown)
+                gates = f"the drawn gate{'s' if len(shown) != 1 else ''} {names}"
+                note = (f"{gates} {'are' if len(shown) != 1 else 'is'} applied with the same limits to every dataset"
+                        if new else f"repeats {gates}, applied with the same limits to every dataset")
+                manual[sid] = {"kind": "gate", "rule": "apply", "note": note}
+                gated.update(a["name"] for a in drawn)
         else:
             step = {"id": sid, "key": "cytometry.classify", "title": "Cytometry: classify with a trained model",
                     "name": f"{table} cytometry" if n == len(made) else f"{table} {data['name']} ({sid})",

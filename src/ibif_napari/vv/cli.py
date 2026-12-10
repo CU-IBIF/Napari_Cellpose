@@ -1,4 +1,4 @@
-"""Command line: ibif-napari-vv generate | run | report | all | requirements."""
+"""Command line: ibif-napari-vv generate | run | report | all | requirements | acceptance."""
 from __future__ import annotations
 
 import argparse
@@ -43,7 +43,21 @@ def main(argv=None):
 
     sub.add_parser("requirements", help="print the requirements as Markdown")
 
+    acc = sub.add_parser("acceptance", help="real-data acceptance of a protocol: a batch against the session it "
+                                            "was built in, and objects of the other datasets to check by eye")
+    acc.add_argument("session", type=Path, help="the workspace (.ibif) saved after working the protocol out")
+    acc.add_argument("results", type=Path, help="the batch's results folder")
+    acc.add_argument("--built-on", required=True, help="the dataset the protocol was built on (its folder name)")
+    acc.add_argument("--cytometry", type=Path, help="the Cytometry workbench's Export… (CSV) of that dataset")
+    acc.add_argument("--sample", type=int, default=20, help="objects to check per result and dataset (default 20)")
+    acc.add_argument("--seed", type=int, default=0, help="random seed of the sample")
+    acc.add_argument("--out", type=Path, help="where to write (default RESULTS/acceptance)")
+
     args = p.parse_args(argv)
+    if args.command == "acceptance":
+        from .acceptance import main as acceptance
+
+        return acceptance(args)
     if args.command == "requirements":
         from .requirements import markdown
 

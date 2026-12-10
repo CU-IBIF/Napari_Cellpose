@@ -7,7 +7,10 @@ protocols and the local runner (0.45.0), **P4** the protocol editor, tests and t
 dialog with regions per dataset (0.46.0) and **P5** remote batches: GPU steps on a server,
 Slurm array jobs and workstations over SSH (0.47.0) and **P6** Cytometry in protocols:
 gate and classify steps, made from the session, with a pooled table to cluster once after
-the batch (0.48.0). Target: 0.43.0 – 0.48.0.
+the batch (0.48.0). **P7** (real-data acceptance) is ready to run: the user guide covers
+remote batches and Cytometry in protocols, and [vv/protocol-acceptance.md](vv/protocol-acceptance.md)
+gives the checklist, the `ibif-napari-vv acceptance` comparison and the sign-off template; it
+waits for the requester's datasets. Target: 0.43.0 – 0.48.0.
 
 ## Decisions (from review, 2026-12-09)
 
@@ -318,6 +321,7 @@ truth.
 | VV-PROT-06 | verification | Record completeness: each section's actions, run in a script | One entry per action, with every setting needed to repeat it |
 | VV-PROT-07 | verification | A batch over 5 synthetic datasets equals running each interactively; the pooled table equals the per-dataset tables joined | Exact (CPU steps) |
 | VV-PROT-08 | verification | Per-dataset regions: a batch with a drawn region, a region from a layer and a region file each equals segmenting that dataset interactively with the same region; *Whole image* equals no region | Exact (CPU steps) |
+| VV-PROT-09 | verification | Gates, a phenotype and a classifier trained on one dataset, in a batch and in the Cytometry workbench on each dataset's table; the pooled table holds every dataset's classified objects | Gate, phenotype, class and confidence columns identical |
 
 ### 5.3 Real-data acceptance (P7)
 
@@ -328,6 +332,9 @@ truth.
   results (VV-PROT-01 limits). On the others, the requester checks the segmentation of a
   sample of objects by eye.
 - Sign-off is recorded in `docs/vv/` with the dataset ids and the report version.
+- How: [vv/protocol-acceptance.md](vv/protocol-acceptance.md). `ibif-napari-vv acceptance`
+  compares the batch on the first dataset with the saved session (and the Cytometry export)
+  at the VV-PROT-01 limits, and samples objects of the others for the check by eye.
 
 ### 5.4 Traceability
 

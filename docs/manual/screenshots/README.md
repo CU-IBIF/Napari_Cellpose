@@ -11,6 +11,11 @@ synthetic data:
 - `shots_body.py`: loads the data the way the ND2 reader does, clicks through every section
   and saves one PNG per step.
 - `run_shots.py`: the entry point (guarded, because Cellpose runs in a spawned process).
+- `protocol_shots.py`: the Protocol section's pictures (§12: record, editor, batch dialog,
+  Batch jobs, a pooled table in Cytometry). It pictures the panels only, so it needs no
+  display: `QT_QPA_PLATFORM=offscreen python protocol_shots.py ../../../src/ibif_napari/manual/images`.
+  Nothing is sent anywhere: the cluster is a profile only, and Batch jobs is given a running
+  job's status.
 
 Run them in an environment with IBIF napari installed (`pip install -e ".[dev,vv]"`). On a
 machine without a display, use Xvfb:
