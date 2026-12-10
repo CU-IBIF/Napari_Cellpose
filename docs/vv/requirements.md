@@ -51,11 +51,13 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-WS-01 | Saving | A saved workspace reopens exactly | Save workspace section: Save workspace / Open workspace | verification |
 | VV-PROT-06 | Saving | The experiment record is complete | Protocol section: the experiment record; Save workspace / Open workspace | verification |
 | VV-PROT-01 | Protocols | A session made into a protocol and replayed gives the same results | Protocol section: Make protocol from selected layers; ibif-napari-run | verification |
+| VV-PROT-02 | Protocols | A protocol gives the same results wherever it runs | Protocol editor (Test here); ibif-napari-run (--server); Run batch… (Run on: a server, a Slurm cluster, a workstation); Batch jobs | verification |
 | VV-PROT-03 | Protocols | Protocols reopen exactly and wrong ones are refused | Protocol files (*.ibif-protocol.json); ibif-napari-run | verification |
 | VV-PROT-04 | Protocols | Dataset channels are matched to the protocol's inputs | ibif-napari-run (preflight, --check) | verification |
 | VV-PROT-05 | Protocols | A stopped batch resumes with the same results | ibif-napari-run (resume) | verification |
 | VV-PROT-07 | Protocols | A batch equals running each dataset by hand, and pools their tables | ibif-napari-run (results per dataset, pooled tables) | verification |
 | VV-PROT-08 | Protocols | A region per dataset restricts a batch exactly as the Segmentation tab does | Run batch… (Region column), ibif-napari-run --regions | verification |
+| VV-PROT-09 | Protocols | Gates and trained classifiers give the same classes in a batch as interactively | Protocol editor (Cytometry steps), Make protocol from session (and their Cytometry), Cytometry: Open a batch's pooled table… | verification |
 | VV-SPA-01 | Spatial hierarchy | Neighbourhoods are drawn around every object and overlap | Cytometry workbench, Neighbourhoods tab: Run, Make a level from this (memberships column) | verification |
 | VV-SPA-02 | Spatial hierarchy | Neighbourhood types and regions recover known tissue structure | Neighbourhoods tab at two levels (cells, then their windows), Make regions… | validation |
 | VV-SPA-03 | Spatial hierarchy | Moving between levels is exact | Cytometry workbench: Follow selection to, Show on image (at a level), Columns from levels…, Save workspace / Open workspace | verification |
@@ -743,6 +745,28 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 
 *scenes: `timelapse_3d`; needs: napari*
 
+## VV-PROT-02: A protocol gives the same results wherever it runs
+
+**Requirement.** A protocol run on the same datasets by the editor, from the command line, with its GPU steps on a facility server, and as a Slurm array job (files and regions uploaded, results fetched back) shall give the same layers and tables: exactly for CPU steps, and within GPU round-off for GPU steps.
+
+**Feature.** Protocol editor (Test here); ibif-napari-run (--server); Run batch… (Run on: a server, a Slurm cluster, a workstation); Batch jobs
+
+**Method.** Three copies of cells_3d, one with a drawn region; Cellpose (marked for the GPU) played by a stand-in with its interface, an in-process facility server, and a stand-in Slurm reached through a local shell.
+
+**Acceptance criteria.**
+
+- the command line finished
+- the server ran the GPU step and only it
+- one Slurm array task per dataset
+- the region was uploaded with the batch
+- the cluster batch finished and was fetched
+- command line: labels and tables identical to the editor's
+- server: labels and tables identical to the editor's
+- Slurm array: labels and tables identical to the editor's
+- the region applied everywhere
+
+*scenes: `cells_3d`*
+
 ## VV-PROT-03: Protocols reopen exactly and wrong ones are refused
 
 **Requirement.** A saved protocol shall reopen identical; an unknown step, unknown setting, out-of-range value, input that is not an earlier step or a dataset input, extra field or newer format version shall be refused, naming the step.
@@ -822,6 +846,23 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - a region file equals the tab's
 - whole image equals no region
 - regions stored with the batch, source and fingerprint reported
+
+*scenes: `cells_3d`*
+
+## VV-PROT-09: Gates and trained classifiers give the same classes in a batch as interactively
+
+**Requirement.** A protocol's cytometry.gate and cytometry.classify steps shall give each dataset the gate, phenotype and class columns that the Cytometry workbench and Classification tab give on that dataset's table (drawn gates as fixed limits), and the pooled table shall hold every dataset's classified objects.
+
+**Feature.** Protocol editor (Cytometry steps), Make protocol from session (and their Cytometry), Cytometry: Open a batch's pooled table…
+
+**Method.** Three copies of cells_3d tiled 3 x 3: a gate, a phenotype and a classifier trained on the first dataset, batch against the workbench code on each dataset's own table.
+
+**Acceptance criteria.**
+
+- every dataset finished
+- gate and phenotype columns equal the workbench's
+- classes equal the Classification tab's on the gated objects
+- the pooled table holds every dataset's classified objects
 
 *scenes: `cells_3d`*
 

@@ -32,6 +32,19 @@ from ._remote import RemoteProcess
 CONFIG = _SERVERS_CONFIG.with_name("clusters.json")
 KNOWN_HOSTS = _SERVERS_CONFIG.with_name("known_hosts")
 PACKAGE = "ibif-napari @ git+https://github.com/CU-IBIF/Napari_Cellpose"
+# What protocol batches need besides Cellpose (no napari or Qt): the readers, tables, images.
+RUNNER_PACKAGES = ("tifffile", "pandas", "scikit-image", "scipy", "nd2", "bioio-czi", "bioio-lif", "dask[array]")
+
+
+def runner_packages():
+    """RUNNER_PACKAGES and vtea-core (Cytometry steps: gates, phenotypes, classifiers), at
+    the commit this version pins, without the extras the workbench's maps need."""
+    import re
+
+    from ._cytometry import VTEA_CORE
+
+    return (*RUNNER_PACKAGES, re.sub(r"\[[^\]]*\]", "", VTEA_CORE, count=1))
+SCHEDULERS = ("slurm", "none")  # "none": a workstation reached over SSH, no queue
 
 
 class ClusterError(RuntimeError):
@@ -58,6 +71,8 @@ class ClusterProfile:
     idle_minutes: int = 15
     server_args: str = ""  # extra ibif-napari-server options, e.g. --models-dir
     batch_time: str = "12:00:00"  # time limit of batch jobs (whole series, may run overnight)
+    scheduler: str = "slurm"  # "none": a workstation over SSH runs protocol batches itself, no queue
+    array_limit: int = 4  # protocol batches: at most this many datasets running at once (Slurm %)
 
     @classmethod
     def from_dict(cls, d):
@@ -100,6 +115,23 @@ class ClusterProfile:
         lines.append(f"exec python -m ibif_napari._batch run {shlex.quote(folder)}")
         return "\n".join(lines) + "\n"
 
+    def protocol_script(self, folder, count, gpu=True):
+        """Job script of a protocol batch in `folder`: one array task per dataset on Slurm, or
+        (a workstation, scheduler "none") every dataset one after the other. Without GPU
+        steps (`gpu` False) no GPU is asked for."""
+        run = "python -m ibif_napari.protocol.cluster"
+        if self.scheduler == "none":
+            lines = ["#!/bin/bash", "", self.setup.strip(), self.activate_line(), ""]
+            lines.append(f"exec {run} all {shlex.quote(folder)}")
+            return "\n".join(lines) + "\n"
+        lines = self._header("ibif-napari-protocol", self.batch_time, f"{folder}/logs/task-%A_%a.log")
+        limit = f"%{int(self.array_limit)}" if int(self.array_limit or 0) > 0 else ""
+        lines.insert(2, f"#SBATCH --array=0-{int(count) - 1}{limit}")
+        if not gpu:
+            lines = [line for line in lines if not line.startswith("#SBATCH --gpus")]
+        lines.append(f"exec {run} task {shlex.quote(folder)} \"$SLURM_ARRAY_TASK_ID\"")
+        return "\n".join(lines) + "\n"
+
     def install_script(self):
         venv = f"{self.workdir}/venv"
         return "\n".join([
@@ -112,6 +144,8 @@ class ClusterProfile:
             # The server needs only numpy and Cellpose (with PyTorch), not napari or Qt.
             f"python -m pip install --upgrade --no-deps {shlex.quote(PACKAGE)}",
             "python -m pip install --upgrade numpy cellpose",
+            # Protocol batches open the files and write tables there too.
+            "python -m pip install --upgrade " + " ".join(shlex.quote(p) for p in runner_packages()),
             # Compute nodes often have no internet: fetch the weights on the login node.
             "ibif-napari --download-models",
             'python -c "import torch; print(\'PyTorch\', torch.__version__, \'CUDA build:\', torch.version.cuda)"',
@@ -347,6 +381,37 @@ class SSH:
         except OSError:
             return []
 
+    def put_file(self, local, path, mode=0o600, callback=None):
+        """Upload a local file (streamed; under a temporary name, then renamed)."""
+        sftp = self.sftp()
+        tmp = path + ".part"
+        sftp.put(str(local), tmp, callback=callback)
+        sftp.chmod(tmp, mode)
+        sftp.posix_rename(tmp, path)
+
+    def walk(self, path, skip=()):
+        """Every file under `path`, as paths relative to it ("/"-separated); folders named
+        in `skip` are left out."""
+        import stat
+
+        out = []
+
+        def visit(rel):
+            try:
+                entries = self.sftp().listdir_attr(posixpath.join(path, rel) if rel else path)
+            except OSError:
+                return
+            for e in entries:
+                sub = posixpath.join(rel, e.filename) if rel else e.filename
+                if stat.S_ISDIR(e.st_mode or 0):
+                    if e.filename not in skip:
+                        visit(sub)
+                else:
+                    out.append(sub)
+
+        visit("")
+        return sorted(out)
+
     def close(self):
         if getattr(self, "_sftp", None) is not None:
             self._sftp.close()
@@ -354,6 +419,82 @@ class SSH:
         if self.transport is not None:
             self.transport.close()
             self.transport = None
+
+
+class LocalShell:
+    """The parts of `SSH` that batches use, on this computer (no login): for the V&V suite
+    and tests, which run protocol batches through a stand-in Slurm without an SSH server."""
+
+    def __init__(self, profile=None):
+        self.profile = profile
+        self.transport = self  # always "connected"
+
+    def is_active(self):
+        return True
+
+    def connect(self):
+        return self
+
+    def run(self, command, timeout=120, stream=None):
+        import subprocess
+
+        try:
+            r = subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise ClusterError(f"command timed out: {command[:80]}") from None
+        if stream:
+            for line in (r.stdout + r.stderr).splitlines():
+                stream(line)
+        return r.returncode, r.stdout, r.stderr
+
+    def check(self, command, what, timeout=120):
+        code, out, err = self.run(command, timeout)
+        if code != 0:
+            detail = (err or out).strip().splitlines()[-3:]
+            raise ClusterError(f"{what} failed: {' / '.join(detail) or f'exit {code}'}")
+        return out
+
+    def _path(self, path):
+        return Path(os.path.expanduser(path))
+
+    def write_file(self, path, text, mode=0o600):
+        self.put_bytes(path, text.encode(), mode)
+
+    def put_bytes(self, path, data, mode=0o600):
+        p = self._path(path)
+        tmp = Path(str(p) + ".part")
+        tmp.write_bytes(data)
+        os.chmod(tmp, mode)
+        os.replace(tmp, p)
+
+    def put_file(self, local, path, mode=0o600, callback=None):
+        import shutil
+
+        p = self._path(path)
+        tmp = Path(str(p) + ".part")
+        shutil.copyfile(local, tmp)
+        os.chmod(tmp, mode)
+        os.replace(tmp, p)
+
+    def get_bytes(self, path):
+        return self._path(path).read_bytes()
+
+    def listdir(self, path):
+        try:
+            return os.listdir(self._path(path))
+        except OSError:
+            return []
+
+    def walk(self, path, skip=()):
+        root = self._path(path)
+        out = []
+        for d, dirs, files in os.walk(root):
+            dirs[:] = [x for x in dirs if x not in skip]
+            out += [Path(d, f).relative_to(root).as_posix() for f in files]
+        return sorted(out)
+
+    def close(self):
+        pass
 
 
 class Forwarder:

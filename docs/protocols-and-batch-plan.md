@@ -3,9 +3,11 @@
 Status: **reviewed (2026-12-09)**: all decisions answered. D1–D3 and D5–D10 accepted as
 recommended; D4 changed (drawn regions can be chosen per dataset when setting up a batch).
 Built so far: **P1** step library (0.43.0), **P2** experiment record (0.44.0), **P3**
-protocols and the local runner (0.45.0) and **P4** the protocol editor, tests and the batch
-dialog with regions per dataset (0.46.0). Target:
-0.43.0 – 0.48.0.
+protocols and the local runner (0.45.0), **P4** the protocol editor, tests and the batch
+dialog with regions per dataset (0.46.0) and **P5** remote batches: GPU steps on a server,
+Slurm array jobs and workstations over SSH (0.47.0) and **P6** Cytometry in protocols:
+gate and classify steps, made from the session, with a pooled table to cluster once after
+the batch (0.48.0). Target: 0.43.0 – 0.48.0.
 
 ## Decisions (from review, 2026-12-09)
 
@@ -267,7 +269,7 @@ runs the rest.
 | **P3** | Protocols and the local runner (0.45.0) | Protocol format, load checks, *Make protocol from layers*; `ibif-napari-run` on this computer with preflight, outputs, report, pooled table and resume | RQ-PROT-01, 02, 04, 05, 08, 09 and RQ-BAT-01…04, 07 pass; VV-PROT-01, 03, 04, 05, 07 |
 | **P4** | Protocol editor (0.46.0) | Protocol section: edit, check, test on this or another dataset, manual-step rules, *Run batch…* (this computer) with per-dataset regions | RQ-PROT-03, 06, 07 and RQ-BAT-09, 10 pass; VV-PROT-08 |
 | **P5** | Remote batches (0.47.0) | GPU steps on a server during a batch; workstation over SSH; Slurm array batches with upload or cluster paths; Batch jobs dialog for protocol batches | RQ-BAT-05, 06, 08 pass (regions uploaded with cluster batches); VV-PROT-02 with the in-process server and fake Slurm |
-| **P6** | Cytometry in protocols (0.48.0) | `cytometry.gate` and `cytometry.classify` steps; pooled post-batch table ready for Cytometry | Gates and trained classifiers give the same classes in batch as interactively |
+| **P6** | Cytometry in protocols (0.48.0) | `cytometry.gate` and `cytometry.classify` steps; pooled post-batch table ready for Cytometry | Gates and trained classifiers give the same classes in batch as interactively: VV-PROT-09 |
 | **P7** | Real-data acceptance | The requester's datasets and sign-off (§5.4); manual chapter with screenshots | §5.4 met; requester signs off |
 
 P1 is the foundation for everything else. P2 and P3 can overlap once P1's step interface

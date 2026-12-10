@@ -1,5 +1,6 @@
-"""*Run batch…* (this computer): a protocol on many datasets, each with its own region
-(RQ-BAT-09, 10).
+"""*Run batch…*: a protocol on many datasets, each with its own region (RQ-BAT-09, 10), on
+this computer, on this computer with the GPU steps sent to a server (RQ-BAT-05), or as a
+batch job on a Slurm cluster or a workstation over SSH (RQ-BAT-06, 08).
 
 The datasets are checked against the protocol as they are added. Each row has a Region,
 *Whole image* by default; select rows and choose *Draw…* (the dataset opens in the viewer
@@ -8,9 +9,14 @@ layer in the viewer) or *From a file…* (a region TIFF or shapes CSV, or a fold
 matched by dataset name). One region can serve several datasets of the same size and voxel
 size. The batch runs in the background with the headless runner and can be cancelled; the
 regions are stored with the results as `regions/<dataset>.tif`.
+
+On a cluster or workstation the files are uploaded, or named by their paths there and checked
+there (*Check on the cluster*); the regions are uploaded with the batch. The job runs without
+napari; *Batch jobs…* follows it and fetches the results.
 """
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -31,6 +37,7 @@ from qtpy.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
+    QWidget,
 )
 
 from .protocol import regions as _regions
@@ -42,11 +49,40 @@ DRAWING = "region to draw"
 
 class _Relay(QObject):
     message = Signal(str)
+    checked = Signal(object)  # rows from a check on the cluster, or an error string
+    submitted = Signal(object)  # the batch record, or an error string
+
+
+LOCAL, SERVER, CLUSTER = "local", "server", "cluster"
+UPLOAD, ON_CLUSTER = "upload", "on cluster"
+
+
+def _where_choices(servers, clusters):
+    """[(text, (kind, server dict or cluster profile or None))] for the Run on box."""
+    choices = [("This computer", (LOCAL, None))]
+    for s in servers:
+        choices.append((f"This computer, GPU steps on the server {s.get('name') or s.get('url')}", (SERVER, s)))
+    for p in clusters:
+        kind = "workstation over SSH" if p.scheduler == "none" else "Slurm cluster"
+        choices.append((f"{p.name} ({kind}): a batch job", (CLUSTER, p)))
+    return choices
 
 
 class BatchDialog(QDialog):
-    def __init__(self, viewer, protocol, parent=None):
+    def __init__(self, viewer, protocol, parent=None, servers=None, clusters=None, prompts=None,
+                 records_path=None):
         super().__init__(parent)
+        if servers is None:
+            from ._remote import load_servers
+
+            servers = load_servers()
+        if clusters is None:
+            from ._cluster import load_profiles
+
+            clusters = load_profiles()
+        self.prompts = prompts
+        self.records_path = records_path
+        self.record = None  # the last batch submitted to a cluster
         self.setWindowTitle(f"Run batch: {protocol.name or 'protocol'}")
         self.setWindowModality(Qt.NonModal)
         self.resize(720, 560)
@@ -63,12 +99,48 @@ class BatchDialog(QDialog):
                        "select rows to give them a region.")
         intro.setWordWrap(True)
         layout.addWidget(intro)
+
+        where_row = QHBoxLayout()
+        where_row.addWidget(QLabel("Run on"))
+        self.where = QComboBox()
+        for text, data in _where_choices(servers, clusters):
+            self.where.addItem(text, data)
+        self.where.setToolTip("Steps marked 'Send to the GPU' in the editor run on the server, or on the cluster's "
+                              "GPU; everything runs there in a cluster batch job")
+        where_row.addWidget(self.where, 1)
+        self.data_mode = QComboBox()
+        self.data_mode.addItem("Upload the files from this computer", UPLOAD)
+        self.data_mode.addItem("Files already on the cluster", ON_CLUSTER)
+        where_row.addWidget(self.data_mode)
+        jobs = QPushButton("Batch jobs…")
+        jobs.setToolTip("Follow, fetch, cancel, resubmit or remove batch jobs on clusters and workstations")
+        jobs.clicked.connect(lambda: self.show_batch_jobs())
+        where_row.addWidget(jobs)
+        layout.addLayout(where_row)
+        self.remote_row = QWidget()
+        rrow = QHBoxLayout(self.remote_row)
+        rrow.setContentsMargins(0, 0, 0, 0)
+        rrow.addWidget(QLabel("Paths there"))
+        self.remote_paths = QLineEdit()
+        self.remote_paths.setPlaceholderText("files or folders on the cluster, separated by ;")
+        rrow.addWidget(self.remote_paths, 1)
+        rrow.addWidget(QLabel("pattern"))
+        self.remote_pattern = QLineEdit("*")
+        self.remote_pattern.setMaximumWidth(90)
+        rrow.addWidget(self.remote_pattern)
+        self.check_btn = QPushButton("Check on the cluster")
+        self.check_btn.clicked.connect(lambda: self.check_remote())
+        rrow.addWidget(self.check_btn)
+        layout.addWidget(self.remote_row)
+
         row = QHBoxLayout()
+        self.add_buttons = []
         for text, slot in (("Add files…", lambda: self.add_files()), ("Add folder…", lambda: self.add_folder()),
                            ("Remove", lambda: self.remove_selected())):
             b = QPushButton(text)
             b.clicked.connect(lambda _=False, s=slot: s())
             row.addWidget(b)
+            self.add_buttons.append(b)
         row.addStretch(1)
         layout.addLayout(row)
         self.table = QTableWidget(0, len(COLUMNS))
@@ -107,7 +179,8 @@ class BatchDialog(QDialog):
         layout.addWidget(self.use_btn)
 
         out_row = QHBoxLayout()
-        out_row.addWidget(QLabel("Results in"))
+        self.out_label = QLabel("Results in")
+        out_row.addWidget(self.out_label)
         self.out = QLineEdit()
         self.out.setPlaceholderText("a folder for the results")
         out_row.addWidget(self.out, 1)
@@ -136,9 +209,139 @@ class BatchDialog(QDialog):
         layout.addWidget(self.status)
         self._relay = _Relay()
         self._relay.message.connect(self.log.appendPlainText)
+        self._relay.checked.connect(self._checked_remote)
+        self._relay.submitted.connect(self._submitted)
+        self._busy = False
+        self._clients = {}
+        self.where.currentIndexChanged.connect(lambda _=0: self._where_changed())
+        self.data_mode.currentIndexChanged.connect(lambda _=0: self._where_changed())
+        self._where_changed()
         viewer.layers.events.inserted.connect(self._fill_layers)
         viewer.layers.events.removed.connect(self._fill_layers)
         self._fill_layers()
+
+    # ---- where (RQ-BAT-05, 06, 08) -----------------------------------------------------------
+
+    def where_kind(self):
+        return self.where.currentData()[0]
+
+    def set_where(self, text_or_kind, data_mode=None):
+        """Choose Run on by its text (or its start), or the first of a kind."""
+        for i in range(self.where.count()):
+            if self.where.itemText(i).startswith(text_or_kind) or self.where.itemData(i)[0] == text_or_kind:
+                self.where.setCurrentIndex(i)
+                break
+        else:
+            raise ValueError(f"no Run on choice {text_or_kind!r}")
+        if data_mode is not None:
+            self.data_mode.setCurrentIndex(self.data_mode.findData(data_mode))
+
+    def remote_data(self):
+        return self.where_kind() == CLUSTER and self.data_mode.currentData() == ON_CLUSTER
+
+    def _where_changed(self):
+        kind = self.where_kind()
+        remote = self.remote_data()
+        self.data_mode.setVisible(kind == CLUSTER)
+        self.remote_row.setVisible(remote)
+        for b in self.add_buttons[:2]:
+            b.setEnabled(not remote)
+        self.draw_btn.setEnabled(not remote)
+        self.resume.setEnabled(kind != CLUSTER)
+        self.stop_on_fail.setEnabled(True)
+        self.out_label.setText("Fetch results to" if kind == CLUSTER else "Results in")
+        self.out.setPlaceholderText("optional: where Fetch results puts them" if kind == CLUSTER
+                                    else "a folder for the results")
+        if self._worker is None and not self._busy:
+            self.run_btn.setText("Submit batch job" if kind == CLUSTER else "Run")
+        # the rows are files here, or files there: never both
+        from .protocol.cluster import RemoteDataset
+
+        mixed = [r for r in self.rows if r["ds"] is not None and isinstance(r["ds"], RemoteDataset) != remote]
+        if mixed:
+            self.rows = [r for r in self.rows if r not in mixed]
+            self.refresh()
+            self.status.setText(f"Removed {len(mixed)} datasets that are {'on this computer' if remote else 'on the cluster'}.")
+        if kind == SERVER:
+            gpu = [s.get("op") for s in self.protocol.enabled() if s.get("run_on") == "gpu"]
+            if not gpu:
+                self.status.setText("No step of this protocol is marked 'Send to the GPU' (in the editor): "
+                                    "everything will run on this computer.")
+
+    def _cluster_client(self):
+        from .protocol.cluster import ProtocolBatchClient
+
+        profile = self.where.currentData()[1]
+        if profile.name not in self._clients:
+            self._clients[profile.name] = ProtocolBatchClient(profile, self._prompts())
+        return self._clients[profile.name]
+
+    def _prompts(self):
+        if self.prompts is None:
+            from ._cluster_ui import QtPrompts
+
+            self.prompts = QtPrompts(self)
+        return self.prompts
+
+    def _in_background(self, what, fn, signal, background=True):
+        """Run `fn` off the GUI thread (logins may ask for codes); `signal` gets its result,
+        or the error as a string."""
+        if self._busy:
+            return False
+        self._busy = True
+        self.run_btn.setEnabled(False)
+        self.check_btn.setEnabled(False)
+        self.status.setText(what)
+
+        def work():
+            try:
+                result = fn()
+            except Exception as e:  # noqa: BLE001  (shown in the dialog)
+                result = f"{type(e).__name__}: {e}" if not str(e) else str(e)
+            signal.emit(result)
+
+        if background:
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            work()
+        return True
+
+    def _idle(self):
+        self._busy = False
+        self.run_btn.setEnabled(True)
+        self.check_btn.setEnabled(True)
+
+    def check_remote(self, paths=None, pattern=None, background=True):
+        """Check datasets on the cluster (paths there) against the protocol, there."""
+        if self.where_kind() != CLUSTER:
+            return False
+        paths = paths if paths is not None else [p.strip() for p in self.remote_paths.text().split(";") if p.strip()]
+        pattern = pattern or self.remote_pattern.text().strip() or "*"
+        if not paths:
+            self.status.setText("Enter the paths of the files or folders on the cluster.")
+            return False
+        client = self._cluster_client()
+        return self._in_background(f"Checking {len(paths)} paths on {client.profile.name}…",
+                                   lambda: client.check(self.protocol, paths, pattern), self._relay.checked,
+                                   background)
+
+    def _checked_remote(self, result):
+        self._idle()
+        if isinstance(result, str):
+            self.status.setText(f"The check failed: {result}")
+            return
+        known = {r["name"] for r in self.rows}
+        for ds, name, ok, lines in result:
+            if name not in known:
+                self.rows.append({"ds": ds, "name": name, "ok": ok, "lines": lines, "region": None})
+        self.refresh()
+
+    def show_batch_jobs(self):
+        from ._batch_ui import BatchJobsDialog
+
+        dialog = BatchJobsDialog(self, prompts=self._prompts(), protocol_records_path=self.records_path)
+        dialog.show()
+        return dialog
 
     # ---- datasets ----------------------------------------------------------------------------
 
@@ -311,6 +514,10 @@ class BatchDialog(QDialog):
         if not rows:
             return None
         ds = rows[0]["ds"]
+        if not hasattr(ds, "open") and type(ds).__name__ == "RemoteDataset":
+            self.status.setText("A dataset on the cluster cannot be drawn on here: draw on a copy on this computer "
+                                "and use From a layer, or use From a file….")
+            return None
         image = None
         for ch in ds.channels:
             image = self.viewer.add_image(ch.data, name=ch.layer_name, scale=ch.scale, blending="additive",
@@ -352,6 +559,8 @@ class BatchDialog(QDialog):
             self.out.setText(path)
 
     def run(self, background=True):
+        if self.where_kind() == CLUSTER:
+            return self.submit(background)
         if self._worker is not None:
             self._cancel = True
             self.status.setText("Cancelling after the current step…")
@@ -371,12 +580,19 @@ class BatchDialog(QDialog):
         out = Path(self.out.text().strip())
         self._cancel = False
         self.log.clear()
+        backends = {}
+        if self.where_kind() == SERVER:
+            from ._remote import RemoteProcess
+
+            s = self.where.currentData()[1]
+            backends["server"] = RemoteProcess(s["url"], s.get("token", ""), name=s.get("name"),
+                                               cafile=s.get("cafile") or None)
 
         def work():
             return run_batch(self.protocol, [], out, stop_on_fail=self.stop_on_fail.isChecked(),
                              resume=self.resume.isChecked(), workspace=self.workspace.isChecked(),
                              progress=self._relay.message.emit, cancelled=lambda: self._cancel,
-                             regions=self.regions(), checked=checked)
+                             regions=self.regions(), checked=checked, backends=backends)
 
         if not background:
             return self._done(work())
@@ -390,6 +606,65 @@ class BatchDialog(QDialog):
         self.status.setText("Running…")
         worker.start()
         return worker
+
+    def submit(self, background=True):
+        """Submit the datasets that pass the check as a batch job on the chosen cluster or
+        workstation (the regions go with it)."""
+        if self._busy:
+            return None
+        if not self.rows:
+            self.status.setText("Add datasets first.")
+            return None
+        if self._drawing is not None:
+            self.status.setText("Finish the region being drawn (Use this region) first.")
+            return None
+        failing = [r["name"] for r in self.rows if not r["ok"]]
+        if failing and self.stop_on_fail.isChecked():
+            self.status.setText(f"Not submitted: {', '.join(failing)} fail the check.")
+            return None
+        rows = [r for r in self.rows if r["ok"] and r["ds"] is not None]
+        if not rows:
+            self.status.setText("No dataset passes the check.")
+            return None
+        client = self._cluster_client()
+        upload = not self.remote_data()
+        datasets = [r["ds"] for r in rows]
+        regions = {r["name"]: r["region"] for r in rows if r["region"] is not None}
+        self.log.clear()
+        if failing:
+            self.log.appendPlainText(f"Left out (fail the check): {', '.join(failing)}")
+
+        def work():
+            gen = client.submit(self.protocol, datasets, regions=regions, upload=upload,
+                                workspace=self.workspace.isChecked(), local_out=self.out.text().strip(),
+                                records_path=self.records_path)
+            try:
+                while True:
+                    item = next(gen)
+                    if isinstance(item, str):
+                        self._relay.message.emit(item)
+            except StopIteration as stop:
+                return stop.value
+
+        self._in_background(f"Submitting {len(rows)} datasets to {client.profile.name}…", work,
+                            self._relay.submitted, background)
+        return True
+
+    def _submitted(self, result):
+        self._idle()
+        if isinstance(result, str):
+            self.status.setText(f"Not submitted: {result}")
+            return
+        self.record = result
+        self.status.setText(f"<b>Submitted</b> batch {result.id} on {result.cluster} (job {result.job_id}): "
+                            f"{result.count} datasets. napari need not stay open; follow it and fetch the "
+                            "results under Batch jobs….")
+
+    def done(self, result):
+        for client in self._clients.values():
+            client.close()
+        self._clients = {}
+        super().done(result)
 
     def _failed(self, e):
         self._worker = None

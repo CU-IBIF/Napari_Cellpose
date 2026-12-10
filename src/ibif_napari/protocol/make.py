@@ -34,6 +34,11 @@ def make_protocol(entries, targets, name="", description="", author=""):
     targets = list(dict.fromkeys(targets))
     if not targets:
         raise ValueError("choose at least one result to make a protocol from")
+    from . import cytometry as pc
+
+    cyto = [t[len(pc.TARGET):] for t in targets if t.startswith(pc.TARGET)]  # Cytometry of these tables
+    targets = [t for t in targets if not t.startswith(pc.TARGET)]
+    targets += [f"table:{name}" for name in cyto if f"table:{name}" not in targets]
     missing = [t for t in targets if t not in producer]
     if missing:
         raise ValueError("not in the experiment record (made before it, or by hand): " + ", ".join(missing))
@@ -151,7 +156,10 @@ def make_protocol(entries, targets, name="", description="", author=""):
             manual.setdefault(sid, {"kind": "region", "rule": "per dataset", "drop_outside": True,
                                     "note": f"{step.title} ran on a painted region; a batch uses the region "
                                             "chosen for each dataset (the whole image by default)"})
-    keep = []
+    _cyto_last = {}
+    for table in cyto:
+        _cyto_last[table] = _add_cytometry(entries, table, producer, {**input_of, **ref_of}, steps, proto_inputs, manual, notes, new_id)
+    keep = [_cyto_last[t] for t in cyto if t in _cyto_last]  # the last Cytometry step of each table
     for t in targets:
         r = ref_of.get(t)
         if r is None:  # a file's channel chosen as a result: nothing to make
@@ -166,6 +174,70 @@ def make_protocol(entries, targets, name="", description="", author=""):
                         keep=keep, manual=manual, notes=notes)
     protocol.check()
     return protocol
+
+
+def _add_cytometry(entries, table, producer, ref_of, steps, proto_inputs, manual, notes, new_id):
+    """The Cytometry steps that repeat the gates, phenotypes and classifiers applied to
+    `table` (a measurement table made by a step of the protocol)."""
+    from . import cytometry as pc
+
+    tid = f"table:{table}"
+    if tid not in ref_of:
+        raise ValueError(f"Cytometry: the table {table!r} was not made by steps a protocol can repeat")
+    made, extra = pc.from_record(entries, table)
+    notes.extend(extra)
+    if not made:
+        raise ValueError(f"Cytometry: nothing was gated or classified in {table!r}")
+    renames = _renames(producer[tid][0], ref_of, steps, proto_inputs)
+    source, analysis = ref_of[tid], {"actions": []}
+    for n, (kind, data) in enumerate(made, 1):
+        sid = new_id()
+        if kind == "gates":
+            analysis = data
+            drawn = [a for a in data["actions"] if a["do"] in ("gate", "image gate")]
+            step = {"id": sid, "key": "cytometry.gate", "title": "Cytometry: gates and phenotypes",
+                    "name": f"{table} cytometry" if n == len(made) else f"{table} gated ({sid})",
+                    "names": {"counts": f"{table} counts" if n == len(made) else f"{table} counts ({sid})"},
+                    "params": {"analysis": data, "renames": renames, "image_gates": "apply"},
+                    "inputs": {"table": source}}
+            if drawn:
+                plot = sum(a["do"] == "gate" for a in drawn)
+                manual[sid] = {"kind": "gate", "rule": "apply",
+                               "note": f"{plot} gate(s) drawn on the plot and {len(drawn) - plot} on the image "
+                                       "are applied with the same limits to every dataset"}
+        else:
+            step = {"id": sid, "key": "cytometry.classify", "title": "Cytometry: classify with a trained model",
+                    "name": f"{table} cytometry" if n == len(made) else f"{table} {data['name']} ({sid})",
+                    "params": {"model": data.get("model") or "", "model_name": data.get("model_name") or "",
+                               "model_hash": data.get("model_hash") or "", "name": data["name"],
+                               "population": pc.population_rule(data.get("population") or ["all"], analysis),
+                               "renames": renames},
+                    "inputs": {"table": source}}
+        steps.append(step)
+        source = sid
+    return source
+
+
+def _renames(entry, ref_of, steps, proto_inputs):
+    """{channel name in the session: its name in a batch} for the channels a measurement
+    table was measured in (its columns are named after them)."""
+    from .format import Protocol, is_step_ref, split_ref
+
+    temp = Protocol(steps=steps, inputs=proto_inputs, made_with={})
+    out = {}
+    for r in (entry.get("inputs") or {}).get("channels") or []:
+        ref = ref_of.get(r.get("id")) if isinstance(r, dict) and r.get("name") else None
+        if ref is None:
+            continue
+        if is_step_ref(ref):
+            sid, port = split_ref(ref)
+            step = next(s for s in steps if s["id"] == sid)
+            name = temp.output_name(step, port or temp.output_ports(step)[0])
+        else:
+            name = ref
+        if r["name"] != name:
+            out[r["name"]] = name
+    return out
 
 
 def _refs(e):

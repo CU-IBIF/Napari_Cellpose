@@ -172,6 +172,7 @@ def _load_builtin():
     from . import segmentation  # noqa: F401
     from . import secondary  # noqa: F401
     from . import measure  # noqa: F401
+    from . import cytometry  # noqa: F401
 
 
 def drain(gen):

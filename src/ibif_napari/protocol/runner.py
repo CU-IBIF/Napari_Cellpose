@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 import time
@@ -64,6 +65,7 @@ def run_protocol(protocol, dataset, out, *, backends=None, progress=None, cancel
     out = Path(out)
     say = progress or (lambda message: None)
     stop = cancelled or (lambda: False)
+    backends = {} if backends is None else backends
     phash, dfp = protocol.hash(), dataset.fingerprint()
     if region is not None:
         from .regions import fits
@@ -125,7 +127,8 @@ def run_protocol(protocol, dataset, out, *, backends=None, progress=None, cancel
         params = protocol.params(step)
         manual = (protocol.manual or {}).get(sid)
         if manual and manual.get("rule") == "stop" and not (manual["kind"] == "region" and region is not None):
-            why = "has no region" if manual["kind"] == "region" else "is a manual step"
+            why = {"region": "has no region", "gate": "has gates to check on this dataset"}.get(
+                manual["kind"], "is a manual step")
             report.update(status="needs review", message=f"{sid} ({title}) {why}: stopped for review")
             break
         restrict = region if region is not None and sid in protocol.region_steps() else None
@@ -134,7 +137,7 @@ def run_protocol(protocol, dataset, out, *, backends=None, progress=None, cancel
             outputs = _load_checkpoint(ck, protocol, step) if sid in state["done"] else None
             reused = outputs is not None
             if outputs is None:
-                outputs = _run_step(protocol, step, values, axis_scale, backends or {}, say, stop,
+                outputs = _run_step(protocol, step, values, axis_scale, backends, say, stop,
                                     f"{dataset.name}: {sid}", region=restrict)
                 _save_checkpoint(ck, protocol, step, outputs)
                 state["done"].append(sid)
@@ -168,9 +171,10 @@ def run_protocol(protocol, dataset, out, *, backends=None, progress=None, cancel
             extra["region"] = {"source": restrict.source, "fingerprint": restrict.fingerprint(),
                                "drop_outside": protocol.drop_outside(step)}
         record.add(step["key"], title=title, settings=params, inputs=_named_inputs(step, values, ids),
-                   outputs=made, seconds=seconds, run=run, protocol_step=sid, ran_on="this computer", **extra)
+                   outputs=made, seconds=seconds, run=run, protocol_step=sid,
+                   ran_on=where_ran(step, backends), **extra)
         entry = {"id": sid, "key": step["key"], "title": title, "status": "finished", "seconds": seconds,
-                 "settings": params, "outputs": made}
+                 "settings": params, "outputs": made, "ran_on": where_ran(step, backends)}
         if restrict is not None:
             entry["region"] = extra["region"]
         if reused:
@@ -249,7 +253,7 @@ def _resolve(ref, values):
 def _run_step(protocol, step, values, axis_scale, backends, say, stop, where, region=None):
     key, params, inputs = step["key"], protocol.params(step), step.get("inputs") or {}
     if key == "processing":
-        return _run_processing(protocol, step, values, axis_scale, say)
+        return _run_processing(protocol, step, values, axis_scale, say, backends)
     if key == "extract":
         src = _resolve(inputs["image"], values)
         port = protocol.output_ports(step)[0]
@@ -270,13 +274,17 @@ def _run_step(protocol, step, values, axis_scale, backends, say, stop, where, re
             resolved[port.name] = [(r, _resolve(r, values)) for r in ref]
         else:
             resolved[port.name] = (ref, _resolve(ref, values))
+    if spec.inputs and all(p.kind == "table" for p in spec.inputs):
+        return _run_table_step(protocol, step, spec, resolved, params, backends, say, where)
     first = next(v for v in resolved.values() if not isinstance(v, list))[1]
     axes = first.axes
     spatial = "".join(a for a in axes if a in "ZYX")
     lead = len(axes) - len(spatial)
     shape = np.shape(first.data)
+    backend = _backend(spec, backends, step)
     ctx = _steps.Context(spacing=tuple(axis_scale.get(a, 1.0) for a in spatial),
-                         origin=(0.0,) * len(spatial), backend=_backend(spec, backends), where="")
+                         origin=(0.0,) * len(spatial), backend=backend,
+                         remote=backend is not None and not getattr(backend, "local", True), where="")
     crop, painted = None, None
     if region is not None:
         from .regions import crop_and_mask
@@ -350,14 +358,45 @@ def _run_step(protocol, step, values, axis_scale, backends, say, stop, where, re
     return out
 
 
+def _run_table_step(protocol, step, spec, resolved, params, backends, say, where):
+    """A step over whole tables (every time point and position at once), e.g. Cytometry."""
+    from .. import steps as _steps
+
+    block = {}
+    for name, val in resolved.items():
+        value = val[1]
+        if value.kind != "table":
+            raise ValueError(f"{name}: {value.name} is not a table")
+        block[name] = value.data
+    ctx = _steps.Context(backend=_backend(spec, backends, step))
+    gen = spec.execute(block, params, ctx)
+    try:
+        while True:
+            message = next(gen)
+            if isinstance(message, str) and message:
+                say(f"{where}: {message}")
+    except StopIteration as done:
+        result = done.value
+    return {p.name: Value(result[p.name], None, "table", protocol.output_name(step, p.name))
+            for p in spec.outputs if result.get(p.name) is not None}
+
+
 def _block_max(data, axis):
     return np.asarray(data).max(axis=axis)
 
 
-def _backend(spec, backends):
-    """Where a GPU step runs: given by the caller, else this computer's process."""
+CELLPOSE_BACKEND = "IBIF_NAPARI_CELLPOSE_BACKEND"  # a stand-in Cellpose module (tests and V&V only)
+SERVER_STEPS = ("segment.cellpose",)  # steps a facility server runs (it runs Cellpose and pipelines)
+
+
+def _backend(spec, backends, step=None):
+    """Where a GPU step runs: on the server given (`backends["server"]`, for steps marked
+    "run_on": "gpu" that it can run), the process given for the step, else this computer."""
     if not spec.gpu:
         return None
+    server = backends.get("server")
+    if server is not None and spec.key in SERVER_STEPS and (step or {}).get("run_on") == "gpu":
+        return server
     if spec.key in backends:
         return backends[spec.key]
     if spec.key == "segment.stardist":
@@ -366,10 +405,24 @@ def _backend(spec, backends):
         return _stardist.get_process()
     from .. import _process
 
+    if os.environ.get(CELLPOSE_BACKEND):
+        key = "_standin"
+        if key not in backends:
+            backends[key] = _process.CellposeProcess(backend=os.environ[CELLPOSE_BACKEND])
+        return backends[key]
     return _process.get_process()
 
 
-def _run_processing(protocol, step, values, axis_scale, say):
+def where_ran(step, backends):
+    """Where a step ran, for the record and the report."""
+    server = (backends or {}).get("server")
+    if server is not None and step.get("run_on") == "gpu" and (
+            step["key"] in SERVER_STEPS or step["key"] == "processing"):
+        return getattr(server, "name", "a server")
+    return "this computer"
+
+
+def _run_processing(protocol, step, values, axis_scale, say, backends=None):
     from .._processing.base import Stack
     from .._processing.pipeline import Pipeline
 
@@ -382,9 +435,21 @@ def _run_processing(protocol, step, values, axis_scale, say):
     spacing = {a: axis_scale.get(a, 1.0) for a in axes if a in "ZYX"}
     reference = params.get("reference") if params.get("reference") in channels else ports[0]
     stack = Stack(channels, axes, spacing, reference)
-    result = Pipeline.from_dict(params["pipeline"]).run(
-        stack, progress=lambda fraction, message="": say(f"processing: {message}") if message else None)
-    return {port: Value(result.stack.channels[port], axes, "image", protocol.output_name(step, port)) for port in ports}
+    pipeline = Pipeline.from_dict(params["pipeline"])
+    server = (backends or {}).get("server")
+    if server is not None and step.get("run_on") == "gpu":  # on the facility server, a position at a time
+        gen = server.process(stack, pipeline)
+        try:
+            while True:
+                message = next(gen)
+                if message:
+                    say(f"processing: {message}")
+        except StopIteration as done:
+            out_stack = done.value[0]
+    else:
+        out_stack = pipeline.run(
+            stack, progress=lambda fraction, message="": say(f"processing: {message}") if message else None).stack
+    return {port: Value(out_stack.channels[port], axes, "image", protocol.output_name(step, port)) for port in ports}
 
 
 def _named_inputs(step, values, ids):
@@ -648,17 +713,7 @@ def run_batch(protocol, paths, out, *, pattern="*", stop_on_fail=False, resume=T
                 if o["kind"] == "table":
                     pooled.setdefault(o["name"], []).append((name, folder / o["file"]))
     if pooled:
-        import pandas as pd
-
-        (out / "pooled").mkdir(exist_ok=True)
-        for table, parts in pooled.items():
-            frames = []
-            for dname, path in parts:
-                f = pd.read_csv(path)
-                f.insert(0, "dataset", dname)
-                frames.append(f)
-            pd.concat(frames, ignore_index=True).to_csv(out / "pooled" / f"{_safe(table)}.csv", index=False)
-        summary["pooled"] = sorted(f"pooled/{_safe(t)}.csv" for t in pooled)
+        summary["pooled"] = pool_tables(out, pooled)
     states = [d["status"] for d in summary["datasets"]]
     summary["status"] = "finished" if states and all(s == "finished" for s in states) else (
         "cancelled" if "cancelled" in states else "finished with problems")
@@ -666,6 +721,31 @@ def run_batch(protocol, paths, out, *, pattern="*", stop_on_fail=False, resume=T
     _write_json(out / "batch.json", summary)
     progress(f"{states.count('finished')} of {len(states)} datasets finished; results in {out}")
     return summary
+
+
+def pool_tables(out, pooled):
+    """Write `<out>/pooled/<table>.csv` from {table: [(dataset, csv path)]}: each table over
+    the datasets, with a `dataset` column. Returns the files written (relative to `out`)."""
+    import pandas as pd
+
+    (Path(out) / "pooled").mkdir(exist_ok=True)
+    for table, parts in pooled.items():
+        frames = []
+        for dname, path in parts:
+            f = pd.read_csv(path)
+            f.insert(0, "dataset", dname)
+            frames.append(f)
+        pd.concat(frames, ignore_index=True).to_csv(Path(out) / "pooled" / f"{_safe(table)}.csv", index=False)
+    return sorted(f"pooled/{_safe(t)}.csv" for t in pooled)
+
+
+def describe(ds):
+    """What a dataset is, as JSON (for a check run on a cluster): its name, file, image and
+    grid, so regions can be drawn for it elsewhere."""
+    ch = ds.channels[0]
+    return {"name": ds.name, "path": ds.path, "image": ds.image, "axes": ch.axes,
+            "shape": [int(n) for n in ch.data.shape], "scale": [float(x) for x in ch.scale],
+            "channels": ds.describe()}
 
 
 def _regions_for(regions, checked):
@@ -711,6 +791,10 @@ def main(argv=None):
                    help="run nothing if any dataset fails the check (default: skip it and go on)")
     p.add_argument("--no-resume", action="store_true", help="redo datasets and steps already finished")
     p.add_argument("--no-workspace", action="store_true", help="do not write a workspace per dataset")
+    p.add_argument("--json", action="store_true", help="with --check: the result as JSON")
+    p.add_argument("--server", default=None,
+                   help="send the GPU steps (Cellpose, and pipelines marked for the GPU) to this facility "
+                        "server, by its name under Servers… (or its URL with IBIF_NAPARI_SERVER_TOKEN set)")
     p.add_argument("--regions", type=Path, default=None,
                    help="a folder of region files (<dataset>.tif mask or <dataset>.csv shapes); "
                         "datasets without one are segmented whole")
@@ -720,6 +804,11 @@ def main(argv=None):
     except (OSError, ValueError) as e:
         print(f"ibif-napari-run: {args.protocol}: {e}", file=sys.stderr)
         return 2
+    if args.check and args.json:
+        rows = [dict(describe(ds) if ds is not None else {"name": name}, ok=ok, lines=lines)
+                for ds, name, ok, lines in preflight(protocol, args.datasets, args.pattern)]
+        print(json.dumps({"datasets": rows}))
+        return 1 if any(not r["ok"] for r in rows) else 0
     if args.check:
         bad = 0
         for _, name, ok, lines in preflight(protocol, args.datasets, args.pattern):
@@ -728,10 +817,32 @@ def main(argv=None):
             for line in lines:
                 print(f"       {line}")
         return 1 if bad else 0
+    backends = {}
+    if args.server:
+        try:
+            backends["server"] = server_process(args.server)
+        except ValueError as e:
+            print(f"ibif-napari-run: {e}", file=sys.stderr)
+            return 2
     summary = run_batch(protocol, args.datasets, args.out or Path("results"), pattern=args.pattern,
                         stop_on_fail=args.stop_on_fail, resume=not args.no_resume,
-                        workspace=not args.no_workspace, regions=args.regions)
+                        workspace=not args.no_workspace, regions=args.regions, backends=backends)
     return 0 if summary["status"] == "finished" else 1
+
+
+def server_process(name):
+    """A `RemoteProcess` for a saved server (by name) or a URL (token from the environment)."""
+    from .._remote import RemoteProcess, load_servers
+
+    for s in load_servers():
+        if s.get("name") == name or s.get("url") == name:
+            return RemoteProcess(s["url"], s.get("token", ""), name=s.get("name"), cafile=s.get("cafile") or None)
+    if name.startswith(("http://", "https://")):
+        token = os.environ.get("IBIF_NAPARI_SERVER_TOKEN", "")
+        if not token:
+            raise ValueError("set IBIF_NAPARI_SERVER_TOKEN to the server's access token")
+        return RemoteProcess(name, token)
+    raise ValueError(f"no saved server called {name!r} (add it under Servers… in the Cellpose panel)")
 
 
 if __name__ == "__main__":

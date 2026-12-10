@@ -54,7 +54,14 @@ class CytometryWidget(QWidget):
         layout.addLayout(form)
         self.use_btn = QPushButton("Use these objects")
         self.use_btn.clicked.connect(self.use)
-        layout.addWidget(self.use_btn)
+        use_row = QHBoxLayout()
+        use_row.addWidget(self.use_btn, 1)
+        self.pooled_btn = QPushButton("Open a batch's pooled table…")
+        self.pooled_btn.setToolTip("The objects of every dataset of a protocol batch (pooled/<table>.csv in its "
+                                   "results), to gate or cluster them together")
+        self.pooled_btn.clicked.connect(lambda: self.open_pooled())
+        use_row.addWidget(self.pooled_btn)
+        layout.addLayout(use_row)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
@@ -169,6 +176,37 @@ class CytometryWidget(QWidget):
             text += (f" The clustering results ({', '.join(dropped)}) were for other objects and were "
                      "cleared; gates drawn on their maps select nothing until they are run again.")
         self.status.setText(text)
+
+    def open_pooled(self, path=None):
+        """Analyse a protocol batch's pooled table: every dataset's objects, with a
+        `dataset` column that keeps them apart. No objects layer (they are in many
+        files); returns the table's name."""
+        from pathlib import Path
+
+        import pandas as pd
+
+        if not path:
+            from qtpy.QtWidgets import QFileDialog
+
+            path, _ = QFileDialog.getOpenFileName(self, "A batch's pooled table", "", "Tables (*.csv)")
+            if not path:
+                return None
+        table = _measure.upgrade_table(pd.read_csv(path))
+        if "dataset" not in table.columns:
+            self.status.setText(f"{Path(path).name} has no dataset column: open a pooled table from a batch's "
+                                "pooled folder.")
+            return None
+        name = f"pooled: {Path(path).stem}"
+        _measure.remember(self.viewer, {**_measure.tables_of(self.viewer), name: table})
+        self._fill_tables()
+        self.table_box.setCurrentText(name)
+        self.state.set_table(name, table, None)
+        self._used = table
+        n = table["dataset"].nunique()
+        self.status.setText(f"Analysing {len(table):,} objects of {n} dataset{'s' if n != 1 else ''} from "
+                            f"{Path(path).name}. They are not shown on an image (they come from {n} files); "
+                            "gate, cluster and classify them here.")
+        return name
 
     # ---- summary ---------------------------------------------------------------------------
 

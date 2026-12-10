@@ -331,6 +331,34 @@ apply to) is saved
 with the workspace and restored when it is opened. Phenotypes are saved as rules, not
 as lists of objects, so the same tree can type the next acquisition.
 
+## In protocols and batches
+
+What you gate and classify here can be repeated on many datasets by a protocol (see the
+Protocol section and [protocols-and-batch-plan.md](protocols-and-batch-plan.md)):
+
+- **Make protocol from selected layers…** with *and their Cytometry* ticked (the default)
+  adds the analysis of each selected objects table as steps after its Measure step:
+  - `cytometry.gate` replays your gates (with the populations they were drawn within),
+    image gates and phenotypes, in order, and adds the same columns as here: `gate: X`,
+    `image gate: X`, `phenotype`, its path and levels, and `in phenotype: X`. It also
+    writes a counts table (objects and % of all per population).
+  - `cytometry.classify` applies a trained classifier to the population it was applied
+    to here, adding `<name> class`, `<name> confidence`, `<name> p <class>` and
+    `<name> class name`. The protocol names the model folder and its fingerprint; a moved
+    model is found again in the model library by name and fingerprint, and another
+    version is refused.
+  - Columns are renamed from your layer names to the protocol's inputs (`e1 CD3 mean`
+    becomes `CD3 mean`), also inside transforms such as `asinh(...)`.
+- **Drawn gates are fixed limits.** A gate is applied with the same vertices to every
+  dataset, which is right only if the datasets were acquired and measured alike. The
+  protocol notes this on the gate step; set its rule to *stop for review* in the Protocol
+  tab to check each dataset's gating by hand instead. Image gates (drawn on one image) are
+  applied with their polygons too, or with *image gates: all* to every object.
+- **Clustering is not repeated per dataset** (clusters found separately would not match).
+  The batch writes a **pooled table** (`pooled/<table> cytometry.csv`, with a `dataset`
+  column); **Open a batch's pooled table…** opens it here, every dataset's objects
+  together, to cluster, gate or classify once. They are not shown on an image.
+
 ## Roadmap
 
 The section is being built in stages. **Phase 1** (gating, subgating, image gates and

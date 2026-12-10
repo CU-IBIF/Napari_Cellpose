@@ -18,8 +18,9 @@ LIMITATIONS = [
     "check against annotated real images.",
     "Nikon ND2 files cannot be written by open tools, so the ND2 reader is covered by its unit "
     "tests (tests/test_reader.py), not by this suite.",
-    "Interactive steps (painting, the 3D brush, dialogs, remote servers and clusters) are covered "
-    "by the unit tests in tests/; this suite calls the same functions the panels call.",
+    "Interactive steps (painting, the 3D brush, dialogs, SSH logins) are covered by the unit tests "
+    "in tests/; this suite calls the same functions the panels call, and reaches its server and "
+    "Slurm stand-ins in-process and through a local shell (VV-PROT-02).",
     "Segmentation results depend on the Cellpose version, model and device recorded under "
     "Environment; re-run the suite after changing any of them.",
 ]
