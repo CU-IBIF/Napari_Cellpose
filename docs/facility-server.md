@@ -69,6 +69,12 @@ the job, and refuses anything else. Pipeline jobs share the queue with Cellpose 
 are cancelled the same way. Images are sent one position at a time, each within the
 `--max-mb` upload limit.
 
+Protocol batches use it too (from version 0.47): in **Run batch…**, *Run on: This
+computer, GPU steps on the server …* sends the protocol's steps marked **Send to the GPU**
+(Cellpose and Processing) to the server while everything else runs on the user's computer;
+`ibif-napari-run … --server <name>` does the same from a terminal. See
+[cluster.md](cluster.md#protocol-batches-many-datasets-on-a-cluster-or-workstation).
+
 ## 5. Security
 
 - **Network:** limit access with `--allow` and with the operating system firewall.

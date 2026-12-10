@@ -6,6 +6,7 @@ import threading
 
 from qtpy.QtCore import QObject, Qt, QThread, Signal
 from qtpy.QtWidgets import (
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -112,6 +113,8 @@ _LABELS = {
     "idle_minutes": "Stop after idle (min)",
     "server_args": "Extra server options",
     "batch_time": "Batch job time limit",
+    "scheduler": "Kind",
+    "array_limit": "Protocol tasks at once",
 }
 _HINTS = {
     "host": "e.g. login.example-cluster.org",
@@ -123,6 +126,7 @@ _HINTS = {
     "server_args": "e.g. --models-dir /shared/cellpose-models",
     "batch_time": "for whole series, e.g. 12:00:00",
 }
+_SCHEDULERS = (("slurm", "Slurm cluster"), ("none", "Workstation over SSH (no scheduler)"))
 
 
 class ClustersDialog(QDialog):
@@ -138,7 +142,8 @@ class ClustersDialog(QDialog):
         layout = QVBoxLayout(self)
         intro = QLabel(
             "Slurm clusters (for example an NSF ACCESS system) where IBIF napari starts a GPU job "
-            "on Connect. Fill in your login and allocation, Install once, then Test login."
+            "on Connect, and workstations reached over SSH that run protocol batches. Fill in your "
+            "login and allocation, Install once, then Test login."
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
@@ -155,9 +160,13 @@ class ClustersDialog(QDialog):
                 w = QPlainTextEdit()
                 w.setFixedHeight(54)
                 w.setPlaceholderText(_HINTS.get(f.name, ""))
-            elif f.name in ("port", "cpus", "idle_minutes"):
+            elif f.name in ("port", "cpus", "idle_minutes", "array_limit"):
                 w = QSpinBox()
                 w.setRange(0, 100000)
+            elif f.name == "scheduler":
+                w = QComboBox()
+                for value, text in _SCHEDULERS:
+                    w.addItem(text, value)
             else:
                 w = QLineEdit()
                 w.setPlaceholderText(_HINTS.get(f.name, ""))
@@ -216,6 +225,8 @@ class ClustersDialog(QDialog):
             value = getattr(profile, name)
             if isinstance(w, QSpinBox):
                 w.setValue(int(value))
+            elif isinstance(w, QComboBox):
+                w.setCurrentIndex(max(0, w.findData(value)))
             elif isinstance(w, QPlainTextEdit):
                 w.setPlainText(str(value))
             else:
@@ -230,6 +241,8 @@ class ClustersDialog(QDialog):
         for name, w in self.fields.items():
             if isinstance(w, QSpinBox):
                 values[name] = w.value()
+            elif isinstance(w, QComboBox):
+                values[name] = w.currentData()
             elif isinstance(w, QPlainTextEdit):
                 values[name] = w.toPlainText().strip()
             else:

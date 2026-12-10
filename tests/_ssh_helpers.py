@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 
 TESTS = Path(__file__).parent
-FAKE_SLURM = TESTS / "fake_slurm"
+FAKE_SLURM = Path(__import__("ibif_napari.vv", fromlist=["vv"]).__file__).parent / "fake_slurm"  # also used by V&V
 
 
 class Prompts:

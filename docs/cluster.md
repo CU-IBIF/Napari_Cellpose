@@ -50,6 +50,8 @@ In the Cellpose panel click **Clusters…** and fill in:
 | Extra #SBATCH lines | Anything else the system requires, e.g. `#SBATCH --qos=...` |
 | Stop after idle (min) | The job ends after this many minutes without use (default 15) |
 | Extra server options | Rarely needed, e.g. `--models-dir /shared/cellpose-models` |
+| Kind | *Slurm cluster*, or *Workstation over SSH (no scheduler)* for a lab or facility GPU computer you log in to; a workstation runs protocol batches only |
+| Protocol tasks at once | Datasets of a protocol batch that run at the same time (the `%N` of the Slurm array; default 4) |
 
 Then:
 
@@ -103,6 +105,43 @@ The same from a terminal: `ibif-napari-cluster batches`, `fetch <id>`, `cancel <
 
 Uploaded images and results stay in `batch-<id>` folders in your work folder on the
 cluster until you remove them; check your cluster's storage quota for large series.
+
+## Protocol batches: many datasets on a cluster or workstation
+
+A protocol (see the Protocol section) can run on many datasets without napari open:
+
+1. In the **Protocol** tab, mark the steps that need a GPU with **Send to the GPU** (Cellpose
+   steps are marked when added) and click **Run batch…**.
+2. Under **Run on** choose:
+   - *This computer*: everything runs here.
+   - *This computer, GPU steps on the server …*: the marked steps run on a saved facility
+     server (see [facility-server.md](facility-server.md)), the rest here. The run report
+     and record say where each step ran.
+   - *<profile> (Slurm cluster): a batch job*: one Slurm array job, one task per dataset,
+     at most *Protocol tasks at once* running together.
+   - *<profile> (workstation over SSH): a batch job*: the datasets run one after the
+     other on that computer, in the background, after you log out.
+3. For a cluster or workstation choose the data:
+   - *Upload the files from this computer* (the default), or
+   - *Files already on the cluster*: type their paths there (files or folders, separated
+     by `;`) and a pattern, then **Check on the cluster**. The check runs there, so the
+     table shows each dataset's channels as the cluster sees them.
+4. Give regions as for a batch here (*From a file…* or *From a layer*; *Draw…* needs the
+   file on this computer). Regions are uploaded with the batch.
+5. **Submit batch job**. Then follow it under **Batch jobs…** (in the batch dialog or the
+   Cellpose panel), which lists protocol batches beside Cellpose batches:
+   **Fetch results** downloads each dataset's outputs, report and workspace (which then
+   opens the images from this computer's copies), the regions and the pooled tables to the
+   *Fetch results to* folder (default `~/ibif-napari-results/<protocol> <id>`);
+   **Resubmit** skips finished datasets and resumes stopped ones; **Cancel job** and
+   **Remove** work as for Cellpose batches.
+
+**Install / update on cluster** also installs what the runner needs there (it does not
+install napari). Batch folders are `pbatch-<id>` in the work folder.
+
+From a terminal, `ibif-napari-run my.ibif-protocol.json data --server <saved server or URL>`
+sends the marked steps to a server (with a URL, put the token in
+`IBIF_NAPARI_SERVER_TOKEN`), and `--check --json` prints the check as JSON.
 
 ## Security
 
