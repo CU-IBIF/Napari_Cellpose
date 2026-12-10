@@ -136,6 +136,8 @@ def test_tab_lists_starts_uses_and_stops_an_environment(tab, qtbot):
     w, v = tab
     names = [w.run_on.itemText(i) for i in range(w.run_on.count())]
     assert names == ["This computer", "Cellpose 3 (environment)"]
+    w._set_models(["cpsam_v2", "cpsam"])  # this computer's Cellpose 4 models, which the other lacks
+    w.model.setCurrentText("cpsam_v2")
     w.run_on.setCurrentText("Cellpose 3 (environment)")  # starts it: no Connect needed
     qtbot.waitUntil(lambda: "Cellpose 3 (environment)" in w._sessions, timeout=60000)
     # The start-up worker's finished signal follows its result: wait for it, or it can reach
@@ -143,7 +145,9 @@ def test_tab_lists_starts_uses_and_stops_an_environment(tab, qtbot):
     qtbot.waitUntil(lambda: w._connect_worker is None, timeout=20000)
     qtbot.waitUntil(lambda: "Model 'fake' ready" in w.status.text() or "ready" in w.status.text(), timeout=30000)
     assert w.run_btn.isEnabled() and w.connect_btn.text() == "Disconnect" and not w.gpu.isEnabled()
-    assert [w.model.itemText(i) for i in range(w.model.count())] == ["fake"]  # the environment's models
+    # the environment's models replace this computer's, and one of them is loaded
+    assert [w.model.itemText(i) for i in range(w.model.count())] == ["fake"]
+    assert w.model.currentText() == "fake" and "Model 'fake' ready" in w.status.text()
     assert remote_targets(v)["Cellpose 3 (environment)"][1] is None  # Processing can use it
     w.model.setCurrentText("fake")
     w.image.setCurrentText("DAPI")
@@ -163,7 +167,7 @@ def test_tab_lists_starts_uses_and_stops_an_environment(tab, qtbot):
     assert w.connect_btn.text() == "Disconnect"
 
 
-def test_dialog_checks_and_adds_an_environment(qtbot, tmp_path):
+def test_dialog_checks_and_adds_an_environment(qtbot, tmp_path, monkeypatch):
     if sys.platform.startswith("win"):
         pytest.skip("a shell script stands in for python")
     from ibif_napari._environments_dialog import EnvironmentsDialog
@@ -175,8 +179,12 @@ def test_dialog_checks_and_adds_an_environment(qtbot, tmp_path):
     assert d.add("Cellpose 3", str(tmp_path / "cp3"))["cellpose"] == "3.1.1.3"
     assert "Cellpose 3.1.1.3" in d.status.text() and E.load_environments(path)[0].name == "Cellpose 3"
     assert d.add("Cellpose 3", str(tmp_path / "cp3")) is None and "already" in d.status.text()
+    monkeypatch.setattr("ibif_napari._environments_dialog._gpu_here", lambda: True)
+    fake_python(tmp_path / "cpu", {"ibif_napari": "0.48.4", "cellpose": "3.1.1.3", "torch": "2.5", "gpu": False})
+    assert d.add("CPU", str(tmp_path / "cpu"))["gpu"] is False
+    assert "CPU only" in d.status.text() and "CUDA build of PyTorch" in d.status.text()
     fake_python(tmp_path / "bare", {"ibif_napari": None, "cellpose": None, "torch": None})
     assert d.add("Bare", str(tmp_path / "bare")) is None and "not installed" in d.status.text()
     d.list.setCurrentRow(0)
     d.remove_selected()
-    assert E.load_environments(path) == []
+    assert [e.name for e in E.load_environments(path)] == ["CPU"]

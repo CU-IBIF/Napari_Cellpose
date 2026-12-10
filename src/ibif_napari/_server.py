@@ -373,6 +373,7 @@ class CellposeServer:
             "torch": v("torch"),
             "device": self.device_name(),
             "models": self.models(),
+            "default": self.last_model or next(iter(self._model_names()), None),  # loaded, else newest
             "queued": len(self.queue),
             "busy": self.current is not None,
             "max_mb": self.max_bytes / 2**20,

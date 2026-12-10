@@ -81,11 +81,19 @@ PROBE = ("import json, importlib.metadata as m\n"
          "def v(p):\n"
          "    try: return m.version(p)\n"
          "    except Exception: return None\n"
-         "print(json.dumps({'ibif_napari': v('ibif-napari'), 'cellpose': v('cellpose'), 'torch': v('torch')}))")
+         "gpu = None\n"
+    "try:\n"
+    "    import torch\n"
+    "    gpu = bool(torch.cuda.is_available() or (getattr(torch.backends, 'mps', None) is not None\n"
+    "               and torch.backends.mps.is_available()))\n"
+    "except Exception: pass\n"
+    "print(json.dumps({'ibif_napari': v('ibif-napari'), 'cellpose': v('cellpose'), 'torch': v('torch'),\n"
+    "                  'gpu': gpu}))")
 
 
 def probe(python, timeout=120):
-    """{"ibif_napari", "cellpose", "torch"} versions installed in an environment, or
+    """{"ibif_napari", "cellpose", "torch"} versions installed in an environment and whether
+    its PyTorch can use a GPU ("gpu"), or
     ValueError saying what is missing."""
     try:
         out = subprocess.run([str(python), "-c", PROBE], capture_output=True, text=True, timeout=timeout,
