@@ -235,6 +235,13 @@ is installed. Cellpose 3 has `cyto3`, `nuclei`, `cyto2` and `cyto`. To use your 
 model, type its path in the Model box or click **…**. On a facility server, custom models
 are placed in the server's `--models-dir` folder and appear in the list by file name.
 
+To use both versions in one session, install Cellpose 3 in a second environment and add it
+under **Environments…** in the Cellpose panel. It is then listed under **Run on** as
+*<name> (environment)*: choosing it starts that environment's Cellpose on this computer and
+lists its models, and **This computer** switches back (user guide, 7.1). Running Cellpose 3's
+models inside Cellpose 4's environment is planned for a future release
+([docs/cellpose3-port-plan.md](docs/cellpose3-port-plan.md)).
+
 ## Filament tracing
 
 The **Filament tracing** section works on the current time point/position, like Cellpose, and

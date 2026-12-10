@@ -259,6 +259,7 @@ def test_download_models_includes_stardist(monkeypatch, capsys):
 
     monkeypatch.setattr(_cellpose, "builtin_models", lambda: ["cpsam"])
     monkeypatch.setattr(_cellpose, "load_model", lambda name, gpu=False: iter([f"Cellpose {name} ready"]))
+    monkeypatch.setattr(_cellpose, "cellpose3_missing", lambda names=None: [])  # no internet in tests
     fetched = []
     monkeypatch.setattr(_stardist, "available", lambda: (True, ""))
     monkeypatch.setattr(_stardist, "download", lambda names=None, report=print: fetched.append(names) or [])

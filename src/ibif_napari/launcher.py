@@ -26,8 +26,14 @@ def main(argv=None):
     parser.add_argument(
         "--download-models",
         action="store_true",
-        help="download the Cellpose model weights (and StarDist's default model, when StarDist is "
-             "installed) and exit (run once after installing)",
+        help="download the Cellpose model weights, Cellpose 3's models (cyto3, nuclei, cyto2, cyto) for "
+             "an environment with Cellpose 3, and StarDist's default model when StarDist is installed, "
+             "then exit (run after installing and after upgrading)",
+    )
+    parser.add_argument(
+        "--no-cellpose3",
+        action="store_true",
+        help="with --download-models: leave out Cellpose 3's models (about 100 MB)",
     )
     parser.add_argument(
         "--download-stardist-models",
@@ -39,7 +45,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     if args.download_models:
-        return download_models(args.model)
+        return download_models(args.model, cellpose3=not args.no_cellpose3)
     if args.download_stardist_models is not None:
         return download_stardist_models(args.download_stardist_models)
 
@@ -64,22 +70,40 @@ def main(argv=None):
     return 0
 
 
-def download_models(model=None):
-    from . import _cellpose
-
-    from . import _stardist
+def download_models(model=None, cellpose3=True):
+    """The models IBIF napari uses: the installed Cellpose's default (or `model`), Cellpose 3's
+    models (for an environment with Cellpose 3 on this computer: Cellpose keeps its models in
+    one folder for every version), and StarDist's default model when StarDist is installed."""
+    from . import _cellpose, _stardist
 
     names = [model] if model else _cellpose.builtin_models()[:1]
     stardist, _ = _stardist.available()
-    if not names and not stardist:
+    if not names and not stardist and not cellpose3:
         print("Cellpose is not installed.", file=sys.stderr)
         return 1
     for name in names:
         for message in _cellpose.load_model(name, gpu=False):
             print(message, flush=True)
-    failed = _stardist.download() if stardist else []  # its default model, when it is installed
-    if failed:
+    failed = False
+    if cellpose3:
+        missing = _cellpose.cellpose3_missing()
+        if missing:
+            print(f"Cellpose 3's models ({', '.join(missing)}), for an environment with Cellpose 3 "
+                  f"(user guide, 7.1):", flush=True)
+            try:
+                last = None
+                for message in _cellpose.download_cellpose3(missing):
+                    if message and message.split(":")[0] != last:  # one line per file, not per MB
+                        last = message.split(":")[0]
+                        print(message, flush=True)
+                print(f"  in {_cellpose.models_dir()}", flush=True)
+            except RuntimeError as e:
+                print(f"Could not download Cellpose 3's models: {e}", file=sys.stderr)
+                failed = True
+    if stardist and _stardist.download():  # its default model, when it is installed
         print("Could not download StarDist's model; see the user guide, section 7.7.", file=sys.stderr)
+        failed = True
+    if failed:
         return 1
     print("Done.")
     return 0
