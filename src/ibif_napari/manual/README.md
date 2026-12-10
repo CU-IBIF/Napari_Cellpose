@@ -499,6 +499,37 @@ For most data, start with the default model. If it misses or merges objects in y
 a model fine-tuned on a few of your own annotated images usually fixes it; see the Cellpose
 [training documentation](https://cellpose.readthedocs.io/en/latest/train.html).
 
+**Cellpose 3 models (`cyto3`, `nuclei`…) and Cellpose 4 together.** IBIF napari works with
+Cellpose 3 and Cellpose 4, but a Python environment holds **one** Cellpose version, and the
+**Model** list shows that version's models. Cellpose 4 cannot run Cellpose 3's models or
+custom models trained with Cellpose 3 (its networks are new), and Cellpose 3 cannot run
+Cellpose 4's. Typing the other version's model name is refused with the reason (Cellpose
+itself would quietly use its default model instead). To use Cellpose 3 models:
+
+- **A second environment with Cellpose 3**, next to your usual one. Install IBIF napari as in
+  [section 3](#3-installing-and-starting), then replace Cellpose with version 3:
+
+  ```bash
+  conda create -n ibif-napari-cp3 python=3.11 -y
+  conda activate ibif-napari-cp3
+  pip install "git+https://github.com/CU-IBIF/Napari_Cellpose"
+  pip install "cellpose>=3,<4"
+  ibif-napari --download-models
+  ```
+
+  Start `ibif-napari` from this environment when you want `cyto3`, `nuclei`, `cyto2` or
+  `cyto` (and your Cellpose 3 custom models); the Model list then shows them. Both environments
+  open the same files and workspaces, so you can segment in one and continue in the other.
+- **A facility server or cluster with the other version.** **Run on** lists the models of the
+  computer Cellpose runs on: with Cellpose 4 on your computer and a server running Cellpose 3
+  (or the other way round), choosing the server under **Run on** gives its models, in the same
+  session. A facility can run one server of each version ([section 13](#13-using-a-gpu-server-or-cluster)).
+- **Custom models** (**…** next to **Model**): a model file trained with Cellpose 3 needs
+  Cellpose 3, one trained with Cellpose 4 needs Cellpose 4.
+
+To see which version an environment has, run `pip show cellpose`; the Cellpose tab's status line
+also gives it when connected to a server.
+
 ### 7.2 Running it
 
 ![The Segmentation section after segmenting nuclei](images/05_segmentation.png)
@@ -1898,6 +1929,7 @@ ibif-napari-vv all vv --backend classic
 | The **StarDist** tab or Method is greyed out | StarDist is not installed: `pip install "ibif-napari[stardist]"`, then restart. |
 | StarDist fails on Windows with *WinError 1314: A required privilege is not held by the client* | Fixed in 0.38.3: update IBIF napari. (StarDist's downloader links the model folder, which Windows allows only with administrator rights or Developer Mode; the model is used from its unpacked folder instead.) With an older version, choose the folder `…\.keras\models\StarDist2D\2D_versatile_fluo\2D_versatile_fluo_extracted` with **Browse…**. |
 | Saving a workspace on another drive than the data fails on Windows (*path is on mount 'C:', start on mount 'D:'*) | Fixed in 0.39.1: update. With an older version, save the workspace on the same drive as the microscope files, or tick **Include copies of the images**. |
+| *'cyto3' is a Cellpose 3 model; this computer has Cellpose 4* (or the other way round) | One environment holds one Cellpose version. Use a second environment with Cellpose 3, or a server that has it ([section 7.1](#71-what-cellpose-is)). |
 | A renamed layer is missing from Measurements (or cannot be measured) | Fixed in 0.38.4: update. With an older version, measure before renaming, or reopen the section. |
 | StarDist says *ready on CPU* although the computer has a GPU | On Windows TensorFlow cannot use the GPU (use WSL2); on Linux install `tensorflow[and-cuda]` ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). |
 | StarDist fails while *Loading StarDist model* (no internet, proxy, firewall) | Run `ibif-napari --download-stardist-models` where the internet can be reached, or download the model's zip by hand, unzip it and choose the folder with **Browse…** ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). |

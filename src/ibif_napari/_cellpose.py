@@ -54,6 +54,50 @@ def builtin_models():
     return ["cyto3", "nuclei", "cyto2", "cyto"]
 
 
+# Built-in model names of each Cellpose version, to say why a name typed for the other
+# version cannot be used (Cellpose 4's networks are new; its models and Cellpose 3's
+# cannot load each other's weights).
+CELLPOSE3_MODELS = ("cyto3", "nuclei", "cyto2", "cyto", "cyto2_cp3", "tissuenet_cp3", "livecell_cp3",
+                    "yeast_PhC_cp3", "yeast_BF_cp3", "bact_phase_cp3", "bact_fluor_cp3", "deepbacs_cp3",
+                    "cyto2_omni", "tissuenet", "livecell")
+CELLPOSE4_MODELS = ("cpsam_v2", "cpsam", "cpdino", "cpdino-vitb")
+
+
+def _user_models():
+    """Model names added to Cellpose's own model list (its GUI's custom models)."""
+    try:
+        from cellpose import models
+
+        return list(models.get_user_models()) if hasattr(models, "get_user_models") else []
+    except Exception:  # not installed, or a broken install: no extra names
+        return []
+
+
+def check_model(name):
+    """ValueError unless `name` is a model the installed Cellpose can load: one of its
+    built-in models, a model added to Cellpose's model list, or a model file.
+
+    Cellpose itself does not refuse an unknown name: it warns in the terminal and loads its
+    default model instead (Cellpose 4 cpsam_v2 for 'cyto3'), so a run would quietly use
+    another model than the one chosen."""
+    major = cellpose_major()
+    if not name or major is None or os.path.exists(str(name)):
+        return
+    if name in builtin_models() or name in _user_models():
+        return
+    if major >= 4 and name in CELLPOSE3_MODELS:
+        raise ValueError(
+            f"'{name}' is a Cellpose 3 model; this computer has Cellpose {major}, which cannot run it "
+            f"(it would quietly use cpsam_v2 instead). Use it from an environment with Cellpose 3 "
+            f'(pip install "cellpose<4"), or from a server that has it: see the user guide, 7.1.')
+    if major < 4 and name in CELLPOSE4_MODELS:
+        raise ValueError(
+            f"'{name}' is a Cellpose 4 model; this computer has Cellpose {major}: install Cellpose 4 "
+            f"(pip install --upgrade cellpose), or use a server that has it: see the user guide, 7.1.")
+    raise ValueError(f"'{name}' is not a Cellpose {major} model ({', '.join(builtin_models())}) nor a "
+                     f"model file on this computer.")
+
+
 def default_model():
     models = builtin_models()
     return models[0] if models else None
@@ -137,6 +181,7 @@ def get_model(name, gpu=False):
     key = (name, bool(gpu))
     with _lock:
         if key not in _models:
+            check_model(name)  # Cellpose would load its default model instead of an unknown one
             from cellpose import models
 
             if cellpose_major() >= 4 or name not in builtin_models():

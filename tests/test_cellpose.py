@@ -146,3 +146,26 @@ def test_cpdino_models_hidden_without_dinov3(fake_cp4, monkeypatch):
     assert _cellpose.builtin_models() == ["cpsam_v2", "cpsam"]
     monkeypatch.setattr(importlib.util, "find_spec", lambda n, *a: object() if n == "dinov3" else real(n, *a))
     assert _cellpose.builtin_models() == ["cpsam_v2", "cpdino", "cpdino-vitb", "cpsam"]
+
+
+def test_a_model_of_the_other_cellpose_version_is_refused(monkeypatch, tmp_path):
+    """Cellpose loads its default model, with only a warning, when given a name it does not
+    know (Cellpose 4 'cyto3' -> cpsam_v2): such a name is refused with the reason."""
+    monkeypatch.setattr(_cellpose, "_user_models", lambda: ["my_cells"])
+    monkeypatch.setattr(_cellpose, "cellpose_major", lambda: 4)
+    monkeypatch.setattr(_cellpose, "builtin_models", lambda: ["cpsam_v2", "cpsam"])
+    with pytest.raises(ValueError, match="'cyto3' is a Cellpose 3 model; this computer has Cellpose 4"):
+        _cellpose.check_model("cyto3")
+    with pytest.raises(ValueError, match="not a Cellpose 4 model"):
+        _cellpose.check_model("cpsam_v9")
+    for ok in ("cpsam", "my_cells", str(tmp_path)):  # built-in, Cellpose's own list, a file
+        _cellpose.check_model(ok)
+    with pytest.raises(ValueError, match="Cellpose 3 model"):
+        _cellpose.get_model("nuclei")  # refused before Cellpose is asked
+    monkeypatch.setattr(_cellpose, "cellpose_major", lambda: 3)
+    monkeypatch.setattr(_cellpose, "builtin_models", lambda: ["cyto3", "nuclei", "cyto2", "cyto"])
+    with pytest.raises(ValueError, match="'cpsam_v2' is a Cellpose 4 model; this computer has Cellpose 3"):
+        _cellpose.check_model("cpsam_v2")
+    _cellpose.check_model("cyto3")
+    monkeypatch.setattr(_cellpose, "cellpose_major", lambda: None)
+    _cellpose.check_model("anything")  # no Cellpose here: a server decides
