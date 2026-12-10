@@ -622,6 +622,21 @@ REQUIREMENTS = [
          "labels identical (CPU steps)", "measurement table equal"],
         kind="verification", needs=["napari"], scenes=["timelapse_3d"]),
     Requirement(
+        "VV-PROT-02", "Protocols", "A protocol gives the same results wherever it runs",
+        "A protocol run on the same datasets by the editor, from the command line, with its GPU steps on a "
+        "facility server, and as a Slurm array job (files and regions uploaded, results fetched back) shall give "
+        "the same layers and tables: exactly for CPU steps, and within GPU round-off for GPU steps.",
+        "Protocol editor (Test here); ibif-napari-run (--server); Run batch… (Run on: a server, a Slurm cluster, "
+        "a workstation); Batch jobs",
+        "Three copies of cells_3d, one with a drawn region; Cellpose (marked for the GPU) played by a stand-in "
+        "with its interface, an in-process facility server, and a stand-in Slurm reached through a local shell.",
+        ["the command line finished", "the server ran the GPU step and only it", "one Slurm array task per dataset",
+         "the region was uploaded with the batch", "the cluster batch finished and was fetched",
+         "command line: labels and tables identical to the editor's",
+         "server: labels and tables identical to the editor's",
+         "Slurm array: labels and tables identical to the editor's", "the region applied everywhere"],
+        kind="verification", scenes=["cells_3d"]),
+    Requirement(
         "VV-PROT-03", "Protocols", "Protocols reopen exactly and wrong ones are refused",
         "A saved protocol shall reopen identical; an unknown step, unknown setting, out-of-range value, input "
         "that is not an earlier step or a dataset input, extra field or newer format version shall be refused, "

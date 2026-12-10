@@ -1,4 +1,5 @@
-"""V&V checks of protocols, the local runner and regions per dataset (VV-PROT-01, 03, 04, 05, 07, 08)."""
+"""V&V checks of protocols, the local and remote runners and regions per dataset
+(VV-PROT-01, 02, 03, 04, 05, 07, 08)."""
 from __future__ import annotations
 
 import json
@@ -138,8 +139,8 @@ def _replay(ctx, res):
     equal = (theirs is not None and list(theirs.columns) == list(mine.columns)
              and np.allclose(theirs.to_numpy(float), mine.to_numpy(float), rtol=1e-9, equal_nan=True))
     res.check("measurement table equal", equal, "is", True)
-    res.notes.append("Cellpose is not part of this check (its labels are compared within IoU ≥ 0.99 in "
-                     "VV-PROT-02 when a Cellpose back-end is available).")
+    res.notes.append("Cellpose is not part of this check; VV-PROT-02 checks that a GPU step gives the same "
+                     "results wherever a batch runs it.")
     res.evidence.append(
         f"A session on timelapse_3d ({T} time points: registration, threshold + watershed, a trial expansion "
         f"removed again, expand, NOT, Measurements, a rename) was turned into a protocol of {len(keys)} steps; "
@@ -398,3 +399,181 @@ def _regions(ctx, res):
         "a Shapes rectangle in µm, a region TIFF, and the whole image. Each gave, bit for bit, what the "
         "Segmentation tab's region handling (bounding-box crop, objects mostly outside a painted area dropped) "
         "gives with the same region: " + ", ".join(f"{k} {r[2]} objects" for k, r in rows.items()) + ".")
+
+
+STANDIN = "ibif_napari.vv.standin_cellpose"
+
+
+def _gpu_protocol(spacing):
+    """VV-PROT-07's protocol with Cellpose (played by the stand-in) for the nuclei, marked for the GPU."""
+    p = _protocol()
+    p.name = "V&V GPU nuclei, bands, measurements"
+    p.steps[0] = {"id": "s1", "key": "segment.cellpose", "name": "nuclei objects", "run_on": "gpu",
+                  "params": {"model": "standin", "min_size": 30, "anisotropy": spacing[0] / spacing[-1]},
+                  "inputs": {"image": "nuclei"}}
+    return p
+
+
+def _same_outputs(a, b, names):
+    import pandas as pd
+    import tifffile
+
+    for name in names:
+        fa, fb = a / name, b / name
+        if not (fa.exists() and fb.exists()):
+            return False
+        if name.endswith(".tif"):
+            if not np.array_equal(tifffile.imread(fa), tifffile.imread(fb)):
+                return False
+        else:
+            ta, tb = pd.read_csv(fa), pd.read_csv(fb)
+            if list(ta.columns) != list(tb.columns) or not np.allclose(
+                    ta.to_numpy(float), tb.to_numpy(float), rtol=1e-9, equal_nan=True):
+                return False
+    return True
+
+
+@check("VV-PROT-02")
+def _everywhere(ctx, res):
+    """One protocol, the same datasets and region: the editor's runner, the command line, a
+    facility server for the GPU step, and a Slurm array job (a stand-in Slurm on this computer)."""
+    import os
+    import stat
+    import subprocess
+    import sys
+    import threading
+    import time
+    from importlib.resources import files
+    from pathlib import Path
+
+    from .._cluster import ClusterProfile, LocalShell
+    from .._remote import RemoteProcess
+    from .._server import CellposeServer, Users, make_http_server
+    from ..protocol import cluster as C
+    from ..protocol.datasets import open_datasets
+    from ..protocol.regions import Region
+    from ..protocol.runner import CELLPOSE_BACKEND, run_batch, run_protocol
+
+    sc = ctx.scene("cells_3d")
+    sp = tuple(float(s) for s in sc.spec.spacing)
+    folder = ctx.out / "protocol" / "everywhere"
+    shutil.rmtree(folder, ignore_errors=True)
+    (folder / "data").mkdir(parents=True)
+    names = ["embryo0", "embryo1", "embryo2"]
+    for i, name in enumerate(names):
+        shifted = {k: np.roll(v, 8 * i, axis=-1) for k, v in sc.acquired.items()}
+        _write_dataset(folder / "data" / f"{name}.ome.tif", shifted, sp, seed=10 + i)
+    p = _gpu_protocol(sp)
+    p.save(folder / "protocol.ibif-protocol.json")
+    shape = np.asarray(sc.acquired["nuclei"]).shape
+    box = np.zeros(shape[-2:], np.uint8)
+    box[shape[-2] // 8: shape[-2] * 5 // 8, shape[-1] // 8: shape[-1] * 5 // 8] = 1
+    region = Region(box, "drawn on embryo1")
+    regions = {"embryo1": region}
+    outputs = ["nuclei objects.tif", "band.tif", "nuclei objects.csv"]
+    ways = {}
+
+    old = os.environ.get(CELLPOSE_BACKEND)
+    os.environ[CELLPOSE_BACKEND] = STANDIN
+    httpd = app = None
+    try:
+        # 1. The editor: Test here runs the runner on one dataset at a time, in napari's process.
+        for name in names:
+            ds = open_datasets(folder / "data" / f"{name}.ome.tif")[0]
+            run_protocol(p, ds, folder / "editor" / name, workspace=False, region=regions.get(name))
+        ways["editor"] = folder / "editor"
+        # 2. The command line, in its own process, with the region as a file.
+        (folder / "regions").mkdir()
+        import tifffile
+
+        tifffile.imwrite(folder / "regions" / "embryo1.tif", box)
+        env = {**os.environ, CELLPOSE_BACKEND: STANDIN}
+        r = subprocess.run([sys.executable, "-m", "ibif_napari.protocol.runner", str(folder / "protocol.ibif-protocol.json"),
+                            str(folder / "data"), "--out", str(folder / "cli"), "--regions", str(folder / "regions"),
+                            "--no-workspace"], capture_output=True, text=True, env=env, timeout=1800)
+        res.check("the command line finished", r.returncode == 0, "is", True)
+        ways["command line"] = folder / "cli"
+        # 3. A facility server (in-process) runs the GPU step; the rest runs here.
+        users = Users(folder / "server-users.json")
+        token = users.add("vv")
+        app = CellposeServer(users, backend=STANDIN, gpu=False, model_names=lambda: ["standin"],
+                             prepare=lambda name: iter(()))
+        httpd = make_http_server(app, "127.0.0.1", 0)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        remote = RemoteProcess(f"http://127.0.0.1:{httpd.server_address[1]}", token, name="V&V server")
+        summary = run_batch(p, [folder / "data"], folder / "server", regions=regions, workspace=False,
+                            backends={"server": remote}, progress=lambda m: None)
+        ran = [s["ran_on"] for s in json.loads((folder / "server" / "embryo0" / "report.json").read_text())["steps"]]
+        res.check("the server ran the GPU step and only it",
+                  summary["status"] == "finished" and ran == ["V&V server"] + ["this computer"] * 3, "is", True)
+        ways["server"] = folder / "server"
+        # 4. A Slurm array job: one task per dataset, files and region uploaded, fetched back.
+        slurm = folder / "fake_slurm"
+        slurm.mkdir()
+        for f in files("ibif_napari.vv").joinpath("fake_slurm").iterdir():
+            (slurm / f.name).write_bytes(f.read_bytes())
+            (slurm / f.name).chmod(stat.S_IRWXU)
+        profile = ClusterProfile(
+            name="V&V Slurm", host="localhost", user="vv", workdir=str(folder / "cluster"), gpus="1", array_limit=2,
+            setup=f"export PATH={slurm}:$PATH\nexport FAKE_SLURM_DIR={folder / 'slurm-state'}\n"
+                  f"export {CELLPOSE_BACKEND}={STANDIN}",
+            activate=f"export PATH={Path(sys.executable).parent}:$PATH")
+        client = C.ProtocolBatchClient(profile, ssh=LocalShell(profile))
+        datasets = [open_datasets(folder / "data" / f"{n}.ome.tif")[0] for n in names]
+        gen = client.submit(p, datasets, regions=regions, workspace=False, local_out=str(folder / "slurm"),
+                            records_path=folder / "records.json")
+        try:
+            while True:
+                next(gen)
+        except StopIteration as stop:
+            record = stop.value
+        script = (Path(record.remote_dir) / "run.sh").read_text()
+        res.check("one Slurm array task per dataset", f"#SBATCH --array=0-{len(names) - 1}%2" in script, "is", True)
+        res.check("the region was uploaded with the batch",
+                  (Path(record.remote_dir) / "regions" / "embryo1.tif").exists(), "is", True)
+        end = time.monotonic() + 1800
+        while (st := client.status(record))["state"] not in ("done", "stopped") and time.monotonic() < end:
+            time.sleep(1)
+        gen = client.fetch(record, records_path=folder / "records.json")
+        try:
+            while True:
+                next(gen)
+        except StopIteration as stop:
+            fetched = stop.value
+        res.check("the cluster batch finished and was fetched",
+                  st["state"] == "done" and fetched["status"] == "finished", "is", True)
+        ways["Slurm array"] = folder / "slurm"
+    finally:
+        if httpd is not None:
+            httpd.shutdown()
+            httpd.server_close()
+        if app is not None:
+            app.close()
+        if old is None:
+            os.environ.pop(CELLPOSE_BACKEND, None)
+        else:
+            os.environ[CELLPOSE_BACKEND] = old
+
+    base = ways["editor"]
+    rows = []
+    for way, out in ways.items():
+        same = all(_same_outputs(base / n, out / n, outputs) for n in names)
+        rows.append({"way": way, "datasets": len(names), "same outputs as the editor": same})
+        if way != "editor":
+            res.check(f"{way}: labels and tables identical to the editor's", same, "is", True)
+    import pandas as pd
+
+    res.tables["ways"] = pd.DataFrame(rows)
+    reports = {w: json.loads((o / "embryo1" / "report.json").read_text()) for w, o in ways.items()}
+    res.check("the region applied everywhere", all((r.get("region") or {}).get("fingerprint") == region.fingerprint()
+                                                  for r in reports.values()), "is", True)
+    res.notes.append("Cellpose is played by a stand-in with Cellpose's interface and the Threshold + watershed "
+                     "segmentation behind it, so every way can be compared exactly without Cellpose's weights or a "
+                     "GPU: the check is that a GPU step is sent, run and brought back the same wherever the batch "
+                     "runs, not Cellpose itself. Slurm is a stand-in on this computer (sbatch --array, squeue, "
+                     "scancel) reached through a local shell in place of SSH; the SSH path is covered by the tests.")
+    res.evidence.append(
+        f"One protocol (Cellpose marked for the GPU, expand, NOT, Measurements) on {len(names)} copies of cells_3d, "
+        f"one with a drawn region, was run by the editor's runner, by ibif-napari-run in its own process, with the "
+        f"Cellpose step on an in-process facility server, and as a Slurm array job of {len(names)} tasks with the "
+        f"files and region uploaded and the results fetched back: all gave the same labels and tables.")

@@ -116,8 +116,11 @@ Cellpose from a [facility GPU server](docs/facility-server.md) or a
   library or the record, settings in a form, rules for steps done by hand), tests it on
   this or another file as `[test]` layers compared with yours, and **Run batch…** runs it
   on many datasets with a region per dataset (whole image, drawn, from a layer or from a
-  file). Batches on servers and clusters are planned
-  ([docs/protocols-and-batch-plan.md](docs/protocols-and-batch-plan.md)).
+  file), here, with its GPU steps on a facility server, or as a batch job on a Slurm
+  cluster (one array task per dataset) or a workstation over SSH, with the files uploaded
+  or already there; **Batch jobs…** follows, fetches and resubmits it
+  ([docs/cluster.md](docs/cluster.md#protocol-batches-many-datasets-on-a-cluster-or-workstation),
+  [docs/protocols-and-batch-plan.md](docs/protocols-and-batch-plan.md)).
 - **Save workspace**: **Save workspace…** keeps everything to come back to or share in
   one `.ibif` folder: all layers with their display settings, the view and the
   measurement tables. Microscope files (ND2 / CZI / LIF) are referenced, not copied, and

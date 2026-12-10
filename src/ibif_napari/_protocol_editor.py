@@ -46,6 +46,7 @@ from .protocol.regions import WHOLE_IMAGE
 TEST_TAG = "[test]"
 INPUT_COLUMNS = ("Input", "Channel name", "Emission (nm)", "Tolerance (nm)", "Position")
 NONE = "(none)"
+GPU_STEPS = ("segment.cellpose", "processing")  # what a server or cluster GPU can run (RQ-BAT-05)
 RULE_TEXT = {
     "labels.edited": {"skip": "Skip: use the automatic result (with a warning)",
                       "stop": "Stop for review: mark the dataset “needs review”"},
@@ -550,6 +551,14 @@ class ProtocolEditor(QWidget):
         keep.toggled.connect(lambda on, s=step: self._set_keep(s, on))
         self.form.addRow("Keep", keep)
         self._editors["@keep"] = keep
+        if step["key"] in GPU_STEPS:
+            gpu = QCheckBox("Send to the GPU (a server, or the cluster's GPU)")
+            gpu.setToolTip("When the batch runs with GPU steps on a server, this step runs there; in a cluster "
+                           "batch job the job asks for a GPU. Elsewhere it runs on this computer.")
+            gpu.setChecked(step.get("run_on") == "gpu")
+            gpu.toggled.connect(lambda on, s=step: self._set_gpu(s, on))
+            self.form.addRow("Where", gpu)
+            self._editors["@gpu"] = gpu
         manual = p.manual.get(step["id"])
         if p.takes_region(step) or (manual and manual["kind"] == "region"):
             rule = QComboBox()
@@ -579,7 +588,7 @@ class ProtocolEditor(QWidget):
 
     def editor(self, name):
         """A form editor of the step shown: a setting's name, or @name, @in:<port>, @keep,
-        @region, @drop, @manual (for tests and scripts)."""
+        @gpu, @region, @drop, @manual (for tests and scripts)."""
         return self._editors[name]
 
     def _set_name(self, step, text):
@@ -594,6 +603,7 @@ class ProtocolEditor(QWidget):
                 kept = " ✓" if step["id"] in self.protocol.keep else ""
                 manual = self.protocol.manual.get(step["id"])
                 flag = f"  [manual: {manual['rule']}]" if manual else ""
+                flag += "  [GPU]" if step.get("run_on") == "gpu" else ""
                 item.setText(f"{step['id']}  {self.protocol.title(step)} → {step.get('name') or step['id']}{kept}{flag}")
                 self._filling = was
 
@@ -626,6 +636,13 @@ class ProtocolEditor(QWidget):
     def _set_keep(self, step, on):
         keep = [k for k in self.protocol.keep if k != step["id"]] + ([step["id"]] if on else [])
         self.protocol.keep = sorted(keep, key=self.protocol.index)
+        self._relabel(step)
+
+    def _set_gpu(self, step, on):
+        if on:
+            step["run_on"] = "gpu"
+        else:
+            step.pop("run_on", None)
         self._relabel(step)
 
     def _set_rule(self, step, kind, rule):

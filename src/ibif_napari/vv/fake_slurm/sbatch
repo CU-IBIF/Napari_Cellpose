@@ -1,0 +1,27 @@
+#!/bin/bash
+# Stand-in for Slurm's sbatch (tests and V&V): runs the job script in the background.
+# An array job (#SBATCH --array=0-N or 0-N%L) runs its tasks one after the other, each with
+# SLURM_ARRAY_JOB_ID / SLURM_ARRAY_TASK_ID set and its own log (%A and %a in --output).
+# FAKE_SLURM_PENDING=<seconds> keeps the job "PENDING" that long first.
+state=${FAKE_SLURM_DIR:-$HOME/.fake-slurm}; mkdir -p "$state"
+script="${@: -1}"
+id=$(( $(cat "$state/next" 2>/dev/null || echo 1000) + 1 )); echo $id > "$state/next"
+output=$(grep -m1 '^#SBATCH --output=' "$script" | cut -d= -f2-)
+array=$(grep -m1 '^#SBATCH --array=' "$script" | cut -d= -f2- | cut -d% -f1)
+echo pending > "$state/$id.state"
+if [ -n "$array" ]; then
+    first=${array%-*}; last=${array#*-}
+    run=""
+    for ((i = first; i <= last; i++)); do
+        log=$(echo "$output" | sed "s/%A/$id/; s/%a/$i/; s/%j/$id/"); log=$(eval echo "$log")
+        [ -n "$log" ] || log="$state/slurm-${id}_$i.out"
+        run+="SLURM_JOB_ID=$id SLURM_ARRAY_JOB_ID=$id SLURM_ARRAY_TASK_ID=$i bash '$script' > '$log' 2>&1 < /dev/null; "
+    done
+    setsid bash -c "sleep ${FAKE_SLURM_PENDING:-0}; echo running > '$state/$id.state'; $run" > /dev/null 2>&1 < /dev/null &
+else
+    log=$(echo "$output" | sed "s/%j/$id/"); log=$(eval echo "$log"); [ -n "$log" ] || log="$state/slurm-$id.out"
+    SLURM_JOB_ID=$id setsid bash -c "sleep ${FAKE_SLURM_PENDING:-0}; echo running > '$state/$id.state'; exec bash '$script'" \
+        > "$log" 2>&1 < /dev/null &
+fi
+echo $! > "$state/$id.pid"
+echo $id

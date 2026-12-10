@@ -51,6 +51,7 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-WS-01 | Saving | A saved workspace reopens exactly | Save workspace section: Save workspace / Open workspace | verification |
 | VV-PROT-06 | Saving | The experiment record is complete | Protocol section: the experiment record; Save workspace / Open workspace | verification |
 | VV-PROT-01 | Protocols | A session made into a protocol and replayed gives the same results | Protocol section: Make protocol from selected layers; ibif-napari-run | verification |
+| VV-PROT-02 | Protocols | A protocol gives the same results wherever it runs | Protocol editor (Test here); ibif-napari-run (--server); Run batch… (Run on: a server, a Slurm cluster, a workstation); Batch jobs | verification |
 | VV-PROT-03 | Protocols | Protocols reopen exactly and wrong ones are refused | Protocol files (*.ibif-protocol.json); ibif-napari-run | verification |
 | VV-PROT-04 | Protocols | Dataset channels are matched to the protocol's inputs | ibif-napari-run (preflight, --check) | verification |
 | VV-PROT-05 | Protocols | A stopped batch resumes with the same results | ibif-napari-run (resume) | verification |
@@ -742,6 +743,28 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - measurement table equal
 
 *scenes: `timelapse_3d`; needs: napari*
+
+## VV-PROT-02: A protocol gives the same results wherever it runs
+
+**Requirement.** A protocol run on the same datasets by the editor, from the command line, with its GPU steps on a facility server, and as a Slurm array job (files and regions uploaded, results fetched back) shall give the same layers and tables: exactly for CPU steps, and within GPU round-off for GPU steps.
+
+**Feature.** Protocol editor (Test here); ibif-napari-run (--server); Run batch… (Run on: a server, a Slurm cluster, a workstation); Batch jobs
+
+**Method.** Three copies of cells_3d, one with a drawn region; Cellpose (marked for the GPU) played by a stand-in with its interface, an in-process facility server, and a stand-in Slurm reached through a local shell.
+
+**Acceptance criteria.**
+
+- the command line finished
+- the server ran the GPU step and only it
+- one Slurm array task per dataset
+- the region was uploaded with the batch
+- the cluster batch finished and was fetched
+- command line: labels and tables identical to the editor's
+- server: labels and tables identical to the editor's
+- Slurm array: labels and tables identical to the editor's
+- the region applied everywhere
+
+*scenes: `cells_3d`*
 
 ## VV-PROT-03: Protocols reopen exactly and wrong ones are refused
 
