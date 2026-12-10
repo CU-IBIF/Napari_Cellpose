@@ -112,8 +112,12 @@ Cellpose from a [facility GPU server](docs/facility-server.md) or a
   `ibif-napari-run my.ibif-protocol.json data/*.nd2 --out results` runs it on many
   datasets without napari: channels matched by name or emission wavelength, every time
   point and position, labels, tables, a run report and a workspace per dataset, pooled
-  tables, and resume after a stop. An editor, a batch dialog and batches on servers and
-  clusters are planned ([docs/protocols-and-batch-plan.md](docs/protocols-and-batch-plan.md)).
+  tables, and resume after a stop. The **Protocol** tab edits a protocol (steps from the
+  library or the record, settings in a form, rules for steps done by hand), tests it on
+  this or another file as `[test]` layers compared with yours, and **Run batch…** runs it
+  on many datasets with a region per dataset (whole image, drawn, from a layer or from a
+  file). Batches on servers and clusters are planned
+  ([docs/protocols-and-batch-plan.md](docs/protocols-and-batch-plan.md)).
 - **Save workspace**: **Save workspace…** keeps everything to come back to or share in
   one `.ibif` folder: all layers with their display settings, the view and the
   measurement tables. Microscope files (ND2 / CZI / LIF) are referenced, not copied, and

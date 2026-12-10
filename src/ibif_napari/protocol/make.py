@@ -148,9 +148,9 @@ def make_protocol(entries, targets, name="", description="", author=""):
                                "note": f"{_name(o, ctx)} was corrected by hand ({n} edit{'s' if n != 1 else ''}); "
                                        "a batch uses the automatic result"}
         if e.get("region"):
-            manual.setdefault(sid, {"kind": "region", "rule": "whole image",
-                                    "note": f"{step.title} ran on a painted region; a batch segments the whole "
-                                            "image (regions per dataset come with the batch set-up)"})
+            manual.setdefault(sid, {"kind": "region", "rule": "per dataset", "drop_outside": True,
+                                    "note": f"{step.title} ran on a painted region; a batch uses the region "
+                                            "chosen for each dataset (the whole image by default)"})
     keep = []
     for t in targets:
         r = ref_of.get(t)

@@ -37,8 +37,14 @@ RUNNER_STEPS = {
     "extract": "Projection / time point",
 }
 EXTRACT_WHAT = ("maximum projection", "current time point / position")
-MANUAL_RULES = {"labels.edited": ("skip", "stop"), "region": ("whole image", "stop"),
+# Rules for steps that were done by hand (RQ-PROT-07, §2F of the plan). A "region" rule is on a
+# segmentation step: "per dataset" uses the region the batch gives the dataset (the whole
+# image when none is given), "whole image" always segments the whole image, and "stop" marks
+# a dataset without a region "needs review". Its "drop_outside" (default true) drops objects
+# mostly outside a painted region, as the Segmentation tabs do.
+MANUAL_RULES = {"labels.edited": ("skip", "stop"), "region": ("per dataset", "whole image", "stop"),
                 "gate": ("apply", "stop")}
+MANUAL_FIELDS = {"kind", "rule", "note", "drop_outside"}
 STEP_ID = re.compile(r"^s\d+$")
 SCOPE_AXES = ("T", "P")
 
@@ -126,6 +132,181 @@ class Protocol:
         from .. import steps as _steps
 
         return next(p.kind for p in _steps.get(step["key"]).outputs if p.name == port)
+
+    # ---- editing (the Protocol section's editor, RQ-PROT-03) ----------------------------------
+
+    def new_id(self):
+        n = max((int(s["id"][1:]) for s in self.steps), default=0)
+        return f"s{n + 1}"
+
+    def index(self, sid):
+        return next(i for i, s in enumerate(self.steps) if s["id"] == sid)
+
+    def available(self, before=None):
+        """What a step's inputs can use: [(ref, label, kind)] for the dataset inputs and the
+        outputs of the steps before `before` (a step id; None: all steps)."""
+        out = [(key, f"{key} (dataset input)", "image") for key in self.inputs]
+        for s in self.steps:
+            if s["id"] == before:
+                break
+            ports = self.output_ports(s)
+            for i, port in enumerate(ports):
+                ref = s["id"] if i == 0 else f"{s['id']}:{port}"
+                out.append((ref, f"{s['id']} {self.output_name(s, port)}", self.output_kind(s, port)))
+        return out
+
+    def input_ports(self, step):
+        """[(port, label, kind, optional)] of a step's inputs, as the editor shows them
+        (a painted-region input is not wired: it comes from the batch's region)."""
+        key = step["key"]
+        if key == "processing":
+            return [("images", "Channels", "images", False)]
+        if key == "extract":
+            return [("image", "Image", "image", False)]
+        from .. import steps as _steps
+
+        return [(p.name, p.label or p.name, p.kind, p.optional) for p in _steps.get(key).inputs if p.kind != "mask"]
+
+    def takes_region(self, step):
+        """Does a dataset's region restrict this step (a segmentation step with a painted-region input)?"""
+        if step["key"] in RUNNER_STEPS:
+            return False
+        from .. import steps as _steps
+
+        return any(p.kind == "mask" for p in _steps.get(step["key"]).inputs)
+
+    def region_rule(self, step):
+        m = (self.manual or {}).get(step["id"])
+        return m["rule"] if m and m.get("kind") == "region" else "per dataset"
+
+    def region_steps(self):
+        """Ids of the enabled steps a dataset's region applies to."""
+        return [s["id"] for s in self.enabled() if self.takes_region(s) and self.region_rule(s) != "whole image"]
+
+    def drop_outside(self, step):
+        m = (self.manual or {}).get(step["id"]) or {}
+        return bool(m.get("drop_outside", True))
+
+    def add_step(self, key, after=None, params=None, name=None):
+        """Add a step from the library (or "extract") after step `after` (default: at the end),
+        with default settings and its inputs wired to the latest suitable outputs; returns it."""
+        if key == "extract":
+            params = {"what": EXTRACT_WHAT[0], **(params or {})}
+        elif key == "processing":
+            raise ValueError("a Processing pipeline is added from the record (Copy from the record)")
+        else:
+            from .. import steps as _steps
+
+            params = _steps.get(key).check_params(params or {})
+        sid = self.new_id()
+        step = {"id": sid, "key": key, "params": params, "inputs": {}}
+        pos = len(self.steps) if after is None else self.index(after) + 1
+        self.steps.insert(pos, step)
+        step["name"] = name or f"{sid} {self.title(step)}"
+        if key not in RUNNER_STEPS:
+            from .. import steps as _steps
+
+            if _steps.get(key).gpu:
+                step["run_on"] = "gpu"
+        avail = self.available(sid)
+        for port, _label, kind, optional in self.input_ports(step):
+            if optional and kind == "images" and self.inputs:  # e.g. measure every channel
+                step["inputs"][port] = list(self.inputs)
+                continue
+            if optional:
+                continue
+            want = "labels" if kind == "labels" else "image"
+            refs = [r for r, _, k in avail if (k in ("labels", "mask")) == (want == "labels")]
+            made = [r for r in refs if is_step_ref(r)]
+            if want == "image" and not made and refs and kind != "images":
+                refs = refs[:1]  # the first channel (e.g. the nuclei), until a step makes an image
+            if refs:
+                step["inputs"][port] = list(refs) if kind == "images" and key != "processing" else refs[-1]
+        if sid not in self.keep:
+            self.keep.append(sid)
+            self.keep.sort(key=lambda k: self.index(k) if any(s["id"] == k for s in self.steps) else 10**6)
+        return step
+
+    def users(self, sid):
+        """Ids of the steps that use an output of step `sid`."""
+        out = []
+        for s in self.steps:
+            for ref in (s.get("inputs") or {}).values():
+                if any(is_step_ref(r) and split_ref(r)[0] == sid for r in (ref if isinstance(ref, list) else [ref])):
+                    out.append(s["id"])
+                    break
+        return out
+
+    def remove_step(self, sid):
+        users = self.users(sid)
+        if users:
+            raise ValueError(f"{sid} is used by {', '.join(users)}: remove or rewire those first")
+        self.steps.pop(self.index(sid))
+        self.keep = [k for k in self.keep if k != sid]
+        self.manual.pop(sid, None)
+
+    def move_step(self, sid, delta):
+        """Move a step up (-1) or down (+1); refused if a step would then use a later one."""
+        i = self.index(sid)
+        j = i + delta
+        if not 0 <= j < len(self.steps):
+            return False
+        self.steps[i], self.steps[j] = self.steps[j], self.steps[i]
+        try:
+            self.check()
+        except ValueError as e:
+            self.steps[i], self.steps[j] = self.steps[j], self.steps[i]
+            raise ValueError(f"{sid} cannot move there: {e}") from None
+        self.keep.sort(key=self.index)
+        return True
+
+    def merge(self, other):
+        """Copy the steps of protocol `other` in after this one's (its inputs are matched by
+        name, and added if missing; a step already here with the same settings and inputs is
+        reused). Returns the ids, here, of other's steps."""
+        rename = {}
+        for key, spec in other.inputs.items():
+            same = next((k for k, v in self.inputs.items() if str(v.get("name") or k).casefold()
+                         == str(spec.get("name") or key).casefold()), None)
+            if same is None:
+                same, n = key, 2
+                while same in self.inputs or STEP_ID.match(same):
+                    same, n = f"{key} {n}", n + 1
+                self.inputs[same] = dict(spec)
+            rename[key] = same
+
+        def mapped(ref):
+            if is_step_ref(ref):
+                sid, port = split_ref(ref)
+                return rename[sid] + (f":{port}" if port else "")
+            return rename.get(ref, ref)
+
+        made = []
+        for s in other.steps:
+            step = json.loads(json.dumps(s))
+            step["inputs"] = {p: [mapped(r) for r in v] if isinstance(v, list) else mapped(v)
+                              for p, v in (step.get("inputs") or {}).items()}
+            twin = next((t for t in self.steps if t["key"] == step["key"] and t.get("inputs") == step["inputs"]
+                         and self.params(t) == other.params(s)), None)
+            if twin is not None:
+                rename[s["id"]] = twin["id"]
+                made.append(twin["id"])
+                continue
+            step["id"] = self.new_id()
+            rename[s["id"]] = step["id"]
+            self.steps.append(step)
+            made.append(step["id"])
+            if s["id"] in other.keep and step["id"] not in self.keep:
+                self.keep.append(step["id"])
+            if s["id"] in other.manual:
+                self.manual[step["id"]] = dict(other.manual[s["id"]])
+        for note in other.notes:  # "s2: ..." notes follow their step's new id
+            head, sep, rest = note.partition(": ")
+            if sep and STEP_ID.match(head):
+                note = f"{rename.get(head, head)}: {rest}"
+            if note not in self.notes:
+                self.notes.append(note)
+        return made
 
     # ---- saving -----------------------------------------------------------------------------
 
@@ -301,4 +482,11 @@ def check_dict(data):
             raise ValueError(f"manual {sid}: unknown kind of manual step")
         if m.get("rule") not in MANUAL_RULES[m["kind"]]:
             raise ValueError(f"manual {sid}: rule must be one of {', '.join(MANUAL_RULES[m['kind']])}")
+        unknown = set(m) - MANUAL_FIELDS
+        if unknown:
+            raise ValueError(f"manual {sid}: unknown field(s) {', '.join(sorted(unknown))}")
+        if "drop_outside" in m and not isinstance(m["drop_outside"], bool):
+            raise ValueError(f"manual {sid}: drop_outside must be true or false")
+        if sid not in seen:
+            raise ValueError(f"manual {sid}: not a step of the protocol")
     return True

@@ -56,12 +56,22 @@ def _safe(name):
 # ---- one dataset ------------------------------------------------------------------------------
 
 def run_protocol(protocol, dataset, out, *, backends=None, progress=None, cancelled=None, workspace=True,
-                 resume=True):
-    """Run `protocol` on one `Dataset`; writes into `out` (its folder) and returns the report."""
+                 resume=True, region=None, region_file=None):
+    """Run `protocol` on one `Dataset`; writes into `out` (its folder) and returns the report.
+    `region` (a `regions.Region` on the dataset's grid, or None for the whole image)
+    restricts the protocol's segmentation steps (RQ-BAT-10); `region_file` is where the batch
+    stored it, for the report."""
     out = Path(out)
     say = progress or (lambda message: None)
     stop = cancelled or (lambda: False)
     phash, dfp = protocol.hash(), dataset.fingerprint()
+    if region is not None:
+        from .regions import fits
+
+        problem = fits(region, dataset)
+        if problem:
+            raise ValueError(f"{dataset.name}: {problem}")
+        dfp = f"{dfp}+{region.fingerprint()}"  # another region: another result
     ck = out / CHECKPOINT
     state = _state(ck, phash, dfp) if resume else None
     if state and state.get("finished") and (out / "report.json").exists():
@@ -85,7 +95,8 @@ def run_protocol(protocol, dataset, out, *, backends=None, progress=None, cancel
     ok, lines = check_dataset(protocol, dataset)
     report = {"dataset": dataset.name, "file": dataset.path, "image": dataset.image, "fingerprint": dfp,
               "protocol": {"name": protocol.name, "hash": phash}, "started": now(), "inputs": lines,
-              "steps": [], "warnings": warnings, "versions": environment()["packages"], "status": "running"}
+              "steps": [], "warnings": warnings, "versions": environment()["packages"], "status": "running",
+              "region": region.info(region_file) if region is not None else {"source": "whole image"}}
     if not ok:
         report.update(status="failed", message="the dataset does not match the protocol: " + "; ".join(
             line for line in lines if "not matched" in line or "differ" in line or "needs" in line or "scope" in line))
@@ -113,16 +124,18 @@ def run_protocol(protocol, dataset, out, *, backends=None, progress=None, cancel
         title = protocol.title(step)
         params = protocol.params(step)
         manual = (protocol.manual or {}).get(sid)
-        if manual and manual.get("rule") == "stop":
-            report.update(status="needs review", message=f"{sid} ({title}) is a manual step: stopped for review")
+        if manual and manual.get("rule") == "stop" and not (manual["kind"] == "region" and region is not None):
+            why = "has no region" if manual["kind"] == "region" else "is a manual step"
+            report.update(status="needs review", message=f"{sid} ({title}) {why}: stopped for review")
             break
+        restrict = region if region is not None and sid in protocol.region_steps() else None
         say(f"{dataset.name}: {sid} {title}")
         try:
             outputs = _load_checkpoint(ck, protocol, step) if sid in state["done"] else None
             reused = outputs is not None
             if outputs is None:
                 outputs = _run_step(protocol, step, values, axis_scale, backends or {}, say, stop,
-                                    f"{dataset.name}: {sid}")
+                                    f"{dataset.name}: {sid}", region=restrict)
                 _save_checkpoint(ck, protocol, step, outputs)
                 state["done"].append(sid)
                 _write_json(ck / "state.json", state)
@@ -150,16 +163,25 @@ def run_protocol(protocol, dataset, out, *, backends=None, progress=None, cancel
         if first_port in ids:
             ids[sid] = ids[first_port]
         run = uuid.uuid4().hex[:12]
+        extra = {"resumed": True} if reused else {}
+        if restrict is not None:
+            extra["region"] = {"source": restrict.source, "fingerprint": restrict.fingerprint(),
+                               "drop_outside": protocol.drop_outside(step)}
         record.add(step["key"], title=title, settings=params, inputs=_named_inputs(step, values, ids),
-                   outputs=made, seconds=seconds, run=run, protocol_step=sid, ran_on="this computer",
-                   **({"resumed": True} if reused else {}))
+                   outputs=made, seconds=seconds, run=run, protocol_step=sid, ran_on="this computer", **extra)
         entry = {"id": sid, "key": step["key"], "title": title, "status": "finished", "seconds": seconds,
                  "settings": params, "outputs": made}
+        if restrict is not None:
+            entry["region"] = extra["region"]
         if reused:
             entry["resumed"] = "reused from the checkpoint"
         if manual:
             entry["manual"] = manual
-            warnings.append(f"{sid}: {manual.get('note') or manual['kind']} (rule: {manual['rule']})")
+            if manual["kind"] == "region":
+                warnings.append(f"{sid}: segmented {'in ' + region.source if restrict is not None else 'the whole image'}"
+                                f" (region rule: {manual['rule']})")
+            else:
+                warnings.append(f"{sid}: {manual.get('note') or manual['kind']} (rule: {manual['rule']})")
         report["steps"].append(entry)
         for port, value in outputs.items():
             value._run = {"key": step["key"], "settings": params, "run": run, "protocol_step": sid}
@@ -224,7 +246,7 @@ def _resolve(ref, values):
     raise ValueError(f"{ref} has no value (was its step run?)")
 
 
-def _run_step(protocol, step, values, axis_scale, backends, say, stop, where):
+def _run_step(protocol, step, values, axis_scale, backends, say, stop, where, region=None):
     key, params, inputs = step["key"], protocol.params(step), step.get("inputs") or {}
     if key == "processing":
         return _run_processing(protocol, step, values, axis_scale, say)
@@ -255,6 +277,16 @@ def _run_step(protocol, step, values, axis_scale, backends, say, stop, where):
     shape = np.shape(first.data)
     ctx = _steps.Context(spacing=tuple(axis_scale.get(a, 1.0) for a in spatial),
                          origin=(0.0,) * len(spatial), backend=_backend(spec, backends), where="")
+    crop, painted = None, None
+    if region is not None:
+        from .regions import crop_and_mask
+
+        crop, painted = crop_and_mask(region, spatial, shape[lead:], ctx.spacing)
+        if crop is None:
+            raise ValueError("the region is outside the image")
+        if not protocol.drop_outside(step):
+            painted = None
+    cut = tuple(slice(*crop[a]) if crop and a in crop else slice(None) for a in spatial)
     if spec.prepare is not None:
         for message in spec.start(params, ctx):
             if message:
@@ -269,13 +301,15 @@ def _run_step(protocol, step, values, axis_scale, backends, say, stop, where):
         block = {}
         for name, val in resolved.items():
             if isinstance(val, list):
-                arrays = [np.asarray(v.data[pos]) for _, v in val]
+                arrays = [np.asarray(v.data[pos])[cut] for _, v in val]
                 if key == "measure":
                     block[name] = {v.name: a for (_, v), a in zip(val, arrays)}
                 else:
                     block[name] = arrays
             else:
-                block[name] = np.asarray(val[1].data[pos])
+                block[name] = np.asarray(val[1].data[pos])[cut]
+        if crop is not None and "mask" in {p.name for p in spec.inputs}:
+            block["mask"] = painted
         if len(positions) > 1:
             ctx.where = f" ({', '.join(f'{a}{i}' for a, i in zip(lead_names, pos))})"
         result = None
@@ -296,12 +330,13 @@ def _run_step(protocol, step, values, axis_scale, backends, say, stop, where):
                     got.insert(0, a, i)
                 tables.append(got)
             else:
+                full = shape[lead:] if crop is not None else np.shape(got)  # a region's objects go back in place
                 if outs[p.name] is None:
-                    outs[p.name] = np.zeros(shape[:lead] + np.shape(got), np.asarray(got).dtype)
+                    outs[p.name] = np.zeros(tuple(shape[:lead]) + tuple(full), np.asarray(got).dtype)
                 arr = outs[p.name]
                 if np.asarray(got).dtype != arr.dtype:
                     arr = outs[p.name] = arr.astype(np.result_type(arr.dtype, np.asarray(got).dtype))
-                arr[pos] = got
+                arr[pos + cut] = got
     out = {}
     for p in spec.outputs:
         name = protocol.output_name(step, p.name)
@@ -433,6 +468,7 @@ def report_markdown(report):
              f"- File: `{report['file']}`" + (f" (image {report['image'] + 1})" if report.get("image") else ""),
              f"- Protocol: {report['protocol']['name'] or '(unnamed)'} (`{report['protocol']['hash']}`)",
              f"- Status: **{report['status']}**" + (f": {report['message']}" if report.get("message") else ""),
+             "- Region: " + _region_line(report.get("region")),
              f"- Started {report['started']}, finished {report.get('finished', '')}"
              + (f", {report['seconds']:.1f} s" if report.get("seconds") is not None else ""), "",
              "## Inputs", ""] + [f"- {line}" for line in report["inputs"]] + ["", "## Steps", "",
@@ -452,6 +488,13 @@ def report_markdown(report):
         lines += ["", "## Warnings", ""] + [f"- {w}" for w in report["warnings"]]
     lines += ["", "## Software", "", ", ".join(f"{k} {v}" for k, v in sorted(report.get("versions", {}).items()))]
     return "\n".join(lines) + "\n"
+
+
+def _region_line(info):
+    if not info or info.get("source") == "whole image":
+        return "whole image"
+    return (f"{info['source']}, {info.get('pixels', '?')} px" + (f", stored as `{info['file']}`" if info.get("file") else "")
+            + f" (fingerprint `{info['fingerprint']}`)")
 
 
 def _write_json(path, data):
@@ -552,13 +595,18 @@ def preflight(protocol, paths, pattern="*"):
 
 
 def run_batch(protocol, paths, out, *, pattern="*", stop_on_fail=False, resume=True, workspace=True,
-              backends=None, progress=print, cancelled=None):
+              backends=None, progress=print, cancelled=None, regions=None, checked=None):
     """Run `protocol` on every dataset in `paths` (files or folders), one after the other.
-    Returns the batch summary (also written to `<out>/batch.json`)."""
+    `regions`: {dataset name: Region} (the others: whole image), or a folder of region files
+    matched by name (RQ-BAT-09); each is stored as `<out>/regions/<dataset>.tif`. `checked`:
+    a preflight already made (the batch dialog's). Returns the batch summary (also written to
+    `<out>/batch.json`)."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     protocol.save(out / "protocol.json")
-    checked = preflight(protocol, paths, pattern)
+    if checked is None:
+        checked = preflight(protocol, paths, pattern)
+    regions, region_problems = _regions_for(regions, checked)
     summary = {"protocol": {"name": protocol.name, "hash": protocol.hash()}, "started": now(), "datasets": []}
     for ds, name, ok, lines in checked:
         progress(f"{'ok  ' if ok else 'SKIP'} {name}" + ("" if ok else ": " + "; ".join(
@@ -572,6 +620,8 @@ def run_batch(protocol, paths, out, *, pattern="*", stop_on_fail=False, resume=T
         return summary
     pooled = {}
     for ds, name, ok, lines in checked:
+        if ok and name in region_problems:
+            ok, lines = False, lines + [f"region: {region_problems[name]}"]
         if not ok:
             summary["datasets"].append({"dataset": name, "status": "skipped", "preflight": lines})
             continue
@@ -579,15 +629,20 @@ def run_batch(protocol, paths, out, *, pattern="*", stop_on_fail=False, resume=T
             summary["datasets"].append({"dataset": name, "status": "cancelled"})
             continue
         folder = out / _safe(name)
+        region, region_file = regions.get(name), None
+        if region is not None:
+            region_file = f"regions/{_safe(name)}.tif"
+            region.save(out / region_file)
         try:
             report = run_protocol(protocol, ds, folder, backends=backends, progress=progress,
-                                  cancelled=cancelled, workspace=workspace, resume=resume)
+                                  cancelled=cancelled, workspace=workspace, resume=resume, region=region,
+                                  region_file=region_file)
         except Cancelled:
             summary["datasets"].append({"dataset": name, "status": "cancelled", "folder": folder.name})
             break
         summary["datasets"].append({"dataset": name, "status": report["status"], "folder": folder.name,
                                     "message": report.get("message", ""), "resumed": report.get("resumed", ""),
-                                    "seconds": report.get("seconds")})
+                                    "seconds": report.get("seconds"), "region": report.get("region")})
         if report["status"] == "finished":
             for o in report.get("outputs", []):
                 if o["kind"] == "table":
@@ -613,6 +668,33 @@ def run_batch(protocol, paths, out, *, pattern="*", stop_on_fail=False, resume=T
     return summary
 
 
+def _regions_for(regions, checked):
+    """({name: Region}, {name: problem}) for the datasets of a batch."""
+    if regions is None:
+        return {}, {}
+    if isinstance(regions, (str, Path)):
+        from .regions import find_file, from_file
+
+        found, problems = {}, {}
+        for ds, name, _, _ in checked:
+            if ds is None:
+                continue
+            f = find_file(regions, name)
+            if f is None:
+                continue
+            try:
+                found[name] = from_file(f, ds)
+            except (OSError, ValueError) as e:
+                problems[name] = str(e)
+        return found, problems
+    from .regions import fits
+
+    by_name = {name: ds for ds, name, _, _ in checked if ds is not None}
+    problems = {name: fits(r, by_name[name]) for name, r in regions.items() if r is not None and name in by_name}
+    return ({k: v for k, v in regions.items() if v is not None},
+            {k: v for k, v in problems.items() if v})
+
+
 # ---- command line -----------------------------------------------------------------------------
 
 def main(argv=None):
@@ -629,6 +711,9 @@ def main(argv=None):
                    help="run nothing if any dataset fails the check (default: skip it and go on)")
     p.add_argument("--no-resume", action="store_true", help="redo datasets and steps already finished")
     p.add_argument("--no-workspace", action="store_true", help="do not write a workspace per dataset")
+    p.add_argument("--regions", type=Path, default=None,
+                   help="a folder of region files (<dataset>.tif mask or <dataset>.csv shapes); "
+                        "datasets without one are segmented whole")
     args = p.parse_args(argv)
     try:
         protocol = Protocol.load(args.protocol)
@@ -645,7 +730,7 @@ def main(argv=None):
         return 1 if bad else 0
     summary = run_batch(protocol, args.datasets, args.out or Path("results"), pattern=args.pattern,
                         stop_on_fail=args.stop_on_fail, resume=not args.no_resume,
-                        workspace=not args.no_workspace)
+                        workspace=not args.no_workspace, regions=args.regions)
     return 0 if summary["status"] == "finished" else 1
 
 

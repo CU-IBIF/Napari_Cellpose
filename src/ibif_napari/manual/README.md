@@ -34,6 +34,8 @@ section.
 12. [Saving your work](#12-saving-your-work)
    - [12.1 The experiment record: the Protocol section](#121-the-experiment-record-the-protocol-section)
    - [12.2 Protocols: repeating an analysis on many datasets](#122-protocols-repeating-an-analysis-on-many-datasets)
+   - [12.3 Editing and testing a protocol](#123-editing-and-testing-a-protocol)
+   - [12.4 Running a batch, with a region per dataset](#124-running-a-batch-with-a-region-per-dataset)
 13. [Using a GPU server or cluster](#13-using-a-gpu-server-or-cluster)
 14. [Good practice and reporting your analysis](#14-good-practice-and-reporting-your-analysis)
 15. [Can I trust the numbers? Verification and validation](#15-can-i-trust-the-numbers-verification-and-validation)
@@ -1591,7 +1593,8 @@ does not change when you rename it, so the record always knows which layer was w
 the session starts, the record notes the versions of Python, IBIF napari, napari, Cellpose,
 StarDist and the other packages that can change the results.
 
-The **Protocol** section (the clipboard button) shows the record as a table: number, time,
+The **Protocol** section (the clipboard button) has two tabs: **Record** and **Protocol**
+(the editor, §12.3). The Record tab shows the record as a table: number, time,
 step, the layers it was made from, the layers it made, and whether it finished. Click an
 entry to see everything recorded about it. Above the table, choose **Steps that made
 results** to hide trial runs and bookkeeping, or **Failed and cancelled**, and type in the
@@ -1626,8 +1629,9 @@ differently:
 
 - **Hand edits** to labels are not repeated: a batch uses the automatic result, and its
   report says so.
-- A segmentation run on a **painted region** runs on the whole image in a batch. (Regions per
-  dataset, chosen when the batch is set up, come with the batch dialog in a later version.)
+- A segmentation run on a **painted region** becomes a **region per dataset**: in a batch
+  each dataset is segmented in the region chosen for it in the batch dialog, and in the whole
+  image if none is chosen (§12.4).
 - A step run on **one time point or position** (after *Extract current time / position*)
   runs on every time point and position. The protocol's `scope` can restrict this, for
   example `"scope": {"T": [0, 9]}` for the first ten time points.
@@ -1638,8 +1642,8 @@ then **by emission wavelength** (within 15 nm, so *Hoechst* at 461 nm stands in 
 455 nm), and **by position in the file** only if the protocol says `"allow_position": true`.
 A dataset whose channels do not match is reported and not run.
 
-**Running a batch.** Batches run from a terminal (the dialog comes in a later version),
-in the environment IBIF napari is installed in. napari is not opened:
+**Running a batch.** Batches run from the **Run batch…** dialog (§12.4) or from a terminal,
+in the environment IBIF napari is installed in. From a terminal napari is not opened:
 
 ```
 ibif-napari-run my.ibif-protocol.json data/*.nd2 --out results
@@ -1666,7 +1670,7 @@ for statistics, and `results/batch.json` lists what happened to each dataset.
 finished, and continues a dataset that was stopped part-way after its last finished step
 (results so far are kept in its `.checkpoint` folder until it finishes). Change the protocol
 and everything runs again. `--no-resume` redoes everything; `--no-workspace` writes no
-workspaces.
+workspaces. `--regions FOLDER` gives datasets a region from files named like them (§12.4).
 
 **Checking a protocol.** A protocol file is plain JSON that you can read, keep with your data,
 put in version control or share. Nothing in it is run as code: when it is opened, every step
@@ -1674,8 +1678,88 @@ and setting is checked against IBIF napari's steps, and a protocol with an unkno
 setting, a value out of range, or a step using something that is not made before it is
 refused, with the step named.
 
-Coming next: editing and testing protocols in the Protocol section, a **Run batch…** dialog
-with a region per dataset, and batches on a facility server or a cluster (see the
+### 12.3 Editing and testing a protocol
+
+The **Protocol** tab of the Protocol section is the protocol editor. Start it from
+**Edit as a protocol** in the Record tab (the selected layers' steps, as *Make protocol*
+finds them), **Open…** a protocol file, or **New** for an empty one.
+
+- **Dataset inputs**: the channels the protocol needs, with the channel name and emission
+  wavelength they are matched by (and tolerance and position). Edit them in the table;
+  **Add input** / **Remove input** (an input still used by a step cannot be removed). Tick
+  *else by position in the file* to allow matching by position, and *Only time points* to
+  restrict the protocol to a range.
+- **Steps**: the protocol's steps in order. Choose a step of the library in the list under
+  them and click **Add** (it goes after the selected step, its inputs wired to the latest
+  suitable results, which you can change). **Remove**, **Up** and **Down** refuse a change that
+  would leave a step using something not made before it. Untick a step to turn it off without
+  removing it. A ✓ marks the steps whose results are written out.
+- **Copy from the record**: copies the step chosen in the Record tab into the protocol,
+  with the steps it needs (a step already in the protocol with the same settings and inputs
+  is reused, not doubled).
+- **The selected step's form**: the result's name, its inputs, every setting (made from the
+  step's list of settings, as in Processing; *automatic* tick boxes for settings that can be
+  left to the step), **Keep** (write its result out), and for segmentation steps the
+  **Region** rule and *Drop objects mostly outside a painted region*.
+
+**Steps done by hand.** Hand edits and painted regions cannot be repeated automatically. Each
+such step has a rule, shown in the step list as *[manual: …]*:
+
+| Done by hand | Rules (the first is the default) |
+|---|---|
+| Labels painted or erased | **Skip** (use the automatic result, with a warning) or **Stop for review** |
+| A painted region | **The region chosen for each dataset** (whole image if none), **Always the whole image**, or **Stop for review when a dataset has no region** |
+| A drawn gate | **Apply** (with a warning) or **Stop for review** |
+
+*Stop for review* marks the dataset **needs review** in the batch and its report.
+
+**Check** says whether the protocol is ready (every step and setting valid, every input
+wired); **Save…** saves it (only a valid protocol is saved).
+
+**Testing.** **Test on this dataset** runs the protocol on the file this session's image came
+from, exactly as a batch would, and brings the results in as layers marked **[test]**: nothing
+of yours is overwritten. Each [test] layer and table is compared with the session's layer or
+table of the same name: object counts, the mean IoU of each test object with its best match
+(1.000 and *identical* when they are the same), and the largest difference in each table
+column. Change a setting and test again to see what it does. Choose a **Region** layer to test
+with a region. **Test on another file…** runs it on another file and brings in its image too.
+
+### 12.4 Running a batch, with a region per dataset
+
+**Run batch…** in the Protocol tab opens the batch dialog, for this computer. **Add files…**
+or **Add folder…**: each dataset is checked against the protocol at once (the *Check* column
+says why one fails; hover for the channel matches).
+
+**Regions.** Each dataset has a **Region**, the **Whole image** by default. It restricts the
+protocol's segmentation steps exactly as a region does in the Segmentation tabs: the step runs
+on the region's bounding box, objects mostly outside a painted region are dropped (if the
+step's *Drop objects…* is on), and the objects are placed back at their position in the whole
+image. Select one or more rows, then:
+
+- **Draw…**: the (first selected) dataset opens in the viewer with a region layer in paint
+  mode. Paint the region, then click **Use this region**.
+- **From a layer**: a painted region (Labels) or a Shapes layer already in the viewer,
+  mapped onto each dataset through the voxel size.
+- **From a file…**: a region TIFF (a mask the size of the image, non-zero inside) or a
+  shapes CSV as napari saves it (its rectangle, in µm when the image has a voxel size). Choose
+  a folder instead (cancel the file dialog) to match files to datasets by name:
+  `embryo3.tif`, `embryo3 region.tif` or `embryo3.csv` for *embryo3*.
+- **Whole image**: back to the default.
+
+One region can serve several datasets only if they have the same size and voxel size; the
+others are listed and keep theirs. Each row shows a thumbnail of the image with its region.
+
+Choose a folder for the results and click **Run**. The batch runs in the background (the
+button becomes **Cancel**; it stops after the current step), with the log below. Results are
+as from the terminal (§12.2), and also `regions/<dataset>.tif`, each dataset's region; each
+report gives the region's source and fingerprint, and what each segmentation step did with it.
+Running the batch again resumes it; a dataset given another region runs again.
+
+From a terminal, `ibif-napari-run my.ibif-protocol.json data/ --out results --regions
+regions/` takes each dataset's region from `regions/` (named as above); datasets without
+one are segmented whole.
+
+Coming next: batches on a facility server or a cluster (see the
 [plan](https://github.com/CU-IBIF/Napari_Cellpose/blob/main/docs/protocols-and-batch-plan.md)).
 
 ---

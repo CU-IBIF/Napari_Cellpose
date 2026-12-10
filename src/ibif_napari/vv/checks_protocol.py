@@ -1,4 +1,4 @@
-"""V&V checks of protocols and the local runner (VV-PROT-01, 03, 04, 05, 07)."""
+"""V&V checks of protocols, the local runner and regions per dataset (VV-PROT-01, 03, 04, 05, 07, 08)."""
 from __future__ import annotations
 
 import json
@@ -306,3 +306,95 @@ def _batch(ctx, res):
     res.evidence.append(f"A batch over 5 copies of cells_3d (shifted, each with its own noise) gave, for each, "
                         f"the same nuclei, bands and table as calling the steps by hand, and a pooled table of "
                         f"{len(pooled)} rows equal to the five tables joined with a dataset column.")
+
+
+@check("VV-PROT-08")
+def _regions(ctx, res):
+    """A batch with regions per dataset against the Segmentation tab's own region handling."""
+    import tifffile
+    from napari.components import ViewerModel
+
+    from .. import steps
+    from .._region import painted_mask, region_crop
+    from ..protocol import regions as R
+    from ..protocol.datasets import open_datasets
+    from ..protocol.format import Protocol
+    from ..protocol.runner import run_batch
+
+    sc = ctx.scene("cells_3d")
+    sp = tuple(float(s) for s in sc.spec.spacing)
+    folder = ctx.out / "protocol" / "regions"
+    shutil.rmtree(folder, ignore_errors=True)
+    (folder / "data").mkdir(parents=True)
+    kinds = ("drawn", "layer", "file", "whole")
+    tiled = {k: np.tile(np.asarray(a), (1, 2, 2)) for k, a in sc.acquired.items()}  # 2 x 2 copies: more objects
+    for i, kind in enumerate(kinds):
+        _write_dataset(folder / "data" / f"{kind}.ome.tif", tiled, sp, seed=10 + i)
+    datasets = {d.name: d for k in kinds for d in open_datasets(folder / "data" / f"{k}.ome.tif")}
+    p = Protocol(name="V&V regions", inputs={"nuclei": {"name": "nuclei", "position": 0}},
+                 steps=[{"id": "s1", "key": "segment.classic", "name": "nuclei objects", "params": {"min_size": 30},
+                         "inputs": {"image": "nuclei"}}],
+                 manual={"s1": {"kind": "region", "rule": "per dataset", "drop_outside": True}})
+    zyx = tiled["nuclei"].shape
+    v = ViewerModel()
+    v.add_image(tiled["nuclei"], scale=sp, name="nuclei")
+    # Drawn: a region painted on the image (not a rectangle, so objects mostly outside are dropped).
+    drawn = v.add_labels(np.zeros(zyx, np.uint8), scale=sp, name="drawn", metadata={"ibif_region": True})
+    yy, xx = np.mgrid[:zyx[1], :zyx[2]]
+    disc = (yy - zyx[1] * 0.45) ** 2 + (xx - zyx[2] * 0.55) ** 2 < (min(zyx[1:]) * 0.3) ** 2
+    drawn.data[:] = disc
+    # From a layer: a Shapes rectangle in µm (its bounding box, as in the tab).
+    h, w = zyx[1] * sp[1], zyx[2] * sp[2]
+    box = v.add_shapes([np.array([[h * 0.1, w * 0.2], [h * 0.1, w * 0.7], [h * 0.6, w * 0.7], [h * 0.6, w * 0.2]])],
+                       shape_type="polygon", name="box")
+    # From a file: a region TIFF (a painted 2D outline), read back as a labels layer in the tab.
+    outline = np.zeros(zyx[1:], np.uint8)
+    outline[zyx[1] // 3: zyx[1] - 4, 4: zyx[2] // 2] = 1
+    outline[zyx[1] // 3: zyx[1] // 2, 4: zyx[2] // 4] = 0
+    (folder / "region files").mkdir()
+    tifffile.imwrite(folder / "region files" / "file.tif", outline)
+    from_file = v.add_labels(tifffile.imread(folder / "region files" / "file.tif"), scale=sp[1:], name="file",
+                             metadata={"ibif_region": True})
+    given = {"drawn": R.from_layer(drawn, datasets["drawn"], source="drawn on drawn"),
+             "layer": R.from_layer(box, datasets["layer"], source="layer box"),
+             "file": R.from_file(R.find_file(folder / "region files", "file"), datasets["file"])}
+    summary = run_batch(p, [folder / "data"], folder / "out", regions=given, workspace=False, progress=lambda m: None)
+    res.check("every dataset finished", [d["status"] for d in summary["datasets"]] == ["finished"] * 4, "is", True)
+
+    def by_tab(raw, layer):
+        """What the Segmentation tab makes with this region layer (crop, drop outside), in place."""
+        img = v.layers["nuclei"]
+        img.data = raw
+        crop = region_crop(img, "ZYX", layer)
+        mask = painted_mask(img, layer, crop) if layer is not None and layer._type_string == "labels" else None
+        cut = tuple(slice(*crop[a]) if a in crop else slice(None) for a in "ZYX")
+        labels = steps.get("segment.classic").call({"image": raw[cut], "mask": mask}, {"min_size": 30},
+                                                   steps.Context(spacing=sp))["labels"]
+        full = np.zeros(raw.shape, labels.dtype)
+        full[cut] = labels
+        return full, labels
+
+    layers = {"drawn": drawn, "layer": box, "file": from_file, "whole": None}
+    rows = {}
+    for kind in kinds:
+        raw = tifffile.imread(folder / "data" / f"{kind}.ome.tif")[0]
+        tab, cropped = by_tab(raw, layers[kind])
+        batch = tifffile.imread(folder / "out" / kind / "nuclei objects.tif")
+        rows[kind] = (np.array_equal(batch, tab), int(len(np.unique(cropped[cropped > 0]))),
+                      int(len(np.unique(batch[batch > 0]))))
+    res.check("a drawn region equals the tab's", rows["drawn"][0], "is", True)
+    res.check("a region from a layer equals the tab's", rows["layer"][0], "is", True)
+    res.check("a region file equals the tab's", rows["file"][0], "is", True)
+    res.check("whole image equals no region", rows["whole"][0], "is", True)
+    stored = sorted(f.name for f in (folder / "out" / "regions").iterdir())
+    reports = {d["dataset"]: d.get("region") or {} for d in summary["datasets"]}
+    recorded = all(reports[k].get("fingerprint") == given[k].fingerprint() and reports[k].get("file") == f"regions/{k}.tif"
+                   for k in given) and reports["whole"] == {"source": "whole image"}
+    res.check("regions stored with the batch, source and fingerprint reported",
+              stored == ["drawn.tif", "file.tif", "layer.tif"] and recorded, "is", True)
+    res.metrics = {k: {"identical": bool(r[0]), "objects (tab)": r[1], "objects (batch)": r[2]} for k, r in rows.items()}
+    res.evidence.append(
+        "Four copies of cells_3d tiled 2 x 2 (each with its own noise) in one batch: a painted region (a disc on every plane), "
+        "a Shapes rectangle in µm, a region TIFF, and the whole image. Each gave, bit for bit, what the "
+        "Segmentation tab's region handling (bounding-box crop, objects mostly outside a painted area dropped) "
+        "gives with the same region: " + ", ".join(f"{k} {r[2]} objects" for k, r in rows.items()) + ".")

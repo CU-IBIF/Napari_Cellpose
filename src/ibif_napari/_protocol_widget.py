@@ -1,5 +1,7 @@
-"""Protocol section: the experiment record of this session (every step, with its complete
-settings, what it read and what it made), exported as JSON or as a methods text."""
+"""Protocol section. *Record*: the experiment record of this session (every step, with its
+complete settings, what it read and what it made), exported as JSON or as a methods text,
+and made into a protocol. *Protocol*: the protocol editor, its tests and the batch dialog
+(`_protocol_editor`, `_protocol_batch`)."""
 from __future__ import annotations
 
 import json
@@ -19,6 +21,7 @@ from qtpy.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSplitter,
+    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -45,7 +48,12 @@ class ProtocolWidget(QWidget):
         self.viewer = napari_viewer
         self.tracker = _record.track(napari_viewer)
         self._shown = []  # the entries in the table, in its row order
-        layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.tabs = QTabWidget()
+        outer.addWidget(self.tabs)
+        record_page = QWidget()
+        layout = QVBoxLayout(record_page)
         intro = QLabel(
             "Everything done in this session is recorded here as it happens: each step with its "
             "complete settings, the layers it read and made, and the software versions. The record "
@@ -114,6 +122,15 @@ class ProtocolWidget(QWidget):
         self.status = QLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        self.tabs.addTab(record_page, "Record")
+        from ._protocol_editor import ProtocolEditor
+
+        self.editor = ProtocolEditor(napari_viewer, record_widget=self)
+        self.tabs.addTab(self.editor, "Protocol")
+        self.edit_btn = QPushButton("Edit as a protocol")
+        self.edit_btn.setToolTip("Make a protocol from the selected layers and open it in the Protocol tab")
+        self.edit_btn.clicked.connect(lambda: self.edit_protocol())
+        make.addWidget(self.edit_btn)
 
         self._relay = _Relay()
         self._timer = QTimer(self)
@@ -266,6 +283,19 @@ class ProtocolWidget(QWidget):
         notes = "".join(f"<br>• {n}" for n in protocol.notes)
         self.status.setText(f"Saved a protocol of {len(protocol.steps)} steps ({steps}) to {path}. Run it with "
                             f"<code>ibif-napari-run</code> on other datasets.{notes}")
+        return protocol
+
+    def edit_protocol(self, layers=None):
+        """Make a protocol from the selected layers and open it in the editor."""
+        try:
+            protocol = self.make_protocol(layers)
+        except ValueError as e:
+            self.status.setText(f"No protocol: {e}")
+            return None
+        self.editor.set_protocol(protocol)
+        self.tabs.setCurrentWidget(self.editor)
+        self.editor.status.setText(f"Made from the record: {len(protocol.steps)} steps."
+                                   + "".join(f"<br>• {n}" for n in protocol.notes))
         return protocol
 
     def copy_methods(self):

@@ -228,6 +228,10 @@ def _moving_stack(positions=0):
 
 def test_pipeline_runs_on_the_server_as_it_does_here(server):
     app, url, tokens, _ = server
+    # What the job says while it runs, seen on the server: a client polling every 0.3 s
+    # can miss it when the job is quick (as it is once registration is warmed up).
+    shown, drive = [], app._drive
+    app._drive = lambda job, gen: (shown.append(job.message), drive(job, gen))[1]
     stack = _moving_stack()
     pipe = _pipeline()
     local = pipe.run(stack)
@@ -241,7 +245,8 @@ def test_pipeline_runs_on_the_server_as_it_does_here(server):
                 messages.append(m)
     except StopIteration as stop:
         remote_stack, steps = stop.value
-    assert any(m.startswith("Processing 3×96×96 (2 channel(s)): Stack registration") for m in messages)
+    assert shown[0].startswith("Processing 3×96×96 (2 channel(s)): Stack registration")
+    assert messages[-1].startswith("Done in ")
     for name in ("GFP", "DAPI"):
         assert np.array_equal(remote_stack.channels[name], local.stack.channels[name])
     assert steps[0]["records"] == local.steps[0]["records"] and steps[0]["summary"] == local.steps[0]["summary"]
