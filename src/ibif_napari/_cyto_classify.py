@@ -122,30 +122,8 @@ def _combo(min_chars=18):
     return box
 
 
-def model_input_columns(state, features):
-    """{model feature: table column} for the features the table has (exact name, else
-    matched as phenotype rules match names), and [features it does not have]."""
-    found, missing = {}, []
-    for feature in features:
-        column, _ = state.match_column(feature) if state.table is not None else (None, None)
-        if column is None:
-            missing.append(feature)
-        else:
-            found[feature] = column
-    return found, missing
-
-
-def object_data(state, features, rows):
-    """vtea-core ObjectData for table rows `rows`, with the model's feature names as
-    columns (taken from the matched table columns)."""
-    import pandas as pd
-    from vtea_core.classification import ObjectData
-
-    found, missing = model_input_columns(state, features)
-    if missing:
-        raise ValueError("the table has no column for: " + ", ".join(missing))
-    table = pd.DataFrame({f: state.column(found[f])[rows] for f in features})
-    return ObjectData(table)
+model_input_columns = cy.model_input_columns  # moved to _cytometry (protocols use them without Qt)
+object_data = cy.object_data
 
 
 class ClassificationTab(QWidget):
@@ -363,7 +341,7 @@ class ClassificationTab(QWidget):
 
     def run(self):
         """Classify the chosen objects with the chosen model. Returns the stored result."""
-        from vtea_core.classification import load_model, model_hash, predictions, read_card
+        from vtea_core.classification import read_card
 
         from ._cyto_workbench import _pop_parse
 
@@ -374,23 +352,16 @@ class ClassificationTab(QWidget):
         name = self.name.text().strip() or state.unique_analysis_name("Classes")
         started = time.perf_counter()
         try:
-            state._check_analysis_name(name)
             ok, why = fits_level(read_card(folder), state)
             if not ok:
                 raise ValueError(f"This model is not for this level: {why}.")
-            model = load_model(folder)
             population = _pop_parse(self.population.currentData())
-            rows = np.flatnonzero(state.mask(*population))
-            data = object_data(state, model.inputs().get("features", []), rows)
-            result = predictions(model, data)
+            info = cy.apply_model(state, folder, name, population, started=started)
         except (ValueError, KeyError) as e:
             self.status.setText(str(e))
             return None
-        settings = {"model": str(folder), "model_name": Path(folder).name, "model_hash": model_hash(folder),
-                    "family": model.family, "population": list(population),
-                    "seconds": round(time.perf_counter() - started, 2)}
-        info = state.add_classification(name, settings, rows, result, model.classes, model.card.colors)
-        done = int(result["class"].notna().sum())
+        rows = np.flatnonzero(state.mask(*population))
+        done = int((state.column(info["columns"]["class"])[rows] > 0).sum())
         self.status.setText(f"{name}: {done:,} of {len(rows):,} objects classified"
                             + (f" ({len(rows) - done:,} miss a feature)" if done < len(rows) else "") + ".")
         self.analysis.setCurrentText(name)

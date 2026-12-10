@@ -136,8 +136,13 @@ A protocol (see the Protocol section) can run on many datasets without napari op
    **Resubmit** skips finished datasets and resumes stopped ones; **Cancel job** and
    **Remove** work as for Cellpose batches.
 
-**Install / update on cluster** also installs what the runner needs there (it does not
-install napari). Batch folders are `pbatch-<id>` in the work folder.
+A protocol that classifies objects (a `cytometry.classify` step) takes its trained model
+with it: **Submit batch job** uploads the model folder to `pbatch-<id>/models`, and the
+tasks look there first. The model must be on this computer (where the protocol says, or
+in the model library) with the fingerprint the protocol records.
+
+**Install / update on cluster** also installs what the runner needs there, vtea-core for
+Cytometry steps included (it does not install napari). Batch folders are `pbatch-<id>` in the work folder.
 
 From a terminal, `ibif-napari-run my.ibif-protocol.json data --server <saved server or URL>`
 sends the marked steps to a server (with a URL, put the token in

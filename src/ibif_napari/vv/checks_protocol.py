@@ -1,5 +1,5 @@
 """V&V checks of protocols, the local and remote runners and regions per dataset
-(VV-PROT-01, 02, 03, 04, 05, 07, 08)."""
+(VV-PROT-01, 02, 03, 04, 05, 07, 08, 09)."""
 from __future__ import annotations
 
 import json
@@ -577,3 +577,94 @@ def _everywhere(ctx, res):
         f"one with a drawn region, was run by the editor's runner, by ibif-napari-run in its own process, with the "
         f"Cellpose step on an in-process facility server, and as a Slurm array job of {len(names)} tasks with the "
         f"files and region uploaded and the results fetched back: all gave the same labels and tables.")
+
+
+@check("VV-PROT-09")
+def _cytometry(ctx, res):
+    """Gates, a phenotype and a trained classifier: in a batch against the Cytometry workbench
+    on each dataset's own table."""
+    import pandas as pd
+    import tifffile
+
+    from .._cyto_training import train_model
+    from .._cytometry import Cytometry, apply_model
+    from ..protocol.runner import run_batch
+
+    sc = ctx.scene("cells_3d")
+    sp = tuple(float(s) for s in sc.spec.spacing)
+    folder = ctx.out / "protocol" / "cytometry"
+    shutil.rmtree(folder, ignore_errors=True)
+    (folder / "data").mkdir(parents=True)
+    tiled = {k: np.tile(np.asarray(a), (1, 3, 3)) for k, a in sc.acquired.items()}  # 3 x 3 copies: more objects
+    for i in range(3):
+        shifted = {k: np.roll(v, 5 * i, axis=-1) for k, v in tiled.items()}
+        _write_dataset(folder / "data" / f"embryo{i}.ome.tif", shifted, sp, seed=20 + i)
+    tables = []
+    for i in range(3):
+        raw = tifffile.imread(folder / "data" / f"embryo{i}.ome.tif")
+        tables.append(_by_hand(raw[0], raw[2], sp)[2])
+
+    # Worked out on the first dataset, as in the workbench: a gate, a phenotype, a classifier.
+    first = tables[0]
+    lo, big = float(np.median(first["nuclei mean"])), float(np.median(first["volume (µm³)"]))
+    vertices = [[lo, 0.0], [1e6, 0.0], [1e6, 1e9], [lo, 1e9]]
+    features = ["volume (µm³)", "nuclei mean", "membrane mean"]
+    c = Cytometry(None)
+    c.set_table("nuclei objects", first, None)
+    labels = np.where(first["volume (µm³)"] > big, "big", "small").astype(object)
+    labels[::4] = None  # not every object labelled, as when drawn by hand
+    model = train_model(c, labels, features, seed=4)["model"].save(folder / "models" / "nucleus size")
+    from vtea_core.classification import model_hash
+
+    def workbench(table):
+        w = Cytometry(None)
+        w.set_table("nuclei objects", table, None)
+        gate = w.add_gate("bright", "nuclei mean", "volume (µm³)", vertices)
+        w.add_phenotype("Bright", "`gate: bright`")
+        apply_model(w, model, "Size", ("gate", gate.id))
+        return w.typed_table()
+
+    analysis = {"actions": [{"do": "gate", "name": "bright", "x": "nuclei mean", "y": "volume (µm³)",
+                             "vertices": vertices, "within": None},
+                            {"do": "phenotype", "name": "Bright", "rule": "`gate: bright`", "parent": None}]}
+    p = _protocol()
+    p.steps += [{"id": "s5", "key": "cytometry.gate", "name": "nuclei gated", "params": {"analysis": analysis},
+                 "inputs": {"table": "s4"}},
+                {"id": "s6", "key": "cytometry.classify", "name": "nuclei cytometry",
+                 "params": {"model": str(model), "model_hash": model_hash(model), "name": "Size",
+                            "population": "`gate: bright`"}, "inputs": {"table": "s5"}}]
+    p.keep = ["s1", "s6"]
+    summary = run_batch(p, [folder / "data"], folder / "out", workspace=False, progress=lambda m: None)
+    res.check("every dataset finished", [d["status"] for d in summary["datasets"]] == ["finished"] * 3, "is", True)
+    columns = ["gate: bright", "phenotype", "Size class", "Size confidence"]
+    rows, pooled_ref, classes = {}, [], []
+    for i, table in enumerate(tables):
+        ref = workbench(table)
+        mine = pd.read_csv(folder / "out" / f"embryo{i}" / "nuclei cytometry.csv")
+        same = len(mine) == len(ref)
+        for col in columns:
+            a, b = ref[col].to_numpy(), mine[col].to_numpy()
+            if col == "Size confidence":
+                same &= bool(np.allclose(a.astype(float), b.astype(float), rtol=1e-9, equal_nan=True))
+            else:
+                same &= bool((pd.Series(a).fillna("").astype(str).to_numpy()
+                              == pd.Series(b).fillna("").astype(str).to_numpy()).all())
+        rows[f"embryo{i}"] = {"identical": same, "objects": int(len(mine)), "gated": int(mine["gate: bright"].sum()),
+                              "classified": int((mine["Size class"] > 0).sum())}
+        pooled_ref.append(mine.assign(dataset=f"embryo{i}"))
+        classes += [n for n in mine["Size class name"].dropna() if n]
+    res.check("gate and phenotype columns equal the workbench's", all(r["identical"] for r in rows.values()), "is", True)
+    res.check("classes equal the Classification tab's on the gated objects",
+              all(r["classified"] == r["gated"] for r in rows.values()), "is", True)
+    pooled = pd.read_csv(folder / "out" / "pooled" / "nuclei cytometry.csv")
+    joined = pd.concat(pooled_ref, ignore_index=True)
+    res.check("the pooled table holds every dataset's classified objects",
+              len(pooled) == len(joined) and list(pooled["dataset"]) == list(joined["dataset"])
+              and (pooled["Size class"].to_numpy() == joined["Size class"].to_numpy()).all(), "is", True)
+    res.metrics = rows
+    res.evidence.append(
+        "Three copies of cells_3d tiled 3 x 3 (shifted, each with its own noise). A gate, a phenotype and a classifier "
+        "trained on the first dataset's table were applied by the batch's cytometry.gate and cytometry.classify "
+        "steps and, separately, by the Cytometry workbench and Classification tab code on each dataset's own "
+        f"table: {', '.join(f'{k} {r['gated']}/{r['objects']} gated' for k, r in rows.items())}, classes "
+        f"{sorted(set(classes))}; gate, phenotype, class and confidence columns identical.")

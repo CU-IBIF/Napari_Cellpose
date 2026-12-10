@@ -461,12 +461,25 @@ def cytometry_snapshot(state):
     for _, name in state.level_tree():
         level = state.level(name)
         info = state._info.get(name, {})
+        from ._cytometry import _image_gate_to_json
+
         gates = {}
+        names = {g.id: g.name for g in level.gates}
+
+        def within(item):  # what a gate was drawn within, by name (a protocol replays it)
+            kind, key = level.scope.get(item) or (None, None)
+            if kind == "gate":
+                return ["gate", names.get(key, key)]
+            return [kind, key] if kind in ("phenotype", "image", "selection") else None
+
         for g in level.gates:
-            gates[g.id] = {"name": g.name, "x": g.x_axis, "y": g.y_axis, "parent": g.parent_id,
-                           "vertices": [[round(float(a), 6) for a in v] for v in g.vertices]}
-        for gname in level.image_gates:
-            gates["image:" + gname] = {"name": gname, "kind": "drawn on the image"}
+            gates[g.id] = {"id": g.id, "name": g.name, "x": g.x_axis, "y": g.y_axis, "parent": g.parent_id,
+                           "vertices": [[float(a) for a in v] for v in g.vertices],
+                           "within": ["gate", names[g.parent_id]] if g.parent_id in names else within(("gate", g.id))}
+        for gname, g in level.image_gates.items():
+            gates["image:" + gname] = {"name": gname, "kind": "drawn on the image",
+                                       "gate": {k: v for k, v in _image_gate_to_json(g).items() if k != "color"},
+                                       "within": within(("image", gname))}
         snap[name] = {
             "source": level.source, "layer": level.layer_name,
             "kind": info.get("kind"), "parent": info.get("parent"),

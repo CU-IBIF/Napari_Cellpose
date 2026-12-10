@@ -45,7 +45,7 @@ PALETTE = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e
            "#c5b0d5", "#c49c94", "#f7b6d2", "#dbdb8d", "#9edae5", "#393b79"]
 TRANSFORMS = ("linear", "log10", "asinh")
 ASINH_COFACTOR = 150.0  # typical for imaging intensities (counts); flow uses 5
-KEYS = ("T", "P", "label")
+KEYS = ("dataset", "T", "P", "label")  # "dataset": a batch's pooled table (objects of several datasets)
 _TRANSFORMED = re.compile(r"^(log10|asinh)\((.*?)(?:/([0-9.]+))?\)$")
 
 _states = weakref.WeakKeyDictionary()
@@ -1192,7 +1192,7 @@ class Cytometry:
         rows = sorted(self.training)
         ids = self.table.iloc[rows][keys].to_numpy().tolist() if rows else []
         return {"classes": dict(self.training_classes), "keys": keys,
-                "labels": [[*(int(v) for v in i), self.training[r]] for r, i in zip(rows, ids)]}
+                "labels": [[*(_key(v) for v in i), self.training[r]] for r, i in zip(rows, ids)]}
 
     def _training_from_dict(self, data):
         self.training_classes = dict(data.get("classes") or {})
@@ -1202,10 +1202,10 @@ class Cytometry:
             if keys == ["row"]:
                 self.training = {int(r): c for r, c in data["labels"] if 0 <= int(r) < len(self.table)}
             elif all(k in self.table.columns for k in keys):
-                index = {tuple(int(v) for v in row): r
+                index = {tuple(_key(v) for v in row): r
                          for r, row in enumerate(self.table[keys].itertuples(index=False, name=None))}
                 for item in data["labels"]:
-                    r = index.get(tuple(int(v) for v in item[:-1]))
+                    r = index.get(tuple(_key(v) for v in item[:-1]))
                     if r is not None:
                         self.training[r] = item[-1]
         self.training_changed()
@@ -1743,6 +1743,54 @@ def _tests_long(tables):
         columns=["test", "scope", "feature", "waldStat", "df", "pvalue", "q"])
 
 
+def model_input_columns(state, features):
+    """{model feature: table column} for the features the table has (exact name, else
+    matched as phenotype rules match names), and [features it does not have]."""
+    found, missing = {}, []
+    for feature in features:
+        column, _ = state.match_column(feature) if state.table is not None else (None, None)
+        if column is None:
+            missing.append(feature)
+        else:
+            found[feature] = column
+    return found, missing
+
+
+def object_data(state, features, rows, columns=None):
+    """vtea-core ObjectData for table rows `rows`, with the model's feature names as
+    columns (taken from the matched table columns, or `columns`: {feature: column})."""
+    from vtea_core.classification import ObjectData
+
+    found, missing = model_input_columns(state, [f for f in features if f not in (columns or {})])
+    found.update(columns or {})
+    if missing:
+        raise ValueError("the table has no column for: " + ", ".join(missing))
+    table = pd.DataFrame({f: state.column(found[f])[rows] for f in features})
+    return ObjectData(table)
+
+
+def apply_model(state, folder, name, population=("all", None), started=None, columns=None):
+    """Classify the objects of `population` with the model in `folder` and store the
+    result as analysis `name` (see `Cytometry.add_classification`). The Classification
+    tab and a protocol's `cytometry.classify` step both call this. `columns`: {model
+    feature: table column} when the names differ (a batch's tables)."""
+    import time
+    from pathlib import Path
+
+    from vtea_core.classification import load_model, model_hash, predictions
+
+    started = time.perf_counter() if started is None else started
+    state._check_analysis_name(name)
+    model = load_model(folder)
+    rows = np.flatnonzero(state.mask(*population))
+    data = object_data(state, model.inputs().get("features", []), rows, columns)
+    result = predictions(model, data)
+    settings = {"model": str(folder), "model_name": Path(folder).name, "model_hash": model_hash(folder),
+                "family": model.family, "population": list(population),
+                "seconds": round(time.perf_counter() - started, 2)}
+    return state.add_classification(name, settings, rows, result, model.classes, model.card.colors)
+
+
 def model_library():
     """The folder of saved classification models: $IBIF_NAPARI_MODELS, else
     ~/.ibif-napari/models (created when first used)."""
@@ -1865,6 +1913,14 @@ def _spatial_ndim(layer):
 
 
 _STATS = {"mean", "median", "min", "max", "std", "sum"}
+
+
+def _key(value):
+    """An object key as saved: a number as int, a dataset's name as text."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return str(value)
 
 
 def _is_key(column):

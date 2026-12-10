@@ -684,6 +684,19 @@ REQUIREMENTS = [
          "a region file equals the tab's", "whole image equals no region",
          "regions stored with the batch, source and fingerprint reported"],
         kind="verification", scenes=["cells_3d"]),
+    Requirement(
+        "VV-PROT-09", "Protocols", "Gates and trained classifiers give the same classes in a batch as interactively",
+        "A protocol's cytometry.gate and cytometry.classify steps shall give each dataset the gate, phenotype "
+        "and class columns that the Cytometry workbench and Classification tab give on that dataset's table "
+        "(drawn gates as fixed limits), and the pooled table shall hold every dataset's classified objects.",
+        "Protocol editor (Cytometry steps), Make protocol from session (and their Cytometry), "
+        "Cytometry: Open a batch's pooled table…",
+        "Three copies of cells_3d tiled 3 x 3: a gate, a phenotype and a classifier trained on the first dataset, "
+        "batch against the workbench code on each dataset's own table.",
+        ["every dataset finished", "gate and phenotype columns equal the workbench's",
+         "classes equal the Classification tab's on the gated objects",
+         "the pooled table holds every dataset's classified objects"],
+        kind="verification", scenes=["cells_3d"]),
     # ---- spatial hierarchy -----------------------------------------------------------------
     Requirement(
         "VV-SPA-01", "Spatial hierarchy", "Neighbourhoods are drawn around every object and overlap",

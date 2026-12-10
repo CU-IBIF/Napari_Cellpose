@@ -118,7 +118,10 @@ Cellpose from a [facility GPU server](docs/facility-server.md) or a
   on many datasets with a region per dataset (whole image, drawn, from a layer or from a
   file), here, with its GPU steps on a facility server, or as a batch job on a Slurm
   cluster (one array task per dataset) or a workstation over SSH, with the files uploaded
-  or already there; **Batch jobs…** follows, fetches and resubmits it
+  or already there; **Batch jobs…** follows, fetches and resubmits it. Gates, phenotypes
+  and trained classifiers from **Cytometry** become `cytometry.gate` and
+  `cytometry.classify` steps, and the batch's pooled table opens in Cytometry to cluster
+  every dataset's objects together
   ([docs/cluster.md](docs/cluster.md#protocol-batches-many-datasets-on-a-cluster-or-workstation),
   [docs/protocols-and-batch-plan.md](docs/protocols-and-batch-plan.md)).
 - **Save workspace**: **Save workspace…** keeps everything to come back to or share in

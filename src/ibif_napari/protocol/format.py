@@ -215,8 +215,11 @@ class Protocol:
                 continue
             if optional:
                 continue
-            want = "labels" if kind == "labels" else "image"
-            refs = [r for r, _, k in avail if (k in ("labels", "mask")) == (want == "labels")]
+            want = kind if kind in ("labels", "table") else "image"
+            if want == "table":
+                refs = [r for r, _, k in avail if k == "table"]
+            else:
+                refs = [r for r, _, k in avail if k != "table" and (k in ("labels", "mask")) == (want == "labels")]
             made = [r for r in refs if is_step_ref(r)]
             if want == "image" and not made and refs and kind != "images":
                 refs = refs[:1]  # the first channel (e.g. the nuclei), until a step makes an image
@@ -448,7 +451,11 @@ def check_dict(data):
             except ValueError:
                 raise ValueError(f"{where}: unknown step") from None
             try:
-                step.check_params(params)
+                checked = step.check_params(params)
+                if key == "cytometry.gate":
+                    from .cytometry import check_analysis
+
+                    check_analysis(checked["analysis"])
             except ValueError as e:
                 raise ValueError(f"{where}: {e}") from None
             ports = [p.name for p in step.inputs]

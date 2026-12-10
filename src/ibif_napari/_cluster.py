@@ -34,6 +34,16 @@ KNOWN_HOSTS = _SERVERS_CONFIG.with_name("known_hosts")
 PACKAGE = "ibif-napari @ git+https://github.com/CU-IBIF/Napari_Cellpose"
 # What protocol batches need besides Cellpose (no napari or Qt): the readers, tables, images.
 RUNNER_PACKAGES = ("tifffile", "pandas", "scikit-image", "scipy", "nd2", "bioio-czi", "bioio-lif", "dask[array]")
+
+
+def runner_packages():
+    """RUNNER_PACKAGES and vtea-core (Cytometry steps: gates, phenotypes, classifiers), at
+    the commit this version pins, without the extras the workbench's maps need."""
+    import re
+
+    from ._cytometry import VTEA_CORE
+
+    return (*RUNNER_PACKAGES, re.sub(r"\[[^\]]*\]", "", VTEA_CORE, count=1))
 SCHEDULERS = ("slurm", "none")  # "none": a workstation reached over SSH, no queue
 
 
@@ -135,7 +145,7 @@ class ClusterProfile:
             f"python -m pip install --upgrade --no-deps {shlex.quote(PACKAGE)}",
             "python -m pip install --upgrade numpy cellpose",
             # Protocol batches open the files and write tables there too.
-            "python -m pip install --upgrade " + " ".join(shlex.quote(p) for p in RUNNER_PACKAGES),
+            "python -m pip install --upgrade " + " ".join(shlex.quote(p) for p in runner_packages()),
             # Compute nodes often have no internet: fetch the weights on the login node.
             "ibif-napari --download-models",
             'python -c "import torch; print(\'PyTorch\', torch.__version__, \'CUDA build:\', torch.version.cuda)"',

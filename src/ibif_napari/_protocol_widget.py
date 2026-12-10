@@ -118,6 +118,11 @@ class ProtocolWidget(QWidget):
         self.with_tables.setChecked(True)
         self.with_tables.setToolTip("Also repeat the Measurements tables of the selected layers")
         make.addWidget(self.with_tables)
+        self.with_cytometry = QCheckBox("and their Cytometry")
+        self.with_cytometry.setChecked(True)
+        self.with_cytometry.setToolTip("Also repeat the gates, phenotypes and classifiers of the Cytometry "
+                                       "workbench on those measurements")
+        make.addWidget(self.with_cytometry)
         layout.addLayout(make)
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -251,6 +256,29 @@ class ProtocolWidget(QWidget):
 
             tables = _measure.tables_of(self.viewer)
             ids += [f"table:{layer.name}" for layer in layers if layer.name in tables]
+            if self.with_cytometry.isChecked():
+                ids += self._cytometry_targets(layers, tables)
+        return ids
+
+    def _cytometry_targets(self, layers, tables):
+        """"cytometry:<table>" when Cytometry analyses the measurements of a selected layer
+        and has gated or classified them."""
+        from . import _cytometry
+        from .protocol.cytometry import TARGET
+
+        state = _cytometry._states.get(self.viewer)
+        root = state.root if state is not None else None
+        if root is None or root.table is None or root.source not in tables:
+            return []
+        names = {layer.name for layer in layers}
+        if root.source not in names and root.layer_name not in names:
+            return []
+        if not (len(root.gates) or root.image_gates or len(root.tree)
+                or any(a.get("kind") == "classification" for a in root.analyses.values())):
+            return []
+        ids = [f"{TARGET}{root.source}"]
+        if f"table:{root.source}" not in ids:
+            ids.insert(0, f"table:{root.source}")
         return ids
 
     def make_protocol(self, layers=None, name=""):

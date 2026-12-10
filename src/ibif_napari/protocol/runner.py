@@ -127,7 +127,8 @@ def run_protocol(protocol, dataset, out, *, backends=None, progress=None, cancel
         params = protocol.params(step)
         manual = (protocol.manual or {}).get(sid)
         if manual and manual.get("rule") == "stop" and not (manual["kind"] == "region" and region is not None):
-            why = "has no region" if manual["kind"] == "region" else "is a manual step"
+            why = {"region": "has no region", "gate": "has gates to check on this dataset"}.get(
+                manual["kind"], "is a manual step")
             report.update(status="needs review", message=f"{sid} ({title}) {why}: stopped for review")
             break
         restrict = region if region is not None and sid in protocol.region_steps() else None
@@ -273,6 +274,8 @@ def _run_step(protocol, step, values, axis_scale, backends, say, stop, where, re
             resolved[port.name] = [(r, _resolve(r, values)) for r in ref]
         else:
             resolved[port.name] = (ref, _resolve(ref, values))
+    if spec.inputs and all(p.kind == "table" for p in spec.inputs):
+        return _run_table_step(protocol, step, spec, resolved, params, backends, say, where)
     first = next(v for v in resolved.values() if not isinstance(v, list))[1]
     axes = first.axes
     spatial = "".join(a for a in axes if a in "ZYX")
@@ -353,6 +356,29 @@ def _run_step(protocol, step, values, axis_scale, backends, say, stop, where, re
         elif outs[p.name] is not None:
             out[p.name] = Value(outs[p.name], axes, "labels" if p.kind in ("labels", "mask") else "image", name)
     return out
+
+
+def _run_table_step(protocol, step, spec, resolved, params, backends, say, where):
+    """A step over whole tables (every time point and position at once), e.g. Cytometry."""
+    from .. import steps as _steps
+
+    block = {}
+    for name, val in resolved.items():
+        value = val[1]
+        if value.kind != "table":
+            raise ValueError(f"{name}: {value.name} is not a table")
+        block[name] = value.data
+    ctx = _steps.Context(backend=_backend(spec, backends, step))
+    gen = spec.execute(block, params, ctx)
+    try:
+        while True:
+            message = next(gen)
+            if isinstance(message, str) and message:
+                say(f"{where}: {message}")
+    except StopIteration as done:
+        result = done.value
+    return {p.name: Value(result[p.name], None, "table", protocol.output_name(step, p.name))
+            for p in spec.outputs if result.get(p.name) is not None}
 
 
 def _block_max(data, axis):

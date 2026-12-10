@@ -518,7 +518,10 @@ class ProtocolEditor(QWidget):
                     w.addItem(NONE, None)
                 want_labels = kind in ("labels", "mask")
                 for ref, text, k in avail:
-                    if (k in ("labels", "mask")) == want_labels:
+                    if kind == "table" or k == "table":
+                        if kind == k:
+                            w.addItem(text, ref)
+                    elif (k in ("labels", "mask")) == want_labels:
                         w.addItem(text, ref)
                 i = w.findData(current)
                 w.setCurrentIndex(max(0, i))

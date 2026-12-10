@@ -57,6 +57,7 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-PROT-05 | Protocols | A stopped batch resumes with the same results | ibif-napari-run (resume) | verification |
 | VV-PROT-07 | Protocols | A batch equals running each dataset by hand, and pools their tables | ibif-napari-run (results per dataset, pooled tables) | verification |
 | VV-PROT-08 | Protocols | A region per dataset restricts a batch exactly as the Segmentation tab does | Run batch… (Region column), ibif-napari-run --regions | verification |
+| VV-PROT-09 | Protocols | Gates and trained classifiers give the same classes in a batch as interactively | Protocol editor (Cytometry steps), Make protocol from session (and their Cytometry), Cytometry: Open a batch's pooled table… | verification |
 | VV-SPA-01 | Spatial hierarchy | Neighbourhoods are drawn around every object and overlap | Cytometry workbench, Neighbourhoods tab: Run, Make a level from this (memberships column) | verification |
 | VV-SPA-02 | Spatial hierarchy | Neighbourhood types and regions recover known tissue structure | Neighbourhoods tab at two levels (cells, then their windows), Make regions… | validation |
 | VV-SPA-03 | Spatial hierarchy | Moving between levels is exact | Cytometry workbench: Follow selection to, Show on image (at a level), Columns from levels…, Save workspace / Open workspace | verification |
@@ -845,6 +846,23 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - a region file equals the tab's
 - whole image equals no region
 - regions stored with the batch, source and fingerprint reported
+
+*scenes: `cells_3d`*
+
+## VV-PROT-09: Gates and trained classifiers give the same classes in a batch as interactively
+
+**Requirement.** A protocol's cytometry.gate and cytometry.classify steps shall give each dataset the gate, phenotype and class columns that the Cytometry workbench and Classification tab give on that dataset's table (drawn gates as fixed limits), and the pooled table shall hold every dataset's classified objects.
+
+**Feature.** Protocol editor (Cytometry steps), Make protocol from session (and their Cytometry), Cytometry: Open a batch's pooled table…
+
+**Method.** Three copies of cells_3d tiled 3 x 3: a gate, a phenotype and a classifier trained on the first dataset, batch against the workbench code on each dataset's own table.
+
+**Acceptance criteria.**
+
+- every dataset finished
+- gate and phenotype columns equal the workbench's
+- classes equal the Classification tab's on the gated objects
+- the pooled table holds every dataset's classified objects
 
 *scenes: `cells_3d`*
 

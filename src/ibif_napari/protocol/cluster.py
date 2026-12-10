@@ -76,6 +76,11 @@ def run_task(folder, index):
         _write_json(progress, {"dataset": name, "state": state, "message": message, "updated": _now(), **extra})
 
     report("running", "starting")
+    models = folder / "models"
+    if models.is_dir():  # the classifier models uploaded with the batch
+        from .cytometry import MODEL_DIRS
+
+        os.environ[MODEL_DIRS] = os.pathsep.join([str(models)] + [d for d in [os.environ.get(MODEL_DIRS)] if d])
     try:
         protocol = Protocol.load(folder / "protocol.json")
         datasets = open_datasets(entry["path"])
@@ -297,6 +302,8 @@ class ProtocolBatchClient:
                     ssh.put_bytes(f"{folder}/regions/{_safe(d.name)}.tif", buf.getvalue())
                     entry["region_source"] = region.source
                 entries.append(entry)
+            for message in _upload_models(ssh, protocol, folder):
+                yield message
             ssh.write_file(f"{folder}/protocol.json", protocol.to_json())
             ssh.write_file(f"{folder}/datasets.json", json.dumps(
                 {"datasets": entries, "options": {"workspace": bool(workspace)}, "submitted": _now()}, indent=1))
@@ -464,6 +471,25 @@ class ProtocolBatchClient:
             record.local_out = str(out)
         update_record(record, records_path)
         return summary
+
+
+def _upload_models(ssh, protocol, folder):
+    """Upload the model folders of the protocol's classify steps to <batch>/models/<name>
+    (the tasks look there first); yields messages."""
+    from .cytometry import find_model, models_of
+
+    done = set()
+    for sid, path, model_hash in models_of(protocol):
+        local = find_model(path, model_hash)  # ValueError before anything is submitted
+        if local.name in done:
+            continue
+        done.add(local.name)
+        yield f"Uploading the model {local.name} ({sid})…"
+        for f in sorted(p for p in local.rglob("*") if p.is_file()):
+            rel = f.relative_to(local).as_posix()
+            ssh.check(f"mkdir -p {shlex.quote(posixpath.dirname(f'{folder}/models/{local.name}/{rel}'))}",
+                      "creating the models folder")
+            ssh.put_file(str(f), f"{folder}/models/{local.name}/{rel}")
 
 
 def _relink_workspace(folder, remote_path, local_path):
