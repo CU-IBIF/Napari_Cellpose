@@ -644,6 +644,117 @@ def _touching(ctx, res):
         f"(F1 {r['F1 watershed']:.3f})" for r in rows) + ".")
 
 
+@check("VV-SEG-11")
+def _sum_exact(ctx, res):
+    import dask.array as da
+    from napari.components import ViewerModel
+
+    from .. import _channels
+
+    sc = ctx.scene("cells_3d")
+    names = [c for c in ("nuclei", "cytoplasm", "membrane") if c in sc.acquired]
+    chans = [np.asarray(sc.acquired[c]) for c in names]
+    rows = []
+
+    def compare(what, arrays):
+        got = np.asarray(_channels.sum_arrays(arrays))
+        want = np.zeros(np.shape(arrays[0]), np.int64) if all(
+            np.dtype(a.dtype).kind in "iu" for a in arrays) else np.zeros(np.shape(arrays[0]))
+        for a in arrays:
+            want = want + np.asarray(a).astype(want.dtype)
+        same = bool(np.array_equal(got, want))
+        rows.append({"inputs": what, "types": ", ".join(str(np.dtype(a.dtype)) for a in arrays),
+                     "sum type": str(got.dtype), "largest sum": float(got.max()), "identical": same})
+        return same, got
+
+    same_scene, _ = compare(f"cells_3d: {' + '.join(names)}", chans)
+    full16 = [np.full((4, 6), 65535, np.uint16), np.full((4, 6), 65535, np.uint16)]
+    same16, got16 = compare("full-scale uint16 x 2", full16)
+    same8, _ = compare("full-scale uint8 x 3", [np.full((4, 6), 255, np.uint8)] * 3)
+    lazy = da.from_array(chans[0], chunks=(1,) + chans[0].shape[1:])
+    same_dask, _ = compare("cells_3d nuclei (dask) + cytoplasm", [lazy, chans[1]])
+    res.check("sum identical to the independent 64-bit sum", same_scene and same16 and same8 and same_dask, "is", True)
+    res.check("two full-scale 16-bit channels: largest sum", float(got16.max()), "==", 131070.0, "{:.0f}")
+    res.check("sum of 16-bit channels is float32", got16.dtype == np.float32, "is", True)
+
+    v = ViewerModel()
+    sp, origin = tuple(sc.spec.spacing), (3.0, 1.5, -2.0)
+    layers = [v.add_image(a, name=n, scale=sp, translate=origin, metadata={"ibif_axes": "ZYX"})
+              for a, n in zip(chans, names)]
+    summed, why = _channels.resolve(v, names[:2], True)
+    placed = (summed is not None and list(summed.scale) == list(sp) and list(summed.translate) == list(origin)
+              and summed.metadata.get("ibif_axes") == "ZYX"
+              and summed.metadata[_channels.SUM_KEY]["from"] == names[:2])
+    again, _ = _channels.resolve(v, names[:2], True)
+    once = again is summed and sum(1 for l in v.layers if _channels.SUM_KEY in (l.metadata or {})) == 1
+    res.check("summed layer over the first channel (axes, scale, translate)", placed, "is", True)
+    res.check("summed layer made once and reused", once, "is", True)
+    v.add_image(np.zeros(chans[0].shape[:-1] + (chans[0].shape[-1] + 1,), np.uint16), name="other")
+    refused, why_refused = _channels.resolve(v, [names[0], "other"], True)
+    single, _ = _channels.resolve(v, [names[1]], False)
+    res.check("different shapes refused", refused is None and "same shape" in (why_refused or ""), "is", True)
+    res.check("one channel gives that layer itself", single is layers[1], "is", True)
+    res.tables["sums"] = pd.DataFrame(rows)
+    res.evidence.append(
+        "The plugin's sum equals an independent 64-bit NumPy sum for "
+        + "; ".join(f"{r['inputs']} ({r['types']} -> {r['sum type']}, largest {r['largest sum']:g})" for r in rows)
+        + f". Summed layer '{summed.name if summed is not None else '-'}' sits over its first channel; "
+        f"mismatched shapes give: {why_refused}")
+
+
+@check("VV-SEG-12")
+def _sum_cells(ctx, res):
+    from .. import _channels, _classic
+
+    rows = []
+    worst_inside = 1.0
+    for name in ("cells_2d", "cells_3d"):
+        sc = ctx.scene(name)
+        total = np.asarray(_channels.sum_arrays([sc.acquired["nuclei"], sc.acquired["cytoplasm"]]))
+        pred, _ = _classic.segment(total, sc.spec.spacing)
+        alone, _ = _classic.segment(sc.acquired["nuclei"], sc.spec.spacing)
+        m, m_alone = metrics.match(sc.cells, pred), metrics.match(sc.cells, alone)
+        inside = float(np.mean(pred[sc.nuclei > 0] > 0))
+        worst_inside = min(worst_inside, inside)
+        dim = name.split("_")[1].upper()
+        res.check(f"{dim}: F1 at IoU 0.5 (nuclei + cytoplasm)", m["f1@0.5"], ">=", ctx.limits["sum_f1"])
+        res.check(f"{dim}: mean IoU of matched cells", m["mean_iou"], ">=", ctx.limits["sum_iou"])
+        rows.append({"scene": name, "true cells": int(len(np.unique(sc.cells)) - 1),
+                     "F1 sum": m["f1@0.5"], "mean IoU sum": m["mean_iou"], "nuclear pixels inside": inside,
+                     "F1 nuclei alone": m_alone["f1@0.5"], "mean IoU nuclei alone": m_alone["mean_iou"]})
+        res.figures.append((f"{name}: true cells and outlines found in nuclei + cytoplasm",
+                            seg_figure(total, sc.cells, pred, f"{name} (sum)")))
+    res.check("share of true nuclear pixels inside a found cell", worst_inside, ">=",
+              ctx.limits["sum_nuclei_inside"])
+    res.tables["sum"] = pd.DataFrame(rows)
+    res.metrics = {r["scene"]: {k: v for k, v in r.items() if k != "scene"} for r in rows}
+    res.evidence.append("; ".join(
+        f"{r['scene']}: the sum gives F1 {r['F1 sum']:.3f}, mean IoU {r['mean IoU sum']:.3f} against the true "
+        f"cells, the nuclear channel alone F1 {r['F1 nuclei alone']:.3f}" for r in rows)
+        + " (Threshold + watershed, its defaults).")
+
+
+@check("VV-SEG-13")
+def _sum_cells_cellpose(ctx, res):
+    from .. import _channels
+
+    sc = ctx.scene("cells_2d")
+    total = np.asarray(_channels.sum_arrays([sc.acquired["nuclei"], sc.acquired["cytoplasm"]]))
+    t0 = time.perf_counter()
+    pred = np.asarray(ctx.backend.segment(total, nuclei=None, spacing=sc.spec.spacing, do_3D=True,
+                                          truth=sc.cells, kind="cells"))
+    seconds = time.perf_counter() - t0
+    m = metrics.match(sc.cells, pred)
+    res.check("F1 at IoU 0.5", m["f1@0.5"], ">=", ctx.limits["sum_cp_f1"])
+    res.check("mean IoU of matched cells", m["mean_iou"], ">=", ctx.limits["sum_cp_iou"])
+    res.metrics = {**metrics.summary(m), "seconds": seconds}
+    res.tables["matching"] = _matching_table(m)
+    _seg_account(res, m, "cells", ctx.backend.name)
+    res.evidence.append(f"Segmenting the sum took {seconds:.1f} s.")
+    res.figures.append(("cells_2d: true cells and outlines found in nuclei + cytoplasm",
+                        seg_figure(total, sc.cells, pred, "cells_2d (sum)")))
+
+
 @check("VV-SEG-06")
 def _region(ctx, res):
     from .._region import keep_inside, painted_mask, region_crop

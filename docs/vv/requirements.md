@@ -19,6 +19,9 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-SEG-08 | Segmentation | Threshold + watershed finds nuclei in 2D and 3D | Segmentation section, Threshold + watershed tab (3D, and 2D per plane + stitch) | validation |
 | VV-SEG-10 | Segmentation | StarDist finds nuclei in 2D and per plane in 3D | Segmentation section, StarDist tab (2D_versatile_fluo; Z stacks: 2D model per plane, stitched) | validation |
 | VV-SEG-09 | Segmentation | Touching nuclei are split by the watershed | Segmentation section, Threshold + watershed tab: Split touching objects | validation |
+| VV-SEG-11 | Segmentation | Sum channels adds the channels exactly, without overflow | Segmentation section, all tabs: Image, Sum channels | verification |
+| VV-SEG-12 | Segmentation | Whole cells are found in the sum of a nuclear and a cytoplasm channel | Segmentation section, Threshold + watershed tab: Image, Sum channels | validation |
+| VV-SEG-13 | Segmentation | Cellpose finds whole cells in the sum of a nuclear and a cytoplasm channel | Segmentation section, Cellpose tab: Image, Sum channels (Nuclear channel: none) | validation |
 | VV-SEC-01 | Secondary objects | Expand grows objects by the set distance | Secondary objects section: Expand | verification |
 | VV-SEC-02 | Secondary objects | Rings and rims have the set gap and width | Secondary objects section: Ring, Rim | verification |
 | VV-SEC-03 | Secondary objects | Whole cells grown from nuclei match the true cells | Secondary objects section: Whole cells from these seeds (Cytoplasm, Membranes), Also add cytoplasm | validation |
@@ -266,6 +269,54 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - the watershed merges fewer nuclei than connected components
 
 *scenes: `touching_2d`, `touching_3d`*
+
+## VV-SEG-11: Sum channels adds the channels exactly, without overflow
+
+**Requirement.** With Sum channels, the Segmentation tabs shall segment the pixel-by-pixel sum of the ticked channels, made in a type wide enough that no sum overflows or wraps round, placed over the first channel, made once and reused; channels of different shapes shall be refused, and one chosen channel shall be segmented as itself, as before.
+
+**Feature.** Segmentation section, all tabs: Image, Sum channels
+
+**Method.** Test: the nuclei, cytoplasm and membrane channels of cells_3d (uint16), full-scale 8- and 16-bit pairs and a dask (lazily read) channel, summed by the plugin and by an independent 64-bit NumPy sum; the summed layer made in a napari viewer model.
+
+**Acceptance criteria.**
+
+- sum identical to the independent 64-bit sum (cells_3d, full-scale 8- and 16-bit, dask)
+- two full-scale 16-bit channels sum to 131070 (no overflow); type float32
+- the summed layer has the first channel's axes, scale and translate, and is made once
+- different shapes refused; one channel gives that layer itself
+
+*scenes: `cells_3d`; needs: napari*
+
+## VV-SEG-12: Whole cells are found in the sum of a nuclear and a cytoplasm channel
+
+**Requirement.** Segmenting the sum of a nuclear and a cytoplasm (cell body) channel shall give whole cells, nucleus included, as one object each.
+
+**Feature.** Segmentation section, Threshold + watershed tab: Image, Sum channels
+
+**Method.** Test on cells_2d and cells_3d (cytoplasm stain is dark over the nucleus) with the tab's defaults, on nuclei + cytoplasm; the nuclear channel alone is reported for comparison.
+
+**Acceptance criteria.**
+
+- F1 at IoU 0.5 against the true cells >= 0.85 in 2D and 3D
+- mean IoU of matched cells >= 0.85 in 2D and 3D
+- share of true nuclear pixels inside a found cell >= 0.95
+
+*scenes: `cells_2d`, `cells_3d`*
+
+## VV-SEG-13: Cellpose finds whole cells in the sum of a nuclear and a cytoplasm channel
+
+**Requirement.** Cellpose on the sum of a nuclear and a cytoplasm channel, with no separate nuclear channel, shall find and outline whole cells.
+
+**Feature.** Segmentation section, Cellpose tab: Image, Sum channels (Nuclear channel: none)
+
+**Method.** Test on cells_2d with the chosen segmentation back-end, on nuclei + cytoplasm summed as the panel sums them.
+
+**Acceptance criteria.**
+
+- F1 at IoU 0.5 >= 0.8
+- mean IoU of matched cells >= 0.7
+
+*scenes: `cells_2d`; needs: segmentation*
 
 ## VV-SEC-01: Expand grows objects by the set distance
 

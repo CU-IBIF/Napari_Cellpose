@@ -27,6 +27,7 @@ from qtpy.QtWidgets import (
 import logging
 
 from . import _cellpose, _record, steps
+from ._channel_picker import ImagePicker, resolve_image
 from ._process import Cancelled, get_process
 from ._remote import RemoteProcess, load_servers
 from ._region import add_region_layer, painted_mask, region_crop
@@ -139,7 +140,7 @@ class CellposeWidget(QWidget):
         form = QFormLayout()
         layout.addLayout(form)
 
-        self.image = QComboBox()
+        self.image = ImagePicker()
         self.nuclei = QComboBox()
         form.addRow("Image", self.image)
         form.addRow("Nuclear channel", self.nuclei)
@@ -751,8 +752,8 @@ class CellposeWidget(QWidget):
     def _refresh_layers(self, event=None):
         names = [l.name for l in self._image_layers()]
         regions = [l.name for l in self._region_layers()]
+        self.image.set_names(names)
         for combo, extra, names in (
-            (self.image, [], names),
             (self.nuclei, [NO_NUCLEI], names),
             (self.region, [WHOLE_IMAGE], regions),
         ):
@@ -884,9 +885,9 @@ class CellposeWidget(QWidget):
     def _prepare(self):
         """What a run segments (layer, settings, region crop and painted mask), or None
         with the reason shown in the status line."""
-        layer = self._layer(self.image.currentText())
+        layer, why = resolve_image(self.viewer, self.image)  # with Sum channels: their sum
         if layer is None:
-            self.status.setText("Choose an image layer first.")
+            self.status.setText(why)
             return None
         nuc = self._layer(self.nuclei.currentText())
         if nuc is not None and nuc.data.shape != layer.data.shape:

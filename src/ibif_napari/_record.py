@@ -22,6 +22,7 @@ ID_KEY = "ibif_output"
 EXTRACTED_KEY = "ibif_extracted"  # {"from": name, "run": token}: a time point / position taken out
 PROCESSING_RUN_KEY = "ibif_processing_run"  # the layers one processing run makes share it
 STEP_KEY = "ibif_step"
+SUMMED_KEY = "ibif_summed"  # the sum of several channels (`_channels.SUM_KEY`)
 BURST_S = 5.0  # layers added this close together by one action are one entry
 STROKE_S = 0.3  # paint events closer than this are one stroke
 
@@ -218,6 +219,10 @@ class Tracker:
                                            "reference": meta.get("ibif_processing_reference"),
                                            "scope": meta.get("ibif_processing_scope", "all")},
                                  input_list="images")
+        summed = meta.get(SUMMED_KEY)
+        if isinstance(summed, dict) and summed.get("from"):  # Segmentation: Sum channels
+            return self._new(layer, "channels.summed", settings={"dtype": summed.get("dtype")},
+                             inputs={"images": [self._resolve(n) for n in summed["from"]]})
         if copied:
             return self._new(layer, "layer.added", settings={"copy_of": copied})
         if meta.get("ibif_filaments"):

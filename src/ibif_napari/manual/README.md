@@ -485,7 +485,8 @@ The **Segmentation** section has three tabs:
   ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). An optional install.
 
 All three make a labels layer that the other sections (Secondary objects, Measurements,
-Cytometry) use in the same way.
+Cytometry) use in the same way. All three can segment one channel, or the sum of several
+channels ([Segmenting the sum of several channels](#segmenting-the-sum-of-several-channels)).
 
 ### 7.1 What Cellpose is
 
@@ -585,7 +586,9 @@ labels layer, here renamed* nuclei, *with each nucleus in its own colour.*
      **Nuclear channel** empty;
    - to find **whole cells**, choose a cytoplasm or membrane channel and, if you have one,
      the nuclear channel as **Nuclear channel**. Cellpose uses it as a second input,
-     which helps it separate neighbouring cells.
+     which helps it separate neighbouring cells;
+   - or tick **Sum channels** and tick several channels, to segment their sum (see
+     [below](#segmenting-the-sum-of-several-channels)).
 3. Choose the **Mode**:
    - **3D (true 3D flows)** segments the stack as a volume. This is usually the best choice
      for 3D data. The **Anisotropy** (Z step ÷ XY pixel size) is filled in from the file.
@@ -604,6 +607,41 @@ labels layer, here renamed* nuclei, *with each nucleus in its own colour.*
 The result is a labels layer named after the image (for example *sample DAPI cellpose T0*,
 or *… cellpose all* for every time point). You
 may want to rename it (double-click its name in the layer list), for example to *nuclei*.
+
+#### Segmenting the sum of several channels
+
+Sometimes no single channel shows the whole cell: a cytoplasm stain is dark over the
+nucleus, a membrane marker is patchy, or each of several markers stains only part of the
+cell. Adding the channels together often gives the best picture of the whole cell to
+segment.
+
+1. Next to **Image**, tick **Sum channels**. The drop-down turns into a list of the image
+   layers, with the channel chosen so far already ticked.
+2. Tick every channel to add, for example *DAPI* and *GFP*.
+3. Set the other settings and **Run** as usual.
+
+The first run adds a hidden image layer named after the channels, for example
+*DAPI + GFP (sum)*, and segments it. Show it (the eye in the layer list) to see what was
+segmented. Later runs with the same channels reuse it. The result is named after it, for
+example *DAPI + GFP (sum) cellpose T0*.
+
+- The sum is made pixel by pixel in 32-bit floating point (64-bit for 32-bit integer
+  images), so bright pixels add up and never wrap round: two 16-bit channels at 65535 sum
+  to 131070. Cellpose, StarDist and Threshold + watershed all normalise the image first,
+  so the larger numbers need no other setting.
+- It is worked out as it is needed (one plane at a time), so a long time series takes no
+  extra memory until it is shown or segmented.
+- The channels must have the same size. The first ticked channel sets the axes, the Z range
+  and the anisotropy, and the summed layer sits where it does.
+- Channels with very different brightness add unevenly: the brightest dominates the sum.
+  If one stain swamps the others, adjust it first (for example with **Processing**) or
+  leave it out.
+- Untick **Sum channels** to go back to one channel; segmenting one channel works exactly
+  as before.
+- The sum only decides where the objects are: Measurements measure whichever channels you
+  choose there.
+- The experiment record notes which channels were summed, and the methods text says so.
+  A protocol cannot repeat the sum yet: make protocols from runs on single channels.
 
 ### 7.3 Settings
 
@@ -2037,7 +2075,9 @@ shifts, rotations, scaling, smooth warps, several channels, a drifting time-laps
 same result on a server).
 
 The Threshold + watershed tab needs no model, so its requirements (VV-SEG-07 to 09) run on
-every V&V run. You can also score the whole suite's segmentation requirements with it, for
+every V&V run, as do the checks of **Sum channels** (VV-SEG-11: the sum is exact and never
+overflows; VV-SEG-12: whole cells are found in nuclei + cytoplasm). VV-SEG-13 runs Cellpose
+on the same sum. You can also score the whole suite's segmentation requirements with it, for
 example on a computer without Cellpose:
 
 ```bash

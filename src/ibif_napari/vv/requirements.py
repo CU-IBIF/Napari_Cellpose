@@ -31,6 +31,12 @@ LIMITS = {
     "classic_snr4_f1": 0.85,
     "touch_f1": 0.85,  # touching nuclei, with the watershed (12 fresh 2D scenes: mean 0.95, lowest 0.85)
     "touch_gain": 0.05,  # F1 gained over connected components alone
+    # Sum channels (nuclei + cytoplasm of cells_2d / cells_3d), Threshold + watershed. Suite
+    # scenes: F1 1.00; mean IoU 0.95 (2D) and 0.93 (3D), quick 0.97 and 0.89. 12 fresh seeds
+    # each: F1 mean 0.99 (lowest 0.89) in 2D and 1.00 in 3D; mean IoU lowest 0.93 and 0.87
+    "sum_f1": 0.85, "sum_iou": 0.85,
+    "sum_nuclei_inside": 0.95,  # share of true nuclear pixels inside a found cell
+    "sum_cp_f1": 0.80, "sum_cp_iou": 0.70,  # Cellpose on the sum: a draft, as cells_f1 / cells_iou
     # Secondary objects
     "seeded_iou": 0.80, "seeded_f1": 0.90,
     "membrane_agree": 0.95,  # mean IoU between the cells of different automatic thresholds
@@ -240,6 +246,41 @@ REQUIREMENTS = [
          "the watershed's F1 is at least {touch_gain} higher than connected components alone",
          "the watershed merges fewer nuclei than connected components"],
         scenes=["touching_2d", "touching_3d"]),
+    Requirement(
+        "VV-SEG-11", "Segmentation", "Sum channels adds the channels exactly, without overflow",
+        "With Sum channels, the Segmentation tabs shall segment the pixel-by-pixel sum of the "
+        "ticked channels, made in a type wide enough that no sum overflows or wraps round, placed "
+        "over the first channel, made once and reused; channels of different shapes shall be "
+        "refused, and one chosen channel shall be segmented as itself, as before.",
+        "Segmentation section, all tabs: Image, Sum channels",
+        "Test: the nuclei, cytoplasm and membrane channels of cells_3d (uint16), full-scale "
+        "8- and 16-bit pairs and a dask (lazily read) channel, summed by the plugin and by an "
+        "independent 64-bit NumPy sum; the summed layer made in a napari viewer model.",
+        ["sum identical to the independent 64-bit sum (cells_3d, full-scale 8- and 16-bit, dask)",
+         "two full-scale 16-bit channels sum to 131070 (no overflow); type float32",
+         "the summed layer has the first channel's axes, scale and translate, and is made once",
+         "different shapes refused; one channel gives that layer itself"],
+        kind="verification", needs=["napari"], scenes=["cells_3d"]),
+    Requirement(
+        "VV-SEG-12", "Segmentation", "Whole cells are found in the sum of a nuclear and a cytoplasm channel",
+        "Segmenting the sum of a nuclear and a cytoplasm (cell body) channel shall give whole cells, "
+        "nucleus included, as one object each.",
+        "Segmentation section, Threshold + watershed tab: Image, Sum channels",
+        "Test on cells_2d and cells_3d (cytoplasm stain is dark over the nucleus) with the tab's "
+        "defaults, on nuclei + cytoplasm; the nuclear channel alone is reported for comparison.",
+        ["F1 at IoU 0.5 against the true cells >= {sum_f1} in 2D and 3D",
+         "mean IoU of matched cells >= {sum_iou} in 2D and 3D",
+         "share of true nuclear pixels inside a found cell >= {sum_nuclei_inside}"],
+        scenes=["cells_2d", "cells_3d"]),
+    Requirement(
+        "VV-SEG-13", "Segmentation", "Cellpose finds whole cells in the sum of a nuclear and a cytoplasm channel",
+        "Cellpose on the sum of a nuclear and a cytoplasm channel, with no separate nuclear channel, "
+        "shall find and outline whole cells.",
+        "Segmentation section, Cellpose tab: Image, Sum channels (Nuclear channel: none)",
+        "Test on cells_2d with the chosen segmentation back-end, on nuclei + cytoplasm summed as the "
+        "panel sums them.",
+        ["F1 at IoU 0.5 >= {sum_cp_f1}", "mean IoU of matched cells >= {sum_cp_iou}"],
+        needs=["segmentation"], scenes=["cells_2d"]),
     # ---- secondary objects ------------------------------------------------------------------
     Requirement(
         "VV-SEC-01", "Secondary objects", "Expand grows objects by the set distance",

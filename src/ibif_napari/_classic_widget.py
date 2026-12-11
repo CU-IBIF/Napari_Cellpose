@@ -24,6 +24,7 @@ from qtpy.QtWidgets import (
 )
 
 from . import _classic, _record, steps
+from ._channel_picker import ImagePicker, resolve_image
 from ._region import add_region_layer, painted_mask, region_crop
 from ._util import current_volume, layer_axes
 from ._util import on_rename
@@ -55,7 +56,7 @@ class ClassicWidget(QWidget):
         form = QFormLayout()
         layout.addLayout(form)
 
-        self.image = QComboBox()
+        self.image = ImagePicker()
         form.addRow("Image", self.image)
         self.mode = QComboBox()
         self.mode.addItems([MODE_3D, MODE_PLANES])
@@ -220,7 +221,8 @@ class ClassicWidget(QWidget):
         images = [l.name for l in self.viewer.layers if isinstance(l, Image) and not l.rgb]
         regions = [l.name for l in self.viewer.layers if isinstance(l, (Labels, Shapes))
                    and not {"ibif_cellpose", "ibif_filaments", "ibif_preview"} & set(l.metadata or {})]
-        for combo, extra, names in ((self.image, [], images), (self.region, [WHOLE_IMAGE], regions)):
+        self.image.set_names(images)
+        for combo, extra, names in ((self.region, [WHOLE_IMAGE], regions),):
             current = combo.currentText()
             combo.blockSignals(True)
             combo.clear()
@@ -268,9 +270,9 @@ class ClassicWidget(QWidget):
     # ---- running -----------------------------------------------------------------------------
 
     def _prepare(self):
-        layer = self._layer(self.image.currentText())
+        layer, why = resolve_image(self.viewer, self.image)  # with Sum channels: their sum
         if layer is None:
-            self.status.setText("Choose an image layer first.")
+            self.status.setText(why)
             return None
         axes = layer_axes(layer)
         keep = "ZYX" if "Z" in axes else "YX"
