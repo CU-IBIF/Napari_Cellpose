@@ -189,6 +189,26 @@ limit: nuclei pressed hard together, with no neck between them, can still merge.
 are synthetic, with even staining and a dark background; on real tissue, check a few images
 by eye, and prefer Cellpose for crowded or irregular cells.
 
+## Sum channels
+
+VV-SEG-11 to VV-SEG-13 cover segmenting the sum of several channels (the Segmentation tabs'
+**Sum channels**, `_channels.py`):
+
+- **VV-SEG-11 (verification, needs napari):** the plugin's sum equals an independent 64-bit
+  NumPy sum on cells_3d (nuclei + cytoplasm + membrane), on full-scale 8- and 16-bit images
+  and on a dask (lazily read) channel; two 16-bit channels at 65535 give 131070 (float32,
+  no wrap-round); the summed layer has the first channel's axes, scale and translate, is made
+  once and reused; different shapes are refused; one chosen channel is segmented as itself.
+- **VV-SEG-12 (validation):** Threshold + watershed on nuclei + cytoplasm of cells_2d and
+  cells_3d (the cytoplasm stain is dark over the nucleus) gives whole cells: F1 1.00, mean
+  IoU 0.95 (2D) and 0.93 (3D), every nuclear pixel inside a cell. The nuclear channel alone
+  gives F1 0 against the cells, as it should. On 12 freshly seeded copies of each scene
+  F1 was 0.99 on average (lowest 0.89) in 2D and 1.00 in 3D, with mean IoU at least 0.93
+  and 0.87; hence the 0.85 limits.
+- **VV-SEG-13 (validation, needs the segmentation back-end):** the chosen back-end
+  (Cellpose by default) on the same sum of cells_2d, with no separate nuclear channel. Its
+  limits (F1 0.80, mean IoU 0.70, as VV-SEG-04) are a draft until the first Cellpose runs.
+
 ## Adding a requirement
 
 1. Add a `Requirement` to `REQUIREMENTS` in `requirements.py`: a new ID, the feature it

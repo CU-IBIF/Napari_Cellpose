@@ -20,6 +20,7 @@ from qtpy.QtWidgets import (
 )
 
 from . import _record, _stardist, steps
+from ._channel_picker import ImagePicker, resolve_image
 from ._classic_widget import _crop_translate, _float_spin, _index_tag
 from ._process import Cancelled
 from ._region import add_region_layer, painted_mask, region_crop
@@ -70,7 +71,7 @@ class StarDistWidget(QWidget):
         form = QFormLayout()
         layout.addLayout(form)
 
-        self.image = QComboBox()
+        self.image = ImagePicker()
         form.addRow("Image", self.image)
         model_row = QHBoxLayout()
         self.model = QComboBox()
@@ -235,7 +236,8 @@ class StarDistWidget(QWidget):
         images = [l.name for l in self.viewer.layers if isinstance(l, Image) and not l.rgb]
         regions = [l.name for l in self.viewer.layers if isinstance(l, (Labels, Shapes))
                    and not {"ibif_cellpose", "ibif_filaments", "ibif_preview"} & set(l.metadata or {})]
-        for combo, extra, names in ((self.image, [], images), (self.region, [WHOLE_IMAGE], regions)):
+        self.image.set_names(images)
+        for combo, extra, names in ((self.region, [WHOLE_IMAGE], regions),):
             current = combo.currentText()
             combo.blockSignals(True)
             combo.clear()
@@ -281,9 +283,9 @@ class StarDistWidget(QWidget):
     # ---- running -----------------------------------------------------------------------------
 
     def _prepare(self):
-        layer = self._layer(self.image.currentText())
+        layer, why = resolve_image(self.viewer, self.image)  # with Sum channels: their sum
         if layer is None:
-            self.status.setText("Choose an image layer first.")
+            self.status.setText(why)
             return None
         model = self.model.currentText().strip()
         try:

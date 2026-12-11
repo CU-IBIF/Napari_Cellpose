@@ -43,6 +43,7 @@ TITLES = {
     "file.opened": "Opened a file",
     "processing": "Processing pipeline",
     "extract": "Extracted the current time point / position",
+    "channels.summed": "Summed channels",
     "filaments": "Filament tracing",
     "region.added": "Added a region to paint",
     "labels.edited": "Edited labels by hand",

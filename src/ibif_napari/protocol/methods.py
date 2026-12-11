@@ -83,6 +83,10 @@ def _sentence(entry, refs, ctx=None):
     if step == "processing":
         steps = ", then ".join(x.get("title") or x.get("key", "?") for x in s.get("steps", []))
         return f"{src or 'The images'} were processed ({steps or 'pipeline'}), giving {made}."
+    if step == "channels.summed":
+        kind = "32-bit" if s.get("dtype") == "float32" else "64-bit" if s.get("dtype") == "float64" else ""
+        return (f"{made or 'A summed image'} was made by adding the channels {src} pixel by pixel"
+                f"{f' (in {kind} floating point, so no sum overflowed)' if kind else ''}.")
     if step == "segment.cellpose":
         refs.add("cellpose")
         if str(s.get("model", "")).startswith("cpsam"):
