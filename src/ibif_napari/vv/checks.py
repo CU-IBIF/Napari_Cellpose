@@ -1031,6 +1031,107 @@ def _cellpose_spots_memory(ctx, res):
         f"each within the budget, and found the same spots as in one go.")
 
 
+@check("VV-SEC-10")
+def _cells_by_model(ctx, res):
+    from .. import _secondary, steps
+
+    engines = {
+        "cellpose": dict(model="/models/my_cells", gpu=False, do_3D=True, anisotropy=1.0, diameter=40.0,
+                         flow_threshold=0.6, cellprob_threshold=-1.0, stitch_threshold=0.3, min_size=15),
+        "stardist": dict(model="/models/my_stardist_cells", gpu=False, mode="planes", prob_thresh=0.6,
+                         nms_thresh=0.3, scale=1.0, stitch_threshold=0.3, min_size=15, anisotropy=None),
+    }
+    rows = []
+    passed_ok = numbers_ok = split_ok = extra_ok = seeds_ok = cyto_ok = True
+    for name in ("cells_2d", "cells_3d"):
+        sc = ctx.scene(name)
+        sp = tuple(float(s) for s in sc.spec.spacing)
+        seeds, truth = sc.nuclei, sc.cells
+        ids = [int(i) for i in np.unique(seeds)[1:] if (truth == i).any()]
+        split_id, unseeded_id = ids[0], ids[1]
+        # The stand-in model: the true cells renumbered at random; the first split in two across its
+        # seed (the larger part of the seed on one side), the second missing half its seed's pixels, and
+        # one extra cell over no seed.
+        rng = np.random.default_rng(len(name))
+        perm = np.zeros(int(truth.max()) + 1, np.int64)
+        perm[1:] = rng.permutation(np.arange(1, int(truth.max()) + 1)) + 100
+        model = perm[truth]
+        z = np.argwhere(seeds == split_id)
+        cut_at = int(np.percentile(z[:, -1], 30))  # 70 % of the seed lies right of the cut
+        left = (truth == split_id) & (np.indices(truth.shape)[-1] <= cut_at)
+        model[left] = 99  # the smaller part of the seed
+        part = np.argwhere(seeds == unseeded_id)
+        part = part[part[:, -1] <= np.median(part[:, -1])]
+        model[tuple(part.T)] = 0  # half of its seed left out of its cell
+        background = (truth == 0) & ~ndi.binary_dilation(truth > 0, iterations=3)
+        spot = np.argwhere(background)[len(np.argwhere(background)) // 2]
+        box = tuple(slice(max(0, c - 2), c + 3) for c in spot)
+        model[box] = np.where(background[box], 98, model[box])
+        for finder, engine in engines.items():
+            seen = []
+
+            class Process:
+                def call(self, op, img, nuclei=None, **params):
+                    seen.append(params)
+                    yield "working"
+                    return model.astype(np.uint32)
+
+            out = steps.drain(steps.get("secondary.cells_deep").run(
+                {"objects": seeds, "channels": [sc.acquired["cytoplasm"]]},
+                {"finder": finder, "min_overlap": 0.0, "cytoplasm": True, "engine": engine},
+                steps.Context(spacing=sp, backend=SimpleNamespace(process=Process()))))
+            cells = out["labels"]
+            want = dict(engine)
+            if len(sp) == 3:
+                want["anisotropy"] = sp[0] / sp[-1]
+            passed = len(seen) == 1 and seen[0] == want
+            others = [i for i in ids if i not in (split_id,)]
+            exact = all(np.array_equal(cells == i, (truth == i) | (seeds == i)) for i in others)
+            kept = (truth == split_id) & ~left
+            split_good = np.array_equal(cells == split_id, kept | (seeds == split_id))
+            extra_gone = not cells[model == 98].any()
+            seeds_in = all(np.all(cells[seeds == i] == i) for i in ids)
+            cyto = np.array_equal(out["cytoplasm"], np.where(seeds > 0, 0, cells))
+            passed_ok &= passed
+            numbers_ok &= exact
+            split_ok &= split_good
+            extra_ok &= extra_gone
+            seeds_ok &= seeds_in
+            cyto_ok &= cyto
+            rows.append({"scene": name, "model": finder, "seeds": len(ids), "cells": len(np.unique(cells)) - 1,
+                         "settings passed as they are": passed, "cells exact": exact, "split kept larger part":
+                         split_good, "extra dropped": extra_gone, "seeds inside": seeds_in, "cytoplasm exact": cyto})
+    res.check("model and Segmentation tab settings passed as they are", passed_ok, "is", True)
+    res.check("true cells found with their seed's number, voxel for voxel", numbers_ok, "is", True)
+    res.check("split cell: the part covering more of its seed kept", split_ok, "is", True)
+    res.check("extra cell over no seed dropped", extra_ok, "is", True)
+    res.check("every seed inside its cell", seeds_ok, "is", True)
+    res.check("cytoplasm = cell minus seed", cyto_ok, "is", True)
+    old = os.environ.get("IBIF_CELLPOSE_MEMORY_GB")
+    os.environ["IBIF_CELLPOSE_MEMORY_GB"] = "0.000001"
+    refused = 0
+    try:
+        steps.drain(steps.get("secondary.cells_deep").run(
+            {"objects": seeds, "channels": [sc.acquired["cytoplasm"]]},
+            {"finder": "cellpose", "min_overlap": 0.0, "cytoplasm": False, "engine": engines["cellpose"]},
+            steps.Context(spacing=sp, backend=SimpleNamespace(process=None))))
+    except MemoryError as e:
+        refused = int("Diameter" in str(e))
+    finally:
+        if old is None:
+            os.environ.pop("IBIF_CELLPOSE_MEMORY_GB")
+        else:
+            os.environ["IBIF_CELLPOSE_MEMORY_GB"] = old
+    res.check("Cellpose over the memory budget: refused, naming the Diameter", refused, "==", 1, "{:.0f}")
+    res.tables["cells by a model"] = pd.DataFrame(rows)
+    res.metrics = {f"{r['scene']} {r['model']}": {"seeds": r["seeds"], "cells": r["cells"]} for r in rows}
+    res.evidence.append(
+        f"On cells_2d and cells_3d, with a stand-in for a custom Cellpose model and a StarDist model folder, "
+        f"the step passed the Segmentation tab's settings to the model as they are and numbered "
+        f"{', '.join(str(r['cells']) for r in rows)} cells by their seeds, dropping the cell over no seed "
+        f"and the smaller part of the split cell.")
+
+
 @check("VV-SEC-08")
 def _stardist_spots(ctx, res):
     from .. import _secondary, _stardist

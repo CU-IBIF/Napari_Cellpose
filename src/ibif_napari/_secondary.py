@@ -713,3 +713,52 @@ def count_inclusions(labels):
 
 
 count_pieces = count_inclusions  # the name before 0.33 ("pieces" are now "inclusions")
+
+
+def cells_from_masks(seeds, masks, min_overlap=0.0):
+    """Whole cells found on their own by a model (e.g. Cellpose or StarDist run as the
+    Segmentation tab is set: `masks`, 1...n, 0 = background) matched to `seeds` (e.g.
+    nuclei), so each cell takes the number of its seed, as `seeded_cells` gives them.
+
+    Each cell goes to the seed it overlaps most (a cell over no seed is dropped). When
+    several cells go to one seed (a cell split in two), only the one overlapping that
+    seed most is kept. `min_overlap` (0-1) is the share of the seed a cell must cover to
+    count (0 = any pixel). The seed's own pixels that the model left out of its cell are
+    added to it (where no other cell is), so a cell always holds its seed.
+
+    Returns (cells, number of seeds that got no cell)."""
+    seeds = np.asarray(seeds)
+    masks = np.asarray(masks)
+    if masks.shape != seeds.shape:
+        raise ValueError(f"the cells ({masks.shape}) and the seeds ({seeds.shape}) differ in size")
+    seed_ids = np.unique(seeds[seeds > 0])
+    out = np.zeros_like(seeds)
+    both = (seeds > 0) & (masks > 0)
+    if not both.any():
+        return out, int(seed_ids.size)
+    cell_of, seed_of = masks[both].astype(np.int64), seeds[both].astype(np.int64)
+    pairs, counts = np.unique(np.stack([cell_of, seed_of]), axis=1, return_counts=True)
+    seed_size = dict(zip(*np.unique(seeds[seeds > 0], return_counts=True)))
+    # Each cell: the seed it overlaps most (ties: the lower number).
+    best = {}
+    for (cell, seed), n in zip(pairs.T.tolist(), counts.tolist()):
+        if n < min_overlap * seed_size[seed] - 1e-9:
+            continue
+        if cell not in best or n > best[cell][1] or (n == best[cell][1] and seed < best[cell][0]):
+            best[cell] = (seed, n)
+    # Each seed: the cell that overlaps it most (ties: the lower number).
+    chosen = {}
+    for cell, (seed, n) in sorted(best.items()):
+        if seed not in chosen or n > chosen[seed][1]:
+            chosen[seed] = (cell, n)
+    if not chosen:
+        return out, int(seed_ids.size)
+    lut = np.zeros(int(masks.max()) + 1, np.int64)
+    for seed, (cell, _) in chosen.items():
+        lut[cell] = seed
+    out = lut[masks].astype(seeds.dtype, copy=False)
+    has_cell = np.zeros(int(seeds.max()) + 1, bool)
+    has_cell[list(chosen)] = True
+    own = (out == 0) & has_cell[seeds] & (seeds > 0)
+    out[own] = seeds[own]
+    return out, int(seed_ids.size - len(chosen))

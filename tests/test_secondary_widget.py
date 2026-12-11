@@ -219,8 +219,8 @@ def test_spots_by_cellpose_unavailable(qtbot, monkeypatch):
     item = w.finder.model().item(SPOT_METHODS.index(CELLPOSE))
     assert not item.isEnabled() and "not installed" in item.toolTip()
     w.structure.setCurrentText("Regions (organelles, any brighter area)")
-    assert w.finder.isVisibleTo(w)  # Intensity + watershed or StarDist
-    assert not item.isEnabled() and "for spots" in item.toolTip()  # Cellpose is for spots only
+    assert w.finder.isVisibleTo(w)  # Intensity + watershed, Cellpose or StarDist
+    assert not item.isEnabled() and "not installed" in item.toolTip()
 
 
 def test_spots_by_cellpose(qtbot, monkeypatch):
@@ -349,7 +349,8 @@ def test_regions_by_stardist(qtbot, monkeypatch):
     _use_cellpose(w)
     w.structure.setCurrentText("Regions (organelles, any brighter area)")
     w.finder.setCurrentText(STARDIST)
-    assert w.sd_model.isVisibleTo(w) and w.cp_mode.isVisibleTo(w) and not w.cp_scaling.isVisibleTo(w)
+    assert w.stardist_info.isVisibleTo(w) and w.cp_mode.isVisibleTo(w) and not w.cp_scaling.isVisibleTo(w)
+    assert "Model '2D_versatile_fluo'" in w.stardist_info.text() and "Segmentation → StarDist" in w.stardist_info.text()
     assert w._rows[w.size].text() == "Object diameter" and w._rows[w.cp_mode].text() == "StarDist in 3D"
     w.size.setValue(1.0)
     run(w, qtbot)
@@ -426,3 +427,125 @@ def test_panel_logic_operators(qtbot):
     w.second.setCurrentText("other")
     w.run()
     assert "same grid" in w.status.text() and w._worker is None
+
+
+def test_regions_by_cellpose_use_the_segmentation_tab_model(qtbot, monkeypatch):
+    """Cellpose finds regions as well as spots, with the model of Segmentation → Cellpose
+    (any model there, e.g. one trained on organelles)."""
+    from ibif_napari import _cellpose_widget
+    from ibif_napari._cellpose_widget import CellposeBackend
+    from ibif_napari._secondary_widget import CELLPOSE, SPOT_METHODS
+
+    process = FakeCellposeProcess()
+    backend = CellposeBackend(process, "This computer", "/models/my_organelles", False, False)
+    monkeypatch.setattr(_cellpose_widget, "cellpose_backend", lambda viewer: (backend, None))
+    monkeypatch.setattr(_cellpose_widget._cellpose, "ensure_weights", lambda name: iter(()))
+    v = _spots_viewer()
+    w = SecondaryWidget(v)
+    qtbot.addWidget(w)
+    _use_cellpose(w)
+    w.structure.setCurrentText("Regions (organelles, any brighter area)")
+    assert w.finder.model().item(SPOT_METHODS.index(CELLPOSE)).isEnabled()
+    w.finder.setCurrentText(CELLPOSE)
+    assert w.finder.currentText() == CELLPOSE and "my_organelles" in w.cellpose_info.text()
+    run(w, qtbot)
+    assert process.loaded == [("/models/my_organelles", False)]
+    assert process.calls[0][2]["model"] == "/models/my_organelles"
+    single = v.layers["nuclei regions inclusions"]
+    assert [len(np.unique(single.data[t])) - 1 for t in range(2)] == [3, 3]
+
+
+def _cells_viewer():
+    """make_viewer, plus a channel with three bright cells: one around each nucleus and
+    one with no nucleus."""
+    v = make_viewer()
+    cells = np.zeros((2, 3, 40, 60), np.float32)
+    cells[:, :, 12:29, 7:24] = 1.0  # around nucleus 1 (image Y 20, X 15)
+    cells[:, :, 12:29, 26:42] = 1.0  # around nucleus 2 (image Y 20, X 33)
+    cells[:, :, 31:35, 44:49] = 1.0  # no nucleus
+    v.add_image(cells, name="Cells", scale=(1, 2, 0.5, 0.5))
+    return v
+
+
+def _use_cells(w):
+    w.method.setCurrentText(CELLS)
+    w.channels.findItems("Cells", Qt.MatchExactly)[0].setCheckState(Qt.Checked)
+
+
+def test_whole_cells_by_cellpose_with_the_segmentation_tab_settings(qtbot, monkeypatch):
+    """Whole cells from seeds by Cellpose: the Segmentation → Cellpose tab's model and
+    settings run on the cell channel; each cell takes the number of its nucleus."""
+    from ibif_napari import _cellpose_widget
+    from ibif_napari._cellpose_widget import CellposeBackend
+    from ibif_napari._secondary_widget import CELLPOSE
+
+    process = FakeCellposeProcess()
+    backend = CellposeBackend(process, "Facility GPU", "cyto3", False, True)
+    monkeypatch.setattr(_cellpose_widget, "cellpose_backend", lambda viewer: (backend, None))
+    tab = dict(model="cyto3", gpu=True, do_3D=False, anisotropy=1.0, diameter=40.0, flow_threshold=0.6,
+               cellprob_threshold=-1.0, stitch_threshold=0.3, min_size=15)
+    monkeypatch.setattr(_cellpose_widget, "cellpose_settings", lambda viewer: dict(tab))
+    v = _cells_viewer()
+    w = SecondaryWidget(v)
+    qtbot.addWidget(w)
+    _use_cells(w)
+    assert w.finder.isVisibleTo(w) and w._rows[w.finder].text() == "Cells by"
+    w.finder.setCurrentText(CELLPOSE)
+    for hidden in (w.kind, w.threshold, w.smooth, w.max_distance, w.cellprob, w.cp_mode, w.size):
+        assert not hidden.isVisibleTo(w)
+    for shown in (w.cellpose_info, w.seed_cover, w.add_cytoplasm, w.channels):
+        assert shown.isVisibleTo(w)
+    run(w, qtbot)
+    assert process.loaded == [("cyto3", False)]
+    op, shape, params = process.calls[0]
+    assert op == "segment" and len(process.calls) == 2 and shape == (3, 30, 50)  # aligned to the nuclei
+    assert params["model"] == "cyto3" and params["diameter"] == 40.0 and params["flow_threshold"] == 0.6
+    assert params["cellprob_threshold"] == -1.0 and not params["do_3D"] and not params["gpu"]
+    assert params["anisotropy"] == 4.0  # from the nuclei's voxel size (2 / 0.5)
+    cells = v.layers["nuclei cells"]
+    assert sorted(np.unique(cells.data[0])) == [0, 1, 2]  # the cell with no nucleus is dropped
+    assert cells.data[0, 1, 15, 15] == 1 and cells.data[0, 1, 15, 33] == 2
+    assert cells.metadata["ibif_found_by"] == "Cellpose, model 'cyto3' on Facility GPU"
+    assert cells.metadata["ibif_step"]["key"] == "secondary.cells_deep"
+    cyto = v.layers["nuclei cytoplasm"]
+    assert cyto.data[0, 1, 15, 15] == 0 and cyto.data[0, 1, 9, 10] == 1
+    assert "Found by Cellpose" in w.status.text()
+
+
+def test_whole_cells_by_stardist_use_the_segmentation_tab_model(qtbot, monkeypatch):
+    from ibif_napari import _stardist, _stardist_widget
+    from ibif_napari._secondary_widget import STARDIST
+
+    process = FakeCellposeProcess()
+    monkeypatch.setattr(_stardist, "get_process", lambda: process)
+    monkeypatch.setattr(_stardist, "available", lambda: (True, ""))
+    monkeypatch.setattr(_stardist_widget, "stardist_model", lambda viewer: "2D_paper_dsb2018")
+    v = _cells_viewer()
+    w = SecondaryWidget(v)
+    qtbot.addWidget(w)
+    _use_cells(w)
+    w.finder.setCurrentText(STARDIST)
+    assert "2D_paper_dsb2018" in w.stardist_info.text()
+    run(w, qtbot)
+    assert process.loaded == [("2D_paper_dsb2018", False)]
+    params = process.calls[0][2]
+    assert params["model"] == "2D_paper_dsb2018" and params["mode"] == "planes"
+    assert sorted(np.unique(v.layers["nuclei cells"].data[1])) == [0, 1, 2]
+
+
+def test_stardist_model_follows_the_segmentation_tab(qtbot):
+    from ibif_napari._stardist_widget import StarDistWidget, stardist_model, stardist_settings
+
+    v = make_viewer()
+    assert stardist_model(v) == "2D_versatile_fluo"  # no tab: StarDist's default
+    tab = StarDistWidget(v)
+    qtbot.addWidget(tab)
+    tab.model.setEditText("/models/my_nucleoli")
+    tab.prob.setValue(0.7)
+    assert stardist_model(v) == "/models/my_nucleoli"
+    got = stardist_settings(v, (2.0, 0.5, 0.5))
+    assert got["model"] == "/models/my_nucleoli" and got["prob_thresh"] == 0.7 and got["anisotropy"] == 4.0
+    w = SecondaryWidget(v)
+    qtbot.addWidget(w)
+    w._update()
+    assert "my_nucleoli" in w.stardist_info.text() or "not installed" in w.stardist_info.text()

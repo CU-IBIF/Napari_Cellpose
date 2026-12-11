@@ -549,7 +549,7 @@ itself would quietly use its default model instead). To use Cellpose 3 models:
   (a few seconds; nothing to start by hand), and the **Model** list changes to its models
   (`cyto3`, `nuclei`, `cyto2`, `cyto`, and Cellpose 3 custom models), with `cyto3` loaded. **This computer** gives
   your usual Cellpose 4 models again: switch between them under **Run on** in one session.
-  Secondary objects (spots by Cellpose) and Processing use whichever is chosen. It runs only
+  Secondary objects (Cellpose spots, regions and whole cells) and Processing use whichever is chosen. It runs only
   for this computer (127.0.0.1, with a one-off password) and stops on **Disconnect** (**Connect** starts it
   again) or when napari quits. When you update IBIF napari, update it in that environment too: its
   Cellpose runs with that environment's own copy. You can also simply start `ibif-napari` from
@@ -799,8 +799,8 @@ folder:
 2. Unzip it into a folder of its own, for example `Documents/stardist/2D_versatile_fluo`. The
    folder must hold `config.json` and `weights_best.h5` (and usually `thresholds.json`, the
    model's optimised thresholds).
-3. In the StarDist tab (or Secondary objects, **StarDist model**), click **Browse…** and choose
-   that folder; or type its path under **Model**.
+3. In the StarDist tab, click **Browse…** and choose that folder; or type its path under
+   **Model**. Secondary objects uses the model chosen here.
 
 A facility can put such folders on a shared drive, or copy a whole `~/.keras/models` folder
 from a computer that has downloaded them.
@@ -875,7 +875,7 @@ Choose the **Objects** to start from (for example *nuclei*) and what to **Make**
 | **Expand (dilate)** | Each object grown by a **Distance**. Where two objects meet, each pixel goes to the nearer one, so neighbours never merge. | An approximate cell around each nucleus when there is no cell stain |
 | **Ring around each object** | A band starting a **Gap** from the edge, of a given **Width** | Perinuclear signal, for example nuclear-to-cytoplasmic translocation |
 | **Rim inside each object** | The band just inside the edge, of a given **Width** | Nuclear envelope or membrane-associated signal |
-| **Whole cells from these seeds** | Each seed grown into its cell in a cell-stain channel | Whole cells from a membrane or cytoplasm stain |
+| **Whole cells from these seeds** | Each seed grown into its cell in a cell-stain channel, or cells found by the Segmentation tab's Cellpose or StarDist model and matched to their seeds | Whole cells from a membrane or cytoplasm stain |
 | **Structures inside each object** | Spots, filaments or bright regions found in a channel, inside each object. All the pieces inside object 17 together are object 17 | Vesicles in the cytoplasm, nucleoli in nuclei, mitochondria, cytoskeleton |
 | **Combine with another layer (AND, OR, NOT, XOR)** | The objects combined with a second labels layer by a logic operator (section 8.1) | Cells NOT nuclei, nuclei AND a marker, the union of two segmentations |
 
@@ -902,6 +902,21 @@ Choose the **Objects** to start from (for example *nuclei*) and what to **Make**
   into empty space.
 - **Smoothing**: a Gaussian blur (µm) before thresholding, which reduces noise.
 - **Also add cytoplasm (cell minus seed)**: also makes a cytoplasm layer.
+- **Cells by**: **Intensity + watershed** (the default) grows the cells as described above.
+  **Cellpose** or **StarDist** instead runs the model chosen in **Segmentation → Cellpose** or
+  **Segmentation → StarDist** on the cell channel(s), with **all** that tab's settings
+  (diameter, thresholds, Z stack mode, minimum size; the anisotropy comes from the seeds' voxel
+  size), and for Cellpose on the computer that tab runs on. So any model you can load there,
+  pretrained (for example `cyto3` or `cpsam`) or trained on your own cells, makes the
+  secondary objects; choose and check the model in the Segmentation tab first. Each cell the
+  model finds goes to the seed it covers most and takes that seed's number; a cell over no
+  seed is dropped, and when a seed's cell was split in two only the part covering more of it
+  is kept. **Seed covered** is the share of a seed a cell must cover to count (*any pixel*
+  by default). Seed pixels that the model left out of its cell are added to it, so cytoplasm
+  is always cell minus seed. The status line says how many seeds got no cell. The
+  channel, threshold, smoothing and distance settings above do not apply. Cellpose enlarges
+  the whole channel to its diameter: if that would need more memory than half of what is
+  free, the run stops and says what to change (a larger diameter, or per plane in a Z stack).
 
 Click **Make objects**. The new layers are named after the seeds, for example *nuclei cells*
 and *nuclei cytoplasm*.
@@ -944,19 +959,22 @@ Its settings:
     about **Size** wide. With Z steps at least twice the pixel size it works plane by plane.
   - **Regions (organelles, any brighter area)**: the smoothed intensity is thresholded as it
     is, for structures larger than spots, such as membranous organelles.
-- **Method** (Spots and Regions):
+- **Method** (Spots and Regions). Cellpose and StarDist use the model chosen in the
+  Segmentation section (**Segmentation → Cellpose** or **Segmentation → StarDist**; the lines
+  **Cellpose** and **StarDist** say which), so any model you can load there, pretrained or
+  your own, finds the structures:
   - **Intensity + watershed** (the default): the background subtraction, threshold and
     watershed described here, on this computer's CPU.
   - **StarDist** (Spots and Regions; needs the optional install, section 7.7): StarDist finds
     round structures such as nucleoli, lipid droplets or larger vesicles. As for Cellpose, it
     is shown only the objects (cut out with a margin of the **Object diameter**, the rest set to
-    background), and each structure goes to the object that holds most of it. Choose the
-    **StarDist model** (pretrained, or a folder of a model trained on your structures, which
-    gives the best results), **StarDist probability** and **StarDist scale** (above 1 for
+    background), and each structure goes to the object that holds most of it. The model is the
+    one chosen in **Segmentation → StarDist** (pretrained, or a folder of a model trained on
+    your structures, which gives the best results); set **StarDist probability** and **StarDist scale** (above 1 for
     structures smaller than the model's training objects: 2D_versatile_fluo was trained on
     nuclei; in the V&V suite, spots about 9 pixels across were found best at a scale of 2).
     **StarDist in 3D**: per plane and stitched, or true 3D with a 3D model.
-  - **Cellpose** (Spots only): Cellpose finds the spots, with the model and on the computer set in
+  - **Cellpose** (Spots and Regions): Cellpose finds the spots or regions, with the model and on the computer set in
     **Segmentation → Cellpose** (this computer, a facility server or a cluster; the line
     **Cellpose** says which). **Spot diameter** is the typical spot diameter;
     **Probability threshold** lower finds more (dimmer) spots. Cellpose is shown only the

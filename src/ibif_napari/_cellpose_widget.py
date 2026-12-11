@@ -111,6 +111,20 @@ def cellpose_backend(viewer):
                            _cellpose.gpu_available(), False), None
 
 
+def cellpose_settings(viewer):
+    """The Segmentation -> Cellpose tab's settings (model, diameter, thresholds, Z stack
+    mode...), as `segment.cellpose` takes them, for panels that run its model on another
+    image (Secondary objects -> Whole cells). Cellpose's defaults when `viewer` has no tab."""
+    ref = _widgets.get(id(viewer))
+    w = ref() if ref is not None else None
+    if w is not None and w.viewer is viewer:
+        params = w._params()
+        params["model"] = params["model"] or (None if w.remote else _cellpose.default_model())
+        return params
+    return dict(model=_cellpose.default_model(), gpu=False, do_3D=True, anisotropy=None, diameter=None,
+                flow_threshold=0.4, cellprob_threshold=0.0, stitch_threshold=0.3, min_size=15)
+
+
 class CellposeWidget(QWidget):
     def __init__(self, napari_viewer):
         super().__init__()

@@ -593,3 +593,27 @@ def test_cellpose_spots_step_runs_in_parts(monkeypatch):
     assert len(Process.shapes) >= 4
     assert out["inclusions"].max() == 16  # one spot in each object, numbered one by one across the parts
     assert set(np.unique(out["labels"])) == set(range(17))
+def test_cells_found_by_a_model_take_their_seed_numbers():
+    from ibif_napari import _secondary
+
+    seeds = np.zeros((20, 30), np.uint16)
+    seeds[4:7, 4:7] = 5  # its cell left out its edge
+    seeds[12:15, 4:7] = 9  # split into two cells: the one covering more of it wins
+    seeds[4:7, 20:23] = 3  # no cell
+    masks = np.zeros_like(seeds)
+    masks[2:9, 2:6] = 1  # nucleus 5's cell (misses column 6 of it)
+    masks[10:17, 2:5] = 2  # nucleus 9: covers 1 column (dropped)
+    masks[10:17, 5:9] = 3  # nucleus 9: covers 2 columns
+    masks[10:17, 15:19] = 4  # no seed: dropped
+    cells, missing = _secondary.cells_from_masks(seeds, masks)
+    assert missing == 1
+    assert sorted(np.unique(cells)) == [0, 5, 9]
+    assert (cells[masks == 1] == 5).all() and (cells[4:7, 6] == 5).all()  # the seed's pixels are added
+    assert (cells[masks == 3] == 9).all() and not cells[masks == 4].any()
+    assert (cells[10:17, 2:4] == 0).all()  # the smaller piece of nucleus 9's cell
+    assert (cells[12:15, 4] == 9).all()  # but the seed's own pixels in it are its cell's
+    # A cell must cover a share of its seed with min_overlap.
+    _, missing = _secondary.cells_from_masks(seeds, masks, min_overlap=0.9)
+    assert missing == 3
+    with pytest.raises(ValueError, match="differ in size"):
+        _secondary.cells_from_masks(seeds, masks[:5])

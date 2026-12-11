@@ -394,6 +394,26 @@ REQUIREMENTS = [
          "inclusions numbered 1...n without gaps or repeats",
          "a budget below one object: refused with the settings to change"],
         kind="verification"),
+    Requirement(
+        "VV-SEC-10", "Secondary objects", "Whole cells by the Segmentation tab's model take their seeds' numbers",
+        "Whole cells from these seeds by Cellpose or StarDist shall run the model and settings of the "
+        "Segmentation tab as they are, give each cell the model finds the number of the seed it covers "
+        "most, drop cells over no seed, keep one cell per seed, and keep each seed inside its cell; and "
+        "where Cellpose would need more memory than it may use, it shall say what to change instead.",
+        "Secondary objects section: Whole cells from these seeds, Cells by: Cellpose / StarDist "
+        "(the model of Segmentation → Cellpose / StarDist)",
+        "Test on cells_2d and cells_3d with the truth nuclei as seeds and a stand-in model run as the "
+        "step runs it: it returns the true cells renumbered at random, with the first cell split in two, "
+        "half the seed pixels of the second left out of its cell and one extra cell over no seed; with the "
+        "settings of a custom Cellpose model and of a StarDist model folder.",
+        ["the model and every Segmentation tab setting reach the model as they are; the anisotropy is "
+         "the seeds' voxel size",
+         "every true cell but the split one found with its seed's number, voxel for voxel",
+         "the split cell: the part covering more of its seed kept, the other part dropped",
+         "the extra cell over no seed: dropped; every seed inside its cell",
+         "cytoplasm = cell minus seed, exactly",
+         "Cellpose needing more than the memory budget: refused, naming the Diameter to change"],
+        kind="verification", scenes=["cells_2d", "cells_3d"]),
     # ---- processing ----------------------------------------------------------------------
     Requirement(
         "VV-PROC-01", "Processing", "The pipeline runs its steps in order on a copy",

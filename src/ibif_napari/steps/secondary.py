@@ -153,10 +153,32 @@ STRUCTURES = register(Step(
 ))
 
 
+def _process(ctx):
+    """The process Cellpose / StarDist runs in: the panel's backend's (a `CellposeBackend`
+    or `StarDistBackend`, which know their model), or the process itself (a protocol run)."""
+    if ctx.backend is None:
+        raise ValueError("Cellpose / StarDist needs a process to run in")
+    return getattr(ctx.backend, "process", ctx.backend)
+
+
 def _prepare_deep(settings, ctx):
     if ctx.backend is None:
         raise ValueError("Cellpose / StarDist needs a process to run in")
-    yield from ctx.backend.load()
+    if hasattr(ctx.backend, "process"):  # the panel's backend: it knows its model
+        yield from ctx.backend.load()
+        return
+    engine = settings.get("engine") or {}
+    if settings.get("finder") == "stardist":
+        for message in ctx.backend.load(engine.get("model") or "2D_versatile_fluo", False):
+            if message:
+                yield message
+        return
+    from .. import _cellpose
+
+    model = engine.get("model") or _cellpose.default_model()
+    if not ctx.remote:
+        yield from _cellpose.ensure_weights(model)
+    yield from ctx.backend.load(model, bool(engine.get("gpu")))
 
 
 def _structures_deep(inputs, settings, ctx):
@@ -193,7 +215,7 @@ def _structures_deep(inputs, settings, ctx):
                      if rescale != 1 else "not rescaled")
             yield (f"Cellpose on {len(plan.pieces)}{part}: {share}, {scale}, so it works "
                    f"on {work / 1e6:,.0f} million voxels{ctx.where}…")
-        found = yield from ctx.backend.process.call("segment", np.ascontiguousarray(plan.image), None, **engine)
+        found = yield from _process(ctx).call("segment", np.ascontiguousarray(plan.image), None, **engine)
         found = plan.unpack(found, settings["max_outside"])
         new = found > 0
         masks[new] = found[new] + top
@@ -219,6 +241,56 @@ STRUCTURES_DEEP = register(Step(
               tip="Passed to Cellpose or StarDist as they are (model, diameter, thresholds...)"),
     ),
     inputs=(OBJECTS, CHANNELS), outputs=INCLUSION_OUTPUTS,
+))
+
+
+def _cells_deep(inputs, settings, ctx):
+    """Whole cells found by Cellpose or StarDist in the cell channel(s), run with the
+    Segmentation tab's model and settings (`engine`), each matched to its seed
+    (`_secondary.cells_from_masks`) so it takes the seed's number."""
+    from .. import _secondary
+
+    seeds = np.asarray(inputs["objects"])
+    image = np.ascontiguousarray(_combined(inputs), np.float32)
+    engine = dict(settings["engine"])
+    spacing = ctx.spacing or (1.0,) * seeds.ndim
+    if seeds.ndim == 3:
+        engine["anisotropy"] = float(spacing[0]) / float(spacing[-1])  # the voxel size of these seeds
+    name = "StarDist" if settings["finder"] == "stardist" else "Cellpose"
+    if name == "Cellpose":
+        # Cellpose enlarges the whole channel (30 / diameter) and keeps its flows for all of it:
+        # say what to change rather than fail deep inside Cellpose with a MemoryError.
+        need, budget = _secondary.cellpose_memory(image.shape, engine), _secondary.cellpose_memory_budget()
+        if need > budget:
+            raise MemoryError(
+                f"Cellpose would need about {need / 2**30:,.1f} GiB for this cell channel "
+                f"(about {budget / 2**30:,.1f} GiB is available). In Segmentation → Cellpose, set a larger "
+                "Diameter (or 0 for the model's own), or choose 2D per plane, stitched, for a Z stack.")
+    yield f"{name} (model '{engine.get('model')}') on the cell channel{ctx.where}…"
+    masks = yield from _process(ctx).call("segment", image, None, **engine)
+    cells, missing = _secondary.cells_from_masks(seeds, masks, settings["min_overlap"])
+    out = {"labels": cells, "info": {"missing": missing}}
+    if settings["cytoplasm"]:
+        out["cytoplasm"] = _secondary.cytoplasm(cells, seeds)
+    return out
+
+
+CELLS_DEEP = register(Step(
+    key="secondary.cells_deep", title="Whole cells from these seeds (Cellpose / StarDist)",
+    section="Secondary objects",
+    description="Cells found by Cellpose or StarDist with the Segmentation tab's model, each given the "
+                "number of the seed (nucleus) it holds",
+    run=_cells_deep, prepare=_prepare_deep, gpu=True,
+    params=(
+        Param("finder", "Method", "choice", "cellpose", options=("cellpose", "stardist")),
+        Param("min_overlap", "Seed covered", "float", 0.0, minimum=0.0, maximum=1.0,
+              tip="Share of a seed a cell must cover to be its cell (0 = any pixel)"),
+        Param("cytoplasm", "Also add cytoplasm (cell minus seed)", "bool", True),
+        Param("engine", "Cellpose / StarDist settings", "mapping", {},
+              tip="The Segmentation tab's settings, passed as they are (model, diameter, thresholds...)"),
+    ),
+    inputs=(OBJECTS, CHANNELS),
+    outputs=(Port("labels", "labels", "Cells"), Port("cytoplasm", "labels", "Cytoplasm", optional=True)),
 ))
 
 

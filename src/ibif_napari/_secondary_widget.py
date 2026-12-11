@@ -178,13 +178,22 @@ class SecondaryWidget(QWidget):
         self.finder = QComboBox()
         self.finder.addItems(list(SPOT_METHODS))
         self.finder.setToolTip(
-            "Intensity + watershed: background subtraction, a threshold and a watershed, here on the "
-            "CPU. Cellpose: deep learning, where Segmentation → Cellpose runs (this computer, a "
-            "server or a cluster), with its model")
+            "Intensity + watershed: a threshold and a watershed, here on the CPU. Cellpose / StarDist: "
+            "deep learning with the model chosen in Segmentation → Cellpose / StarDist (any model "
+            "there, pretrained or your own), and for Cellpose where that tab runs it (this computer, "
+            "a server or a cluster)")
         form.addRow("Method", self.finder)
         self.cellpose_info = QLabel()
         self.cellpose_info.setWordWrap(True)
         form.addRow("Cellpose", self.cellpose_info)
+        self.stardist_info = QLabel()
+        self.stardist_info.setWordWrap(True)
+        form.addRow("StarDist", self.stardist_info)
+        self.seed_cover = _spin(0, 100, 0.0, "Share of a seed a cell must cover to be that seed's cell "
+                                "(0 = any pixel). Each cell goes to the seed it covers most; a cell over "
+                                "no seed is dropped", unit="%", step=5)
+        self.seed_cover.setSpecialValueText("any pixel")
+        form.addRow("Seed covered", self.seed_cover)
         self.cellprob = _spin(-6, 6, 0.0, "Cellpose cell probability threshold: lower finds more "
                               "(dimmer) spots, higher fewer", unit="", step=0.5)
         form.addRow("Probability threshold", self.cellprob)
@@ -205,14 +214,6 @@ class SecondaryWidget(QWidget):
             "No rescaling: Cellpose runs at the image's own size, as the Segmentation tab does with an "
             "automatic diameter; much faster, but small spots may be missed. Check on your images")
         form.addRow("Cellpose scaling", self.cp_scaling)
-        from . import _stardist
-
-        self.sd_model = QComboBox()
-        self.sd_model.setEditable(True)
-        self.sd_model.addItems(_stardist.builtin_models())
-        self.sd_model.setToolTip("StarDist model: a pretrained one (2D_versatile_fluo: fluorescent nuclei), "
-                                 "or a model folder trained on your structures, 2D or 3D")
-        form.addRow("StarDist model", self.sd_model)
         self.sd_prob = _spin(0, 1, 0.0, "StarDist object probability threshold: higher finds fewer "
                              "(0 = the model's own)", unit="", step=0.05)
         self.sd_prob.setSpecialValueText("model's")
@@ -274,7 +275,7 @@ class SecondaryWidget(QWidget):
             self.factor, self.manual, self.max_distance, self.smooth, self.add_cytoplasm,
             self.structure, self.size, self.dark, self.per_object, self.min_size, self.split,
             self.diameter, self.finder, self.cellpose_info, self.cellprob, self.max_outside, self.cp_mode,
-            self.cp_scaling, self.sd_model, self.sd_prob, self.sd_scale, self.operation, self.second,
+            self.cp_scaling, self.stardist_info, self.seed_cover, self.sd_prob, self.sd_scale, self.operation, self.second,
             self.level, self.min_overlap, self.numbering)}
         self.method.currentTextChanged.connect(self._update)
         self.kind.currentTextChanged.connect(self._update)
@@ -335,32 +336,36 @@ class SecondaryWidget(QWidget):
         cellpose = deep == CELLPOSE
         stardist = deep == STARDIST
         classic = uses_channel and deep is None  # thresholded (not deep learning)
+        spots_deep = inner and deep is not None  # structures by Cellpose / StarDist (own settings)
+        cells_deep = cells and deep is not None  # whole cells: the Segmentation tab's settings
         self._update_cellpose_choice()
         self._update_stardist_choice()
         shown = {
             self.distance: method == EXPAND,
             self.gap: method == RING,
             self.width: method in (RING, RIM),
-            self.channels: uses_channel, self.kind: cells, self.threshold: classic,
+            self.channels: uses_channel, self.kind: cells and deep is None, self.threshold: classic,
             self.smooth: classic,
             self.factor: classic and threshold in ("otsu", "li", "triangle"),
             self.manual: classic and threshold == "manual",
-            self.max_distance: cells, self.add_cytoplasm: cells,
+            self.max_distance: cells and deep is None, self.add_cytoplasm: cells, self.seed_cover: cells_deep,
             self.structure: inner, self.size: inner and (structure != "regions" or deep is not None),
             self.dark: inner and deep is None,
             self.per_object: classic and inner and threshold != "manual", self.min_size: inner,
             self.split: classic and inner and structure != "filaments",
             self.diameter: classic and inner and structure != "filaments"
             and SPLITS[self.split.currentText()] != "none",
-            self.finder: inner and structure in ("spots", "regions"),
-            self.cellpose_info: cellpose, self.cellprob: cellpose, self.max_outside: deep is not None,
-            self.cp_mode: deep is not None and self._is_3d(), self.cp_scaling: cellpose,
-            self.sd_model: stardist, self.sd_prob: stardist, self.sd_scale: stardist,
+            self.finder: cells or (inner and structure in ("spots", "regions")),
+            self.cellpose_info: cellpose, self.cellprob: cellpose and spots_deep, self.max_outside: spots_deep,
+            self.cp_mode: spots_deep and self._is_3d(), self.cp_scaling: cellpose and spots_deep,
+            self.stardist_info: stardist, self.sd_prob: stardist and spots_deep,
+            self.sd_scale: stardist and spots_deep,
             self.operation: method == LOGIC, self.second: method == LOGIC, self.level: method == LOGIC,
             self.min_overlap: method == LOGIC and LEVELS[self.level.currentText()] == "objects",
             self.numbering: method == LOGIC,
         }
         self._rows[self.size].setText("Spot diameter" if cellpose else "Object diameter" if stardist else "Size")
+        self._rows[self.finder].setText("Cells by" if cells else "Method")
         self._rows[self.cp_mode].setText("StarDist in 3D" if stardist else "Cellpose in 3D")
         self._rows[self.channels].setText("Channels" if inner else "Cell channels")
         self.channels.setToolTip("Channel(s) that show the structures; several are averaged" if inner
@@ -388,33 +393,30 @@ class SecondaryWidget(QWidget):
         return self._deep_method() == CELLPOSE
 
     def _deep_method(self):
-        """CELLPOSE or STARDIST when inclusions are found by deep learning, else None.
-        Cellpose finds spots; StarDist spots or (round) regions."""
-        if self.method.currentText() != STRUCTURES:
-            return None
-        structure = STRUCTURE_KINDS[self.structure.currentText()]
+        """CELLPOSE or STARDIST when whole cells, or inclusions (spots or regions), are found
+        by deep learning with the Segmentation tab's model, else None."""
+        method = self.method.currentText()
         finder = self.finder.currentText()
-        if finder == CELLPOSE and structure == "spots":
-            return CELLPOSE
-        if finder == STARDIST and structure in ("spots", "regions"):
-            return STARDIST
+        if finder not in (CELLPOSE, STARDIST):
+            return None
+        if method == CELLS:
+            return finder
+        if method == STRUCTURES and STRUCTURE_KINDS[self.structure.currentText()] in ("spots", "regions"):
+            return finder
         return None
 
     def _update_stardist_choice(self):
-        """Grey out StarDist when it is not installed; Cellpose is for spots only."""
+        """Grey out StarDist when it is not installed; say which model it uses otherwise."""
         from . import _stardist
+        from ._stardist_widget import stardist_model
 
         ok, why = _stardist.available()
+        model = stardist_model(self.viewer)
         item = self.finder.model().item(SPOT_METHODS.index(STARDIST))
         item.setEnabled(ok)
-        item.setToolTip(why or "StarDist on this computer: star-convex structures, with a pretrained "
-                               "or your own model")
-        if STRUCTURE_KINDS[self.structure.currentText()] == "regions":
-            cp = self.finder.model().item(SPOT_METHODS.index(CELLPOSE))
-            cp.setEnabled(False)
-            cp.setToolTip("Cellpose is offered for spots; for regions use StarDist or Intensity + watershed")
-            if self.finder.currentText() == CELLPOSE:
-                self.finder.setCurrentText(INTENSITY_WATERSHED)
+        item.setToolTip(why or f"StarDist on this computer, with model '{model}', as set in "
+                               "Segmentation → StarDist")
+        self.stardist_info.setText(why or f"Model '{model}' on this computer, as set in Segmentation → StarDist.")
         return ok, why
 
     def _update_cellpose_choice(self):
@@ -429,7 +431,7 @@ class SecondaryWidget(QWidget):
             why or f"{backend.describe()}, as set in Segmentation → Cellpose.")
         return backend, why
 
-    def showEvent(self, event):  # Segmentation → Cellpose may have changed meanwhile
+    def showEvent(self, event):  # Segmentation → Cellpose / StarDist may have changed meanwhile
         super().showEvent(event)
         self._update()
 
@@ -481,29 +483,44 @@ class SecondaryWidget(QWidget):
             dark=self.dark.isChecked(), per_object=self.per_object.isChecked(),
             min_size=self.min_size.value(), split=SPLITS[self.split.currentText()],
             diameter=self.diameter.value(), cellprob=self.cellprob.value(),
-            max_outside=self.max_outside.value() / 100.0,
+            max_outside=self.max_outside.value() / 100.0, min_overlap=self.seed_cover.value() / 100.0,
         )
         backend = cp_params = None
         deep = self._deep_method()
         if deep == STARDIST:
             from . import _stardist
+            from ._stardist_widget import stardist_model, stardist_settings
 
             ok, why = _stardist.available()
-            model = self.sd_model.currentText().strip()
+            model = stardist_model(self.viewer)  # as set in Segmentation → StarDist
+            if method == CELLS:  # whole cells: every setting of that tab
+                tab = stardist_settings(self.viewer, spacing)
+                mode, where = (tab["mode"] if len(spacing) == 3 else "planes"), "in Segmentation → StarDist"
+            else:
+                mode, where = (CP_MODES[self.cp_mode.currentText()] if len(spacing) == 3 else "planes"), "here"
             try:
                 dims = _stardist.model_dims(model)
             except ValueError as e:
                 ok, why = False, str(e)
-            mode = CP_MODES[self.cp_mode.currentText()] if len(spacing) == 3 else "planes"
             if ok and (dims == 3) != (len(spacing) == 3 and mode == "3d"):
-                ok, why = False, (f"{model} is a {dims}D model: choose a "
-                                  f"{'3D model for True 3D' if dims == 2 else '2D model, or True 3D for a Z stack'}.")
+                ok, why = False, (f"{model} (Segmentation → StarDist) is a {dims}D model: choose "
+                                  f"{'a 3D model there for true 3D' if dims == 2 else 'a 2D model there, or true 3D ' + where + ' for a Z stack'}.")
             if not ok:
                 self.status.setText(why)
                 return
             backend = StarDistBackend(model, mode, self.sd_prob.value(), 0.0, self.sd_scale.value())
             settings["found_by"] = backend.describe()  # "StarDist model '…' on this computer"
-            cp_params = backend.params(spacing)
+            cp_params = {**tab, "model": model, "mode": mode} if method == CELLS else backend.params(spacing)
+        elif method == CELLS and deep == CELLPOSE:
+            from ._cellpose_widget import cellpose_settings
+
+            backend, why = self._update_cellpose_choice()
+            if backend is None:
+                self.status.setText(why)
+                return
+            settings["found_by"] = f"Cellpose, {backend.describe()}"
+            # Every setting of Segmentation → Cellpose; the model and GPU of the process it runs in.
+            cp_params = {**cellpose_settings(self.viewer), "model": backend.model, "gpu": backend.gpu}
         elif method == STRUCTURES and self._uses_cellpose():
             backend, why = self._update_cellpose_choice()
             if backend is None:
@@ -686,8 +703,8 @@ class SecondaryWidget(QWidget):
             meta["ibif_inclusion_layer"] = single.name
         if method == STRUCTURES:
             meta["ibif_inclusions"] = True  # the measurements count the inclusions of each object
-            if settings.get("found_by"):
-                meta["ibif_found_by"] = settings["found_by"]
+        if settings.get("found_by") and method in (STRUCTURES, CELLS):
+            meta["ibif_found_by"] = settings["found_by"]
         common["metadata"] = meta
         self.viewer.add_labels(out, name=name, **common)
         if cyto is not None:
@@ -700,7 +717,7 @@ class SecondaryWidget(QWidget):
                 if inclusions is not None else 0
             text = (f"{name}: {n_incl} inclusions in {count} of {parents} objects. In {name!r} each "
                     f"object's inclusions share its number; in {name + ' inclusions'!r} each has its own.")
-        if settings.get("found_by") and method == STRUCTURES:
+        if settings.get("found_by") and method in (STRUCTURES, CELLS):
             text += f" Found by {settings['found_by']}."
         if thresholds:
             label = "Threshold" if method == STRUCTURES else "Foreground threshold"
@@ -753,6 +770,10 @@ def step_for(method, settings, cytoplasm=False, deep=None, engine=None):
         return steps.get("secondary.ring"), {"width": settings["width"], "gap": settings["gap"]}
     if method == RIM:
         return steps.get("secondary.rim"), {"width": settings["width"]}
+    if method == CELLS and deep:
+        return steps.get("secondary.cells_deep"), {
+            "finder": "stardist" if deep == STARDIST else "cellpose", "min_overlap": settings["min_overlap"],
+            "cytoplasm": bool(cytoplasm), "engine": dict(engine or {})}
     if method == CELLS:
         return steps.get("secondary.cells"), {
             key: settings[key] for key in ("kind", "threshold", "value", "factor", "max_distance", "smooth")

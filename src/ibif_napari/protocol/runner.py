@@ -386,7 +386,8 @@ def _block_max(data, axis):
 
 
 CELLPOSE_BACKEND = "IBIF_NAPARI_CELLPOSE_BACKEND"  # a stand-in Cellpose module (tests and V&V only)
-SERVER_STEPS = ("segment.cellpose",)  # steps a facility server runs (it runs Cellpose and pipelines)
+SERVER_STEPS = ("segment.cellpose",)
+DEEP_SECONDARY = ("secondary.structures_deep", "secondary.cells_deep")  # Cellpose or StarDist ("finder")  # steps a facility server runs (it runs Cellpose and pipelines)
 
 
 def _backend(spec, backends, step=None):
@@ -399,7 +400,8 @@ def _backend(spec, backends, step=None):
         return server
     if spec.key in backends:
         return backends[spec.key]
-    if spec.key == "segment.stardist":
+    stardist_finder = spec.key in DEEP_SECONDARY and ((step or {}).get("params") or {}).get("finder") == "stardist"
+    if spec.key == "segment.stardist" or stardist_finder:
         from .. import _stardist
 
         return _stardist.get_process()
