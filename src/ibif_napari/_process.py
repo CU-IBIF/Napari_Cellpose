@@ -68,7 +68,7 @@ class CellposeProcess:
         # generator may be abandoned without ever reaching its `finally`.
         self._mutex = threading.Lock()
         self._owner = None
-        self._cancelled = False
+        self._cancelled = None  # the request a Cancel was for (its token)
         self.loaded = set()  # (model, gpu) loaded in the current child
 
     def _start(self):
@@ -101,16 +101,15 @@ class CellposeProcess:
             waited = True
         pending = None  # the pipe while our request is unanswered
         try:
-            self._cancelled = False
             proc, conn = self._start()
-            if self._cancelled:  # cancelled while the child was starting
+            if self._cancelled is token:  # cancelled while the child was starting
                 self._reset(conn)
                 raise Cancelled()
             try:
                 conn.send((op, args, kwargs))  # a large image takes a while to go through
             except (OSError, ValueError):  # the child was stopped meanwhile (Cancel), or died
                 self._reset(conn)
-                if self._cancelled:
+                if self._cancelled is token:
                     raise Cancelled() from None
                 raise RuntimeError(
                     f"the {self.label} process stopped unexpectedly (exit code {proc.exitcode}); "
@@ -135,7 +134,7 @@ class CellposeProcess:
                 yield None
             if status == "died":
                 self._reset(conn)
-                if self._cancelled:
+                if self._cancelled is token:
                     raise Cancelled()
                 raise RuntimeError(
                     f"the {self.label} process stopped unexpectedly (exit code {proc.exitcode}); "
@@ -165,18 +164,25 @@ class CellposeProcess:
             yield from self.call("load", name, gpu)
 
     def cancel(self):
-        """Stop the running request immediately (the model must be loaded again)."""
-        self._cancelled = True
-        proc = self._proc
+        """Stop the running request immediately (the model must be loaded again).
+
+        Only the request and child that are current when Cancel is pressed: stopping the child
+        takes up to a few seconds, and meanwhile the next request may have started a new one
+        (the server's worker does, as soon as it sees the old child die)."""
+        with self._mutex:
+            proc, conn, owner = self._proc, self._conn, self._owner
+            self._cancelled = owner
         if proc is not None and proc.is_alive():
             proc.terminate()
             proc.join(2)
             if proc.is_alive():
                 proc.kill()
                 proc.join(2)
-        self._reset()
+        if conn is not None:
+            self._reset(conn)  # only if it is still the child we stopped
         with self._mutex:
-            self._owner = None
+            if self._owner is owner:
+                self._owner = None
 
     def _reset(self, conn=None):
         """Forget the child (only if it is still `conn`'s child, when given)."""

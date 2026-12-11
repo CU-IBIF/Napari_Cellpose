@@ -44,6 +44,41 @@ def test_cancel_stops_the_computation_at_once(proc):
     assert wait(proc.call("segment", np.zeros((4, 4)), model="x"), timeout=60).shape == (4, 4)
 
 
+def test_late_cancel_spares_the_next_request(proc):
+    """A Cancel that is still stopping the old child must not stop the request that started
+    meanwhile: the server's worker sees the child die, finishes the cancelled job and starts
+    the next request (a fresh child) while `cancel()` is still waiting for the old one."""
+    wait(proc.load("cpsam"), timeout=60)
+    first = proc.call("segment", np.zeros((8, 8)), model="slow")
+    t = time.monotonic()
+    while time.monotonic() - t < 1:  # let it start
+        next(first)
+    old = proc._proc
+    join = old.join
+    state = {}
+
+    def slow_join(timeout=None):  # the worker runs on while cancel() waits for the old child
+        join(timeout)
+        if "next" not in state:
+            with pytest.raises(Cancelled):
+                wait(first, timeout=10)
+            state["next"] = proc.call("segment", np.zeros((4, 4)), model="slow")
+            next(state["next"])  # sent to the new child, still running
+            state["child"] = proc._proc
+
+    old.join = slow_join
+    proc.cancel()
+    assert not old.is_alive()
+    assert proc._proc is state["child"] and proc._proc.is_alive() and proc.busy
+    for _ in range(3):  # the next request runs on, not cancelled
+        assert next(state["next"]) is None
+    proc.cancel()  # its own Cancel still stops it
+    with pytest.raises(Cancelled):
+        wait(state["next"], timeout=10)
+    assert not proc.busy
+    assert wait(proc.call("segment", np.zeros((4, 4)), model="x"), timeout=60).shape == (4, 4)
+
+
 def test_abandoned_request_does_not_block_the_next(proc):
     gen = proc.call("segment", np.zeros((8, 8)), model="slow")
     next(gen)
