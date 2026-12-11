@@ -662,9 +662,10 @@ def _cytometry(ctx, res):
               len(pooled) == len(joined) and list(pooled["dataset"]) == list(joined["dataset"])
               and (pooled["Size class"].to_numpy() == joined["Size class"].to_numpy()).all(), "is", True)
     res.metrics = rows
+    gated = ", ".join(f"{k} {r['gated']}/{r['objects']} gated" for k, r in rows.items())
     res.evidence.append(
         "Three copies of cells_3d tiled 3 x 3 (shifted, each with its own noise). A gate, a phenotype and a classifier "
         "trained on the first dataset's table were applied by the batch's cytometry.gate and cytometry.classify "
         "steps and, separately, by the Cytometry workbench and Classification tab code on each dataset's own "
-        f"table: {', '.join(f'{k} {r['gated']}/{r['objects']} gated' for k, r in rows.items())}, classes "
+        f"table: {gated}, classes "
         f"{sorted(set(classes))}; gate, phenotype, class and confidence columns identical.")
