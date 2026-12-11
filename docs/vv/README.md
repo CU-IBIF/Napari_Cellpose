@@ -46,6 +46,9 @@ Useful options for `run` and `all`:
 | `--limits limits.json` | Override acceptance limits, e.g. `{"seg3d_f1": 0.9}`. The names are in `LIMITS` in `requirements.py`. |
 | `--strict` | Exit with status 1 unless every requirement passed. A requirement that was NOT RUN counts as a failure. |
 
+On Windows, VV-PROT-02 runs its stand-in Slurm through bash: install Git for Windows (or
+MSYS2) and have its `bash` on PATH. WSL's bash is not used.
+
 The first Cellpose run downloads the model weights (about 1 GB for `cpsam`). If they cannot
 be downloaded, the segmentation requirements are reported as **NOT RUN** with the reason; the
 other requirements still run.

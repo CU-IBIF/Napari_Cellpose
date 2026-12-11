@@ -303,3 +303,37 @@ def test_protocol_batches_over_ssh(profile, tmp_path, data):
     summary, _ = drive(client.fetch(record, tmp_path / "fetched", records_path=tmp_path / "r.json"))
     assert summary["status"] == "finished" and (tmp_path / "fetched" / "e2" / "nuclei.tif").exists()
     client.close()
+
+
+def test_local_shell_paths_on_windows():
+    """VV-PROT-02 on Windows: bash there prints C:\\Users as /c/Users, which Python reads as
+    \\c\\Users on the current drive; and C:\\ in PATH is split at its colon."""
+    from ibif_napari._cluster import bash_path, local_path
+
+    for printed in ("/c/Users/me/work", "/cygdrive/c/Users/me/work", "/mnt/c/Users/me/work", "C:/Users/me/work"):
+        assert local_path(printed, windows=True) == "C:/Users/me/work"
+    assert local_path("/d", windows=True) == "D:"
+    for kept in ("/home/me/work", "/mnt/data/work", "~/ibif", "relative/work"):
+        assert local_path(kept, windows=True) == kept
+    assert local_path("/c/Users/me", windows=False) == "/c/Users/me"  # a cluster's own paths stay
+    assert bash_path(r"C:\Users\me\env\Scripts", windows=True) == "/c/Users/me/env/Scripts"
+    assert bash_path("D:/data", windows=True) == "/d/data"
+    assert bash_path("/home/me/bin", windows=False) == "/home/me/bin"
+
+
+def test_work_folder_from_a_local_shell_is_translated_and_from_ssh_kept(tmp_path):
+    from ibif_napari._cluster import ClusterProfile
+
+    class Printed:
+        def __init__(self, translate):
+            if translate:
+                self.remote_path = lambda p: p.replace("/c/", "C:/", 1)
+
+        def check(self, command, what, timeout=120):
+            return "/c/Users/me/work\n"
+
+    profile = ClusterProfile(name="x", host="h", user="u", workdir="~/work")
+    client = C.ProtocolBatchClient(profile, ssh=Printed(True))
+    assert client._workdir(client.ssh) == "C:/Users/me/work"
+    client = C.ProtocolBatchClient(profile, ssh=Printed(False))
+    assert client._workdir(client.ssh) == "/c/Users/me/work"  # an SSH login: as the cluster printed it
