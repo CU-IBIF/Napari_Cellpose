@@ -973,7 +973,13 @@ Its settings:
     6× for 1 µm spots at 0.2 µm pixels; **No rescaling (faster)** runs Cellpose at the image's
     own size, as the Segmentation tab does with an automatic diameter, which is many times
     faster but may miss spots much smaller than 30 pixels: compare the two on a few cells.
-    The status line says how many million voxels Cellpose will work on before it starts. The threshold, smoothing and split settings
+    The status line says how many million voxels Cellpose will work on before it starts. When
+    that would need more memory than half of what is free (Cellpose keeps its flows for the
+    whole enlarged image), the objects are given to Cellpose in groups that each fit, and the
+    status line says *part 1 of n*; the spots are the same. If one object alone does not fit,
+    the run stops and says so: choose per plane, No rescaling or a larger spot diameter. On a
+    server with more memory, set the environment variable `IBIF_CELLPOSE_MEMORY_GB` to the
+    GiB one Cellpose call may use. The threshold, smoothing and split settings
     do not apply. The option is greyed out, with the reason in its tooltip, when Cellpose
     cannot run (not installed here and no server chosen, or a cluster not connected).
     **Make objects** becomes **Cancel** while Cellpose runs. Cellpose's built-in models
@@ -2119,6 +2125,7 @@ datasets to check by eye. The whole procedure, with a sign-off form, is in
 | Touching inclusions counted as one | Choose **Split touching: Watershed**, lower **Inclusion diameter**, and keep **Smoothing** well below the spot size (about 0.1 µm for spots 1 µm across). |
 | Single inclusions cut in two | Raise **Inclusion diameter**, or use **Watershed (intensity)** for spots brightest in the middle. |
 | Spots by **Cellpose** take very long | Try **Cellpose scaling: No rescaling** (check it still finds your spots), keep **Cellpose in 3D** on *2D per plane, stitched*, use a GPU or the facility server, or process the current time point first. The status line gives the size Cellpose works on: small spots are enlarged until they are about 30 pixels across. |
+| Spots by **Cellpose** fail with *MemoryError: Unable to allocate … GiB* | Fixed in 0.50.0: update. Cellpose enlarges the whole image for small spots (true 3D also stretches Z), so the objects are now given to it in groups that fit. If it says one object alone is too big, choose **Cellpose in 3D: 2D per plane, stitched** or **Cellpose scaling: No rescaling**, or a larger **Spot diameter**. |
 | The **StarDist** tab or Method is greyed out | StarDist is not installed: `pip install "ibif-napari[stardist]"`, then restart. |
 | StarDist fails on Windows with *WinError 1314: A required privilege is not held by the client* | Fixed in 0.38.3: update IBIF napari. (StarDist's downloader links the model folder, which Windows allows only with administrator rights or Developer Mode; the model is used from its unpacked folder instead.) With an older version, choose the folder `…\.keras\models\StarDist2D\2D_versatile_fluo\2D_versatile_fluo_extracted` with **Browse…**. |
 | Saving a workspace on another drive than the data fails on Windows (*path is on mount 'C:', start on mount 'D:'*) | Fixed in 0.39.1: update. With an older version, save the workspace on the same drive as the microscope files, or tick **Include copies of the images**. |

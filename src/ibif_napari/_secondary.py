@@ -377,6 +377,108 @@ def cellpose_work(shape, params):
     return planes * (shape[-2] * rescale) * (shape[-1] * rescale), rescale
 
 
+# Bytes Cellpose holds per voxel of the image it works on (after its rescaling), at its peak,
+# measured from Cellpose 3's code (3.1): true 3D keeps the resized image (2 channels), the
+# summed flows (4) and, along each axis in turn, that axis's flows (3) and copies of them;
+# per plane it keeps the flows of every plane (3) and one plane's copies.
+CELLPOSE_BYTES_3D = 48
+CELLPOSE_BYTES_PLANES = 16
+# Share of the free memory one Cellpose call may use; IBIF_CELLPOSE_MEMORY_GB sets the
+# budget in GiB instead (e.g. for a server with more memory than this computer).
+CELLPOSE_MEMORY_SHARE = 0.5
+CELLPOSE_MEMORY_FALLBACK = 8 * 2**30  # when the free memory cannot be read
+
+
+def cellpose_memory(shape, params):
+    """About how many bytes Cellpose needs for an image of `shape` with `params`: it enlarges
+    the whole image (by 30 / diameter; in true 3D Z also by the anisotropy) before it runs,
+    and keeps its flows for all of it at that size."""
+    rescale = 30.0 / params["diameter"] if params.get("diameter") else 1.0
+    if len(shape) == 3 and params.get("do_3D"):
+        z, y, x = shape
+        return CELLPOSE_BYTES_3D * (z * (params.get("anisotropy") or 1.0) * rescale) * (y * rescale) * (x * rescale)
+    planes = shape[0] if len(shape) == 3 else 1
+    return CELLPOSE_BYTES_PLANES * planes * (shape[-2] * rescale) * (shape[-1] * rescale)
+
+
+def cellpose_memory_budget():
+    """Bytes one Cellpose call may use: IBIF_CELLPOSE_MEMORY_GB (GiB) if set, else half of
+    the memory free now."""
+    import os
+
+    value = os.environ.get("IBIF_CELLPOSE_MEMORY_GB", "").strip()
+    if value:
+        try:
+            return float(value) * 2**30
+        except ValueError:
+            pass
+    try:
+        import psutil
+
+        return CELLPOSE_MEMORY_SHARE * psutil.virtual_memory().available
+    except Exception:  # psutil missing or failing: a modest fixed budget
+        return CELLPOSE_MEMORY_FALLBACK
+
+
+def _gib(n):
+    return f"{n / 2**30:,.1f} GiB"
+
+
+def cellpose_plans(parents, image, margin, params, budget=None, gap=2):
+    """One `CellposePlan` for all the objects if Cellpose fits in `budget` bytes for it
+    (`cellpose_memory`), else several, each for a group of objects packed side by side, that
+    each fit. Each object (with its margin) is whole in one group, so the spots found are the
+    same. Raises MemoryError, with what to change, if one object alone does not fit."""
+    budget = cellpose_memory_budget() if budget is None else float(budget)
+    image = np.asarray(image, np.float32)
+    plan = CellposePlan(parents, image, margin, gap)
+    if not plan.pieces or cellpose_memory(plan.image.shape, params) <= budget:
+        return [plan]
+    fill, nd = plan.fill, plan.image.ndim
+    items = []  # (label, depth, height, width) of each piece with its margin
+    for label, box, _ in plan.pieces:
+        dims = tuple(s.stop - s.start for s in box)
+        items.append((label, dims[0] if nd == 3 else 1, dims[-2], dims[-1]))
+
+    def need(depth, area):  # a packed canvas wastes about a fifth of its area
+        shape = ((depth,) if nd == 3 else ()) + (1, int(area * 1.25))
+        return cellpose_memory(shape, params)
+
+    groups, current, depth, area = [], [], 0, 0
+    for label, d, h, w in items:
+        a = (h + gap) * (w + gap)
+        if current and need(max(depth, d), area + a) > budget:
+            groups.append(current)
+            current, depth, area = [], 0, 0
+        current.append(label)
+        depth, area = max(depth, d), area + a
+    groups.append(current)
+
+    plans, todo = [], groups
+    while todo:
+        group = todo.pop()
+        part = CellposePlan(parents, image, margin, gap, pack=True, labels=group, fill=fill)
+        if cellpose_memory(part.image.shape, params) <= budget:
+            plans.append(part)
+        elif len(group) > 1:
+            todo += [group[: len(group) // 2], group[len(group) // 2:]]
+        else:
+            need_one = cellpose_memory(part.image.shape, params)
+            raise MemoryError(
+                f"Cellpose would need about {_gib(need_one)} for object {group[0]} alone "
+                f"({_cellpose_scaling(params)}), more than the {_gib(budget)} it may use. Choose "
+                "Cellpose in 3D: Per plane, or Cellpose scaling: No rescaling, or a larger spot diameter "
+                "(or set IBIF_CELLPOSE_MEMORY_GB if this computer has more memory free).")
+    plans.sort(key=lambda p: p.pieces[0][0])
+    return plans
+
+
+def _cellpose_scaling(params):
+    rescale = 30.0 / params["diameter"] if params.get("diameter") else 1.0
+    how = "true 3D" if params.get("do_3D") else "per plane"
+    return f"{how}, enlarged {rescale:.1f}×" if rescale != 1 else f"{how}, not rescaled"
+
+
 class CellposePlan:
     """What Cellpose is shown when it looks for spots inside objects: only the objects.
 
@@ -388,22 +490,27 @@ class CellposePlan:
     the spots it found back in place, each on the pixels of the object it was cut for.
     """
 
-    def __init__(self, parents, image, margin, gap=2, pack=None):
+    def __init__(self, parents, image, margin, gap=2, pack=None, labels=None, fill=None):
+        """`labels`: only these objects (all by default); `fill`: the flat background (the
+        median inside the objects by default), so plans for parts of the objects match."""
         parents = np.asarray(parents)
         image = np.asarray(image, np.float32)
         if image.shape != parents.shape:
             raise ValueError(f"the channel ({image.shape}) and the objects ({parents.shape}) differ in size")
+        if labels is not None:
+            parents = np.where(np.isin(parents, np.asarray(list(labels))), parents, 0)
         self.shape = parents.shape
         nd = parents.ndim
         margin = np.broadcast_to(np.asarray(margin, int), (nd,))
         self.inside = parents > 0
-        self.fill = float(np.median(image[self.inside])) if self.inside.any() else 0.0
+        if fill is None:
+            fill = float(np.median(image[self.inside])) if self.inside.any() else 0.0
+        self.fill = float(fill)
         self.pieces = []  # (label, slices in the image, own mask in the piece)
         if not self.inside.any():
             self.image = np.zeros((1,) * nd, np.float32)
             self.packed = False
             return
-        near = ndi.binary_dilation(self.inside, structure=_ellipse(margin))
         for label, sl in enumerate(ndi.find_objects(parents), start=1):
             if sl is None:
                 continue
@@ -416,6 +523,7 @@ class CellposePlan:
         self.packed = (len(self.pieces) > 1 and size[0] * size[1] < 0.7 * whole_area) if pack is None else pack
         if not self.packed:
             self.whole = whole
+            near = ndi.binary_dilation(self.inside, structure=_ellipse(margin))
             self.image = np.where(near, image, self.fill)[whole].astype(np.float32)
             return
         depth = max(box[0].stop - box[0].start for _, box, _ in self.pieces) if nd == 3 else None

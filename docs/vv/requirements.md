@@ -29,6 +29,7 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-SEC-05 | Secondary objects | Touching inclusions are split by the watershed | Secondary objects section: Structures inside each object, Find: Spots, Split touching: Watershed (distance); the '<objects> spots inclusions' layer | validation |
 | VV-SEC-06 | Secondary objects | Every inclusion is linked to the one object it is in | Secondary objects section: Structures inside each object (both layers); Measurements section: parent and inclusions columns | verification |
 | VV-SEC-07 | Secondary objects | Spots found by Cellpose | Secondary objects section: Structures inside each object, Find: Spots, Method: Cellpose | validation |
+| VV-SEC-09 | Secondary objects | Cellpose spots stay within the memory free | Secondary objects section: Structures inside each object, Method: Cellpose, Cellpose in 3D: True 3D, Cellpose scaling: Enlarge to the spot diameter | verification |
 | VV-PROC-01 | Processing | The pipeline runs its steps in order on a copy | Processing section: Pipeline, Run pipeline | verification |
 | VV-PROC-02 | Processing | Stack registration recovers known shifts | Processing section: Stack registration, Correct along T / Z, Transform: Translation | validation |
 | VV-PROC-03 | Processing | Stack registration recovers known rotations | Processing section: Stack registration, Transform: Rigid (translation + rotation) | validation |
@@ -428,6 +429,22 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - every spot kept lies in a single object
 
 *needs: cellpose*
+
+## VV-SEC-09: Cellpose spots stay within the memory free
+
+**Requirement.** When Cellpose, enlarging the image for small spots, would need more memory than it may use, Structures inside each object shall show it the objects in groups that each fit, with the same spots as in one go, numbered one by one; and where one object alone does not fit it shall say what to change instead of running out of memory.
+
+**Feature.** Secondary objects section: Structures inside each object, Method: Cellpose, Cellpose in 3D: True 3D, Cellpose scaling: Enlarge to the spot diameter
+
+**Method.** Test on the VV-SEC-05 3D scenes with Cellpose's settings for spots of 0.5 µm in true 3D (enlarged 2x, Z stretched 3x), a memory budget of a quarter of what one call would need, and a stand-in for Cellpose (the spots above half the brightness) run as the step runs it. The reported case (351 planes of 2992 x 2992) is estimated as a check of the memory model.
+
+**Acceptance criteria.**
+
+- the reported case is estimated above 35 GiB (the array Cellpose failed to allocate)
+- every Cellpose call within the budget, and more than one call
+- spots found in groups identical, voxel for voxel, to those found in one go
+- inclusions numbered 1...n without gaps or repeats
+- a budget below one object: refused with the settings to change
 
 ## VV-PROC-01: The pipeline runs its steps in order on a copy
 

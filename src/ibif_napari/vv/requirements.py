@@ -376,6 +376,24 @@ REQUIREMENTS = [
         ["mean F1 at IoU 0.5 >= {cp_spot_f1} in 2D and in 3D",
          "every spot kept lies in a single object"],
         needs=["cellpose"]),
+    Requirement(
+        "VV-SEC-09", "Secondary objects", "Cellpose spots stay within the memory free",
+        "When Cellpose, enlarging the image for small spots, would need more memory than it may use, "
+        "Structures inside each object shall show it the objects in groups that each fit, with the "
+        "same spots as in one go, numbered one by one; and where one object alone does not fit it "
+        "shall say what to change instead of running out of memory.",
+        "Secondary objects section: Structures inside each object, Method: Cellpose, Cellpose in 3D: "
+        "True 3D, Cellpose scaling: Enlarge to the spot diameter",
+        "Test on the VV-SEC-05 3D scenes with Cellpose's settings for spots of 0.5 µm in true 3D "
+        "(enlarged 2x, Z stretched 3x), a memory budget of a quarter of what one call would need, and "
+        "a stand-in for Cellpose (the spots above half the brightness) run as the step runs it. The "
+        "reported case (351 planes of 2992 x 2992) is estimated as a check of the memory model.",
+        ["the reported case is estimated above 35 GiB (the array Cellpose failed to allocate)",
+         "every Cellpose call within the budget, and more than one call",
+         "spots found in groups identical, voxel for voxel, to those found in one go",
+         "inclusions numbered 1...n without gaps or repeats",
+         "a budget below one object: refused with the settings to change"],
+        kind="verification"),
     # ---- processing ----------------------------------------------------------------------
     Requirement(
         "VV-PROC-01", "Processing", "The pipeline runs its steps in order on a copy",
