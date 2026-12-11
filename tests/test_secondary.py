@@ -506,3 +506,90 @@ def test_cellpose_settings_for_spots():
     assert native["diameter"] == 30.0 and not native["do_3D"]
     w_native, rescale = cellpose_work((30, 100, 100), native)
     assert rescale == 1.0 and w_native == pytest.approx(30 * 100 * 100) and w_planes / w_native == pytest.approx(36)
+
+
+def test_cellpose_memory_of_small_spots_in_true_3d():
+    """The reported failure: small spots in true 3D made Cellpose 3 enlarge the whole packed
+    image to 351 planes of 2992 x 2992 and fail allocating 35 GiB for one of its arrays."""
+    from ibif_napari._secondary import CELLPOSE_BYTES_3D, cellpose_memory, cellpose_spot_params
+
+    true3d = cellpose_spot_params((0.5, 0.1, 0.1), 0.5, "cyto3", mode="3d")  # 5 px: enlarged 6x
+    shape = (12, 499, 499)  # Z stretched by 5 then 6: 360 planes of 2994 x 2994
+    need = cellpose_memory(shape, true3d)
+    assert need == pytest.approx(CELLPOSE_BYTES_3D * 360 * 2994 * 2994)
+    assert need > 3 * 35 * 2**30  # its flows alone are three such arrays
+    planes = cellpose_spot_params((0.5, 0.1, 0.1), 0.5, "cyto3")
+    assert cellpose_memory(shape, planes) < need / 50
+
+
+def test_cellpose_memory_budget(monkeypatch):
+    from ibif_napari._secondary import cellpose_memory_budget
+
+    monkeypatch.setenv("IBIF_CELLPOSE_MEMORY_GB", "3")
+    assert cellpose_memory_budget() == 3 * 2**30
+    monkeypatch.delenv("IBIF_CELLPOSE_MEMORY_GB")
+    assert cellpose_memory_budget() > 0
+
+
+def _many_objects_3d():
+    centres = [(30 + 60 * i, 30 + 60 * j) for i in range(4) for j in range(4)]
+    return _sparse_scene(shape=(6, 260, 260), centres=centres, r=12)
+
+
+def test_cellpose_plans_split_the_objects_to_fit_the_memory():
+    from ibif_napari._secondary import CellposePlan, cellpose_memory, cellpose_plans, cellpose_spot_params
+
+    parents, image = _many_objects_3d()
+    params = cellpose_spot_params((0.5, 0.1, 0.1), 0.5, "cyto3", mode="3d")
+    margin = (1, 5, 5)
+    whole = CellposePlan(parents, image, margin)
+    assert cellpose_plans(parents, image, margin, params, budget=1e15)[0].image.shape == whole.image.shape
+    budget = cellpose_memory(whole.image.shape, params) / 5
+    plans = cellpose_plans(parents, image, margin, params, budget=budget)
+    assert len(plans) >= 5
+    assert all(cellpose_memory(p.image.shape, params) <= budget for p in plans)
+    labels = [label for p in plans for label, _, _ in p.pieces]
+    assert sorted(labels) == list(range(1, 17))  # every object in exactly one part
+    # The spots found part by part are those found in one go.
+    expected = whole.unpack(_cellpose_stand_in(whole.image)) > 0
+    found = np.zeros(parents.shape, bool)
+    for p in plans:
+        found |= p.unpack(_cellpose_stand_in(p.image)) > 0
+    assert np.array_equal(found, expected) and found.sum() > 0
+
+
+def test_cellpose_plans_name_the_fix_when_one_object_is_too_big():
+    from ibif_napari._secondary import cellpose_plans, cellpose_spot_params
+
+    parents, image = _many_objects_3d()
+    params = cellpose_spot_params((0.5, 0.1, 0.1), 0.5, "cyto3", mode="3d")
+    with pytest.raises(MemoryError, match="Per plane.*No rescaling"):
+        cellpose_plans(parents, image, (1, 5, 5), params, budget=2**20)
+
+
+def test_cellpose_spots_step_runs_in_parts(monkeypatch):
+    from ibif_napari import steps
+    from ibif_napari._secondary import CellposePlan, cellpose_memory, cellpose_spot_params
+
+    parents, image = _many_objects_3d()
+    engine = cellpose_spot_params((0.5, 0.1, 0.1), 0.5, "cyto3", mode="3d")
+    whole = CellposePlan(parents, image, (1, 5, 5))
+    monkeypatch.setenv("IBIF_CELLPOSE_MEMORY_GB", str(cellpose_memory(whole.image.shape, engine) / 4 / 2**30))
+
+    class Process:
+        shapes = []
+
+        def call(self, op, image, nuclei=None, **params):
+            self.shapes.append(image.shape)
+            yield "working"
+            return _cellpose_stand_in(image)
+
+    class Backend:
+        process = Process()
+
+    settings = {"finder": "cellpose", "size": 0.5, "max_outside": 0.5, "min_size": 0.0, "engine": engine}
+    out = steps.drain(steps.get("secondary.structures_deep").run(
+        {"objects": parents, "channels": [image]}, settings, steps.Context(spacing=(0.5, 0.1, 0.1), backend=Backend())))
+    assert len(Process.shapes) >= 4
+    assert out["inclusions"].max() == 16  # one spot in each object, numbered one by one across the parts
+    assert set(np.unique(out["labels"])) == set(range(17))

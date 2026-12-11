@@ -8,6 +8,7 @@ them, tables and figures, and a short plain-language account of the evidence.
 from __future__ import annotations
 
 import io
+import os
 import time
 import traceback
 from pathlib import Path
@@ -957,6 +958,77 @@ def _cellpose_spots(ctx, res):
         f"{table['F1 Cellpose'].mean():.3f} (intensity + watershed {table['F1 intensity + watershed'].mean():.3f}), "
         f"{table['seconds'].sum():.0f} s of Cellpose in all. Without rescaling (shown, not a criterion): "
         f"F1 {table['F1 no rescaling'].mean():.3f} in {table['seconds no rescaling'].sum():.0f} s.")
+
+
+@check("VV-SEC-09")
+def _cellpose_spots_memory(ctx, res):
+    from .. import _secondary, steps
+
+    # The reported failure: Cellpose 3 allocating (351, 3, 2992, 2992) float32 (35.1 GiB) for its
+    # flows in true 3D; the whole run needs several such arrays.
+    reported = _secondary.cellpose_memory((351, 2992, 2992), {"do_3D": True, "diameter": 30.0})
+    res.check("reported case: estimated GiB", reported / 2**30, ">=", 35.2, "{:.1f}")
+    rows, calls_over, mismatched, numbering_bad, n_calls = [], 0, 0, 0, []
+    for seed in (0, 1):
+        sc = synth.inclusion_scene(3, seed)
+        image = _secondary.combine_channels([sc.image])
+        engine = _secondary.cellpose_spot_params(sc.spacing, 0.5, "cyto3", mode="3d")
+        margin = [max(1, int(np.ceil(0.5 / s))) for s in sc.spacing]
+        whole = _secondary.CellposePlan(sc.cells, image, margin)
+        budget = _secondary.cellpose_memory(whole.image.shape, engine) / 4
+
+        def stand_in(img):
+            return ndi.label(img > 0.5)[0]
+
+        calls = []
+
+        class Process:
+            def call(self, op, img, nuclei=None, **params):
+                calls.append(_secondary.cellpose_memory(img.shape, params))
+                yield "working"
+                return stand_in(img)
+
+        old = os.environ.get("IBIF_CELLPOSE_MEMORY_GB")
+        os.environ["IBIF_CELLPOSE_MEMORY_GB"] = repr(budget / 2**30)
+        try:
+            settings = {"finder": "cellpose", "size": 0.5, "max_outside": 0.5, "min_size": 0.0, "engine": engine}
+            out = steps.drain(steps.get("secondary.structures_deep").run(
+                {"objects": sc.cells, "channels": [sc.image]}, settings,
+                steps.Context(spacing=sc.spacing, backend=SimpleNamespace(process=Process()))))
+        finally:
+            if old is None:
+                os.environ.pop("IBIF_CELLPOSE_MEMORY_GB")
+            else:
+                os.environ["IBIF_CELLPOSE_MEMORY_GB"] = old
+        # The same in one go (as before the fix, with all the memory it needs).
+        one_go = whole.unpack(stand_in(whole.image), 0.5)
+        _, single = _secondary.assign_to_parents(sc.cells, one_go, sc.spacing, 0.5)
+        calls_over += sum(c > budget * (1 + 1e-9) for c in calls)
+        n_calls.append(len(calls))
+        mismatched += int(np.sum((out["inclusions"] > 0) != (single > 0)))
+        ids = np.unique(out["inclusions"][out["inclusions"] > 0])
+        numbering_bad += int(not np.array_equal(ids, np.arange(1, len(ids) + 1)))
+        rows.append({"scene": f"3D seed {seed}", "objects": int(sc.cells.max()), "calls": len(calls),
+                     "budget MiB": budget / 2**20, "largest call MiB": max(calls) / 2**20,
+                     "one go MiB": _secondary.cellpose_memory(whole.image.shape, engine) / 2**20,
+                     "stand-in objects": len(ids)})
+    res.check("Cellpose calls over the budget", calls_over, "==", 0, "{:.0f}")
+    res.check("fewest Cellpose calls in a scene", min(n_calls), ">=", 2, "{:.0f}")
+    res.check("voxels where the spots differ from one go", mismatched, "==", 0, "{:.0f}")
+    res.check("scenes with inclusions not numbered 1...n", numbering_bad, "==", 0, "{:.0f}")
+    refused = 0
+    try:
+        _secondary.cellpose_plans(sc.cells, image, margin, engine, budget=2**10)
+    except MemoryError as e:
+        refused = int("Per plane" in str(e) and "No rescaling" in str(e))
+    res.check("one object too big: refused, naming the settings to change", refused, "==", 1, "{:.0f}")
+    table = pd.DataFrame(rows)
+    res.tables["cellpose memory"] = table
+    res.metrics = {r["scene"]: {k: v for k, v in r.items() if k != "scene"} for r in rows}
+    res.evidence.append(
+        f"The reported case is estimated at {reported / 2**30:,.0f} GiB. On {len(rows)} 3D scenes with a "
+        f"budget of a quarter of one call, the step made {', '.join(map(str, n_calls))} Cellpose calls, "
+        f"each within the budget, and found the same spots as in one go.")
 
 
 @check("VV-SEC-08")

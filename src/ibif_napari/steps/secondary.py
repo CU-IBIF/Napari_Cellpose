@@ -170,21 +170,34 @@ def _structures_deep(inputs, settings, ctx):
     spacing = ctx.spacing or (1.0,) * objects.ndim
     margin = [max(1, int(np.ceil(settings["size"] / s))) for s in spacing]
     image = _combined(inputs)
-    plan = _secondary.CellposePlan(objects, image, margin)
+    engine = settings["engine"]
+    if settings["finder"] == "stardist":
+        plans = [_secondary.CellposePlan(objects, image, margin)]
+    else:
+        # Cellpose enlarges the whole image it is given before it runs, so small spots in true 3D
+        # can need tens of GiB: the objects are then shown to it in groups that each fit.
+        plans = _secondary.cellpose_plans(objects, image, margin, engine)
     masks = np.zeros(objects.shape, np.uint32)
-    if plan.pieces:
+    pieces = sum(len(p.pieces) for p in plans)
+    top = 0
+    for k, plan in enumerate(plans, start=1):
+        if not plan.pieces:
+            continue
+        part = f" of {pieces} objects (part {k} of {len(plans)})" if len(plans) > 1 else " objects"
         share = f"{plan.size / objects.size:.0%} of the image{' (packed)' if plan.packed else ''}"
-        engine = settings["engine"]
         if settings["finder"] == "stardist":
             yield f"StarDist on {len(plan.pieces)} objects: {share}{ctx.where}…"
         else:
             work, rescale = _secondary.cellpose_work(plan.image.shape, engine)
             scale = (f"enlarged {rescale:.1f}× for spots of {engine['diameter']:.1f} px"
                      if rescale != 1 else "not rescaled")
-            yield (f"Cellpose on {len(plan.pieces)} objects: {share}, {scale}, so it works on "
-                   f"{work / 1e6:,.0f} million voxels{ctx.where}…")
+            yield (f"Cellpose on {len(plan.pieces)}{part}: {share}, {scale}, so it works "
+                   f"on {work / 1e6:,.0f} million voxels{ctx.where}…")
         found = yield from ctx.backend.process.call("segment", np.ascontiguousarray(plan.image), None, **engine)
-        masks = plan.unpack(found, settings["max_outside"])
+        found = plan.unpack(found, settings["max_outside"])
+        new = found > 0
+        masks[new] = found[new] + top
+        top = int(masks.max())
     labels, one_by_one = _secondary.assign_to_parents(objects, masks, ctx.spacing, settings["max_outside"],
                                                       settings["min_size"])
     return {"labels": labels, "inclusions": one_by_one, "info": {}}
