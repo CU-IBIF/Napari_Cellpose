@@ -5,6 +5,25 @@ on:
   pull_request:
 
 jobs:
+  # Byte-compiles every file on the oldest Python the package supports (requires-python) and
+  # on the newest stable release, so syntax that only newer Pythons accept (such as reusing
+  # the same quotes inside an f-string, allowed from 3.12) fails here instead of on a
+  # user's machine. -W error also fails on SyntaxWarnings such as invalid escape sequences.
+  syntax:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.x"]
+    name: syntax (Python ${{ matrix.python-version }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python --version
+      - run: python -W error -m compileall -q -f src tests
+
   test:
     runs-on: ubuntu-latest
     env:
