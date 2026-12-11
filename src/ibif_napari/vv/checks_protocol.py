@@ -438,6 +438,7 @@ def _everywhere(ctx, res):
     """One protocol, the same datasets and region: the editor's runner, the command line, a
     facility server for the GPU step, and a Slurm array job (a stand-in Slurm on this computer)."""
     import os
+    import shlex
     import stat
     import subprocess
     import sys
@@ -446,7 +447,7 @@ def _everywhere(ctx, res):
     from importlib.resources import files
     from pathlib import Path
 
-    from .._cluster import ClusterProfile, LocalShell
+    from .._cluster import ClusterProfile, LocalShell, bash_path
     from .._remote import RemoteProcess
     from .._server import CellposeServer, Users, make_http_server
     from ..protocol import cluster as C
@@ -513,11 +514,16 @@ def _everywhere(ctx, res):
         for f in files("ibif_napari.vv").joinpath("fake_slurm").iterdir():
             (slurm / f.name).write_bytes(f.read_bytes())
             (slurm / f.name).chmod(stat.S_IRWXU)
+        # Paths go to bash absolute and with forward slashes (on Windows bash would drop the
+        # backslashes), and PATH entries in bash's own form (/c/Users: the colon splits PATH).
+        here = folder.resolve()
         profile = ClusterProfile(
-            name="V&V Slurm", host="localhost", user="vv", workdir=str(folder / "cluster"), gpus="1", array_limit=2,
-            setup=f"export PATH={slurm}:$PATH\nexport FAKE_SLURM_DIR={folder / 'slurm-state'}\n"
+            name="V&V Slurm", host="localhost", user="vv", workdir=shlex.quote((here / "cluster").as_posix()),
+            gpus="1", array_limit=2,
+            setup=f"export PATH={shlex.quote(bash_path(slurm.resolve()))}:$PATH\n"
+                  f"export FAKE_SLURM_DIR={shlex.quote((here / 'slurm-state').as_posix())}\n"
                   f"export {CELLPOSE_BACKEND}={STANDIN}",
-            activate=f"export PATH={Path(sys.executable).parent}:$PATH")
+            activate=f"export PATH={shlex.quote(bash_path(Path(os.path.abspath(sys.executable)).parent))}:$PATH")
         client = C.ProtocolBatchClient(profile, ssh=LocalShell(profile))
         datasets = [open_datasets(folder / "data" / f"{n}.ome.tif")[0] for n in names]
         gen = client.submit(p, datasets, regions=regions, workspace=False, local_out=str(folder / "slurm"),

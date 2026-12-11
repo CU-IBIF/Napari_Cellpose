@@ -16,9 +16,11 @@ import getpass
 import json
 import os
 import posixpath
+import re
 import secrets
 import select
 import shlex
+import shutil
 import socket
 import sys
 import threading
@@ -421,9 +423,36 @@ class SSH:
             self.transport = None
 
 
+_DRIVE = re.compile(r"^/(?:cygdrive/|mnt/)?([A-Za-z])(?=/|$)")
+
+
+def local_path(path, windows=None):
+    """A path that bash printed (e.g. `pwd`), as this computer's Python opens it. On Windows,
+    Git Bash and MSYS2 print C:\\Users as /c/Users (Cygwin /cygdrive/c, WSL /mnt/c), which
+    Python would read as \\c\\Users on the current drive: that becomes C:/Users. Elsewhere,
+    and for paths already in Windows form, the path is returned as it is."""
+    path = str(path)
+    if not (os.name == "nt" if windows is None else windows):
+        return path
+    return _DRIVE.sub(lambda m: m.group(1).upper() + ":", path, count=1)
+
+
+def bash_path(path, windows=None):
+    """A path on this computer as bash on this computer names it, e.g. for PATH, where the
+    colon of C:/ would split it: on Windows C:\\Users becomes /c/Users (Git Bash, MSYS2).
+    Elsewhere the path is returned as it is."""
+    if not (os.name == "nt" if windows is None else windows):
+        return str(path)
+    path = str(path).replace("\\", "/")
+    m = re.match(r"^([A-Za-z]):(/|$)", path)
+    return f"/{m.group(1).lower()}{path[2:]}" if m else path
+
+
 class LocalShell:
     """The parts of `SSH` that batches use, on this computer (no login): for the V&V suite
-    and tests, which run protocol batches through a stand-in Slurm without an SSH server."""
+    and tests, which run protocol batches through a stand-in Slurm without an SSH server.
+    On Windows it needs bash from Git for Windows or MSYS2; the paths bash prints are
+    translated back with `local_path` (`remote_path`), so Python can open them."""
 
     def __init__(self, profile=None):
         self.profile = profile
@@ -438,8 +467,11 @@ class LocalShell:
     def run(self, command, timeout=120, stream=None):
         import subprocess
 
+        # On Windows, look bash up on PATH: CreateProcess would try System32 first, where
+        # bash.exe is WSL's, which sees this computer's files under /mnt/c.
+        bash = (shutil.which("bash") or "bash") if os.name == "nt" else "bash"
         try:
-            r = subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=timeout)
+            r = subprocess.run([bash, "-c", command], capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             raise ClusterError(f"command timed out: {command[:80]}") from None
         if stream:
@@ -454,8 +486,13 @@ class LocalShell:
             raise ClusterError(f"{what} failed: {' / '.join(detail) or f'exit {code}'}")
         return out
 
+    @staticmethod
+    def remote_path(path):
+        """A path printed by bash (the work folder from `pwd`), as Python opens it here."""
+        return local_path(path)
+
     def _path(self, path):
-        return Path(os.path.expanduser(path))
+        return Path(os.path.expanduser(local_path(path)))
 
     def write_file(self, path, text, mode=0o600):
         self.put_bytes(path, text.encode(), mode)
@@ -468,8 +505,6 @@ class LocalShell:
         os.replace(tmp, p)
 
     def put_file(self, local, path, mode=0o600, callback=None):
-        import shutil
-
         p = self._path(path)
         tmp = Path(str(p) + ".part")
         shutil.copyfile(local, tmp)

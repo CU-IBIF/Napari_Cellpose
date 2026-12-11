@@ -224,8 +224,13 @@ class ProtocolBatchClient:
 
     def _workdir(self, ssh):
         p = self.profile
-        return ssh.check(p.shell(f"mkdir -p {p.workdir} && chmod 700 {p.workdir} && cd {p.workdir} && pwd"),
+        path = ssh.check(p.shell(f"mkdir -p {p.workdir} && chmod 700 {p.workdir} && cd {p.workdir} && pwd"),
                          "creating the work folder").strip().splitlines()[-1]
+        # On a cluster the path stays as `pwd` printed it. A local shell on Windows prints
+        # C:\Users as /c/Users, which Python there (uploads, the job's own runner) cannot
+        # open: it gives C:/Users back, which bash and Python both understand.
+        remote_path = getattr(ssh, "remote_path", None)
+        return remote_path(path) if remote_path else path
 
     def _python(self, command):
         return self.profile.shell(f"{self.profile.activate_line()}\n{command}")
