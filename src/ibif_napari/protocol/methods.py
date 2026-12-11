@@ -122,6 +122,12 @@ def _sentence(entry, refs, ctx=None):
         limit = f", up to {_fmt(s['max_distance'], 'µm')} from the seed" if s.get("max_distance") else ""
         return (f"Whole cells ({made}) were grown from {src} by a seeded watershed ({s.get('kind')} stain, "
                 f"{s.get('threshold')} foreground{limit}).")
+    if step == "secondary.cells_deep":
+        name = "StarDist" if s.get("finder") == "stardist" else "Cellpose"
+        refs.add("stardist" if s.get("finder") == "stardist" else "cellpose")
+        model = (s.get("engine") or {}).get("model")
+        return (f"Whole cells ({made}) were segmented by {name}{f' (model {model})' if model else ''} and each "
+                f"was given the number of the seed in {src} that it covers most.")
     if step in ("secondary.structures", "secondary.structures_deep"):
         how = ("by " + ("StarDist" if s.get("finder") == "stardist" else "Cellpose")) if step.endswith("deep") \
             else f"by a {s.get('threshold')} threshold of the {s.get('structure')} response, split by {s.get('split')}"

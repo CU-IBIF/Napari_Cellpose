@@ -30,6 +30,7 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-SEC-06 | Secondary objects | Every inclusion is linked to the one object it is in | Secondary objects section: Structures inside each object (both layers); Measurements section: parent and inclusions columns | verification |
 | VV-SEC-07 | Secondary objects | Spots found by Cellpose | Secondary objects section: Structures inside each object, Find: Spots, Method: Cellpose | validation |
 | VV-SEC-09 | Secondary objects | Cellpose spots stay within the memory free | Secondary objects section: Structures inside each object, Method: Cellpose, Cellpose in 3D: True 3D, Cellpose scaling: Enlarge to the spot diameter | verification |
+| VV-SEC-10 | Secondary objects | Whole cells by the Segmentation tab's model take their seeds' numbers | Secondary objects section: Whole cells from these seeds, Cells by: Cellpose / StarDist (the model of Segmentation → Cellpose / StarDist) | verification |
 | VV-PROC-01 | Processing | The pipeline runs its steps in order on a copy | Processing section: Pipeline, Run pipeline | verification |
 | VV-PROC-02 | Processing | Stack registration recovers known shifts | Processing section: Stack registration, Correct along T / Z, Transform: Translation | validation |
 | VV-PROC-03 | Processing | Stack registration recovers known rotations | Processing section: Stack registration, Transform: Rigid (translation + rotation) | validation |
@@ -445,6 +446,25 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - spots found in groups identical, voxel for voxel, to those found in one go
 - inclusions numbered 1...n without gaps or repeats
 - a budget below one object: refused with the settings to change
+
+## VV-SEC-10: Whole cells by the Segmentation tab's model take their seeds' numbers
+
+**Requirement.** Whole cells from these seeds by Cellpose or StarDist shall run the model and settings of the Segmentation tab as they are, give each cell the model finds the number of the seed it covers most, drop cells over no seed, keep one cell per seed, and keep each seed inside its cell; and where Cellpose would need more memory than it may use, it shall say what to change instead.
+
+**Feature.** Secondary objects section: Whole cells from these seeds, Cells by: Cellpose / StarDist (the model of Segmentation → Cellpose / StarDist)
+
+**Method.** Test on cells_2d and cells_3d with the truth nuclei as seeds and a stand-in model run as the step runs it: it returns the true cells renumbered at random, with the first cell split in two, half the seed pixels of the second left out of its cell and one extra cell over no seed; with the settings of a custom Cellpose model and of a StarDist model folder.
+
+**Acceptance criteria.**
+
+- the model and every Segmentation tab setting reach the model as they are; the anisotropy is the seeds' voxel size
+- every true cell but the split one found with its seed's number, voxel for voxel
+- the split cell: the part covering more of its seed kept, the other part dropped
+- the extra cell over no seed: dropped; every seed inside its cell
+- cytoplasm = cell minus seed, exactly
+- Cellpose needing more than the memory budget: refused, naming the Diameter to change
+
+*scenes: `cells_2d`, `cells_3d`*
 
 ## VV-PROC-01: The pipeline runs its steps in order on a copy
 

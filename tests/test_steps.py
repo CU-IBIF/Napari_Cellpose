@@ -21,7 +21,7 @@ def test_the_library_is_headless():
     code = ("import sys; from ibif_napari import steps; keys = [s.key for s in steps.library()]; "
             "print(len(keys), 'napari' in sys.modules, 'qtpy' in sys.modules)")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.split()
-    assert out == ["13", "False", "False"]
+    assert out == ["14", "False", "False"]
     assert {s.key for s in steps.library("Segmentation")} == {"segment.classic", "segment.cellpose", "segment.stardist"}
 
 
@@ -156,3 +156,30 @@ def test_register_a_step():
             steps.Port("x", "volume")
     finally:
         steps.STEPS.pop(step.key)
+
+
+def test_protocol_runs_deep_secondary_steps_in_the_right_process(monkeypatch):
+    """A recorded Cellpose / StarDist secondary step replays in its own process: StarDist's
+    when the step's finder is StarDist, and loads the recorded model there."""
+    from ibif_napari import _stardist
+    from ibif_napari.protocol import runner
+
+    sd = object()
+    monkeypatch.setattr(_stardist, "get_process", lambda: sd)
+    for key in ("secondary.structures_deep", "secondary.cells_deep"):
+        spec = steps.get(key)
+        assert runner._backend(spec, {}, {"params": {"finder": "stardist"}}) is sd
+        assert runner._backend(spec, {key: "cp"}, {"params": {"finder": "cellpose"}}) == "cp"
+
+    class Process:
+        loaded = []
+
+        def load(self, name, gpu=False):
+            self.loaded.append((name, gpu))
+            yield f"Loading {name}"
+
+    p = Process()
+    settings = {"finder": "stardist", "min_overlap": 0.0, "cytoplasm": True,
+                "engine": {"model": "/models/my_cells"}}
+    list(steps.get("secondary.cells_deep").start(settings, Context(backend=p)))
+    assert p.loaded == [("/models/my_cells", False)]

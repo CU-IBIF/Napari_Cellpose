@@ -49,6 +49,30 @@ def segmentation_params(model, mode, spacing, prob=0.0, nms=0.0, scale=1.0, stit
                 anisotropy=spacing[0] / spacing[-1] if len(spacing) == 3 else None)
 
 
+_widgets = {}  # id(viewer) -> the viewer's StarDist panel (weak reference)
+
+
+def stardist_model(viewer):
+    """The model chosen in `viewer`'s Segmentation -> StarDist tab (a pretrained name or a
+    model folder), or StarDist's default model without that tab. Other panels (Secondary
+    objects) use it, so a model is chosen in one place."""
+    ref = _widgets.get(id(viewer))
+    w = ref() if ref is not None else None
+    if w is not None and w.viewer is viewer:
+        return w.model.currentText().strip() or _stardist.DEFAULT_MODEL
+    return _stardist.DEFAULT_MODEL
+
+
+def stardist_settings(viewer, spacing):
+    """The Segmentation -> StarDist tab's settings for an image with voxel size `spacing`,
+    as `segment.stardist` takes them (StarDist's defaults without that tab)."""
+    ref = _widgets.get(id(viewer))
+    w = ref() if ref is not None else None
+    if w is not None and w.viewer is viewer:
+        return w.params(spacing)
+    return segmentation_params(_stardist.DEFAULT_MODEL, "planes", spacing, min_size=15)
+
+
 def _stardist_step():
     return steps.get("segment.stardist")
 
@@ -57,6 +81,9 @@ class StarDistWidget(QWidget):
     def __init__(self, napari_viewer):
         super().__init__()
         self.viewer = napari_viewer
+        import weakref
+
+        _widgets[id(napari_viewer)] = weakref.ref(self)
         self._worker = None
         self._cancelling = False
         self._region_syncs = []
