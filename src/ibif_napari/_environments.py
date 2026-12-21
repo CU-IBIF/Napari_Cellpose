@@ -108,7 +108,7 @@ def probe(python, timeout=120):
         raise ValueError(f"unexpected answer from {python}: {out.stdout[-200:]}") from None
     if not info.get("ibif_napari"):
         raise ValueError("IBIF napari is not installed in that environment: activate it and run "
-                         'pip install "git+https://github.com/CU-IBIF/Napari_Cellpose"')
+                         'conda install -y git, then pip install "git+https://github.com/CU-IBIF/Napari_Cellpose"')
     if not info.get("cellpose"):
         raise ValueError("Cellpose is not installed in that environment (e.g. pip install \"cellpose>=3,<4\")")
     return info

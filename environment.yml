@@ -4,5 +4,6 @@ channels:
 dependencies:
   - python=3.11
   - pip
+  - git  # pip installs IBIF napari from GitHub, which needs git
   - pip:
       - "ibif-napari @ git+https://github.com/CU-IBIF/Napari_Cellpose"

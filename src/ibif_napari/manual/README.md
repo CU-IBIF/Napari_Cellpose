@@ -126,11 +126,14 @@ position, shown in Configuration, and some can process all of them.
 
 ## 3. Installing and starting
 
-Use a fresh conda environment (Python 3.10–3.12).
+Use a fresh conda environment (Python 3.10–3.12). IBIF napari is installed from GitHub, which
+needs **git**: `conda install -y git` puts it in the environment (Windows and many Macs do not
+have it otherwise, and `pip` then fails with *Cannot find command 'git'*).
 
 ```bash
 conda create -n ibif-napari python=3.11 -y
 conda activate ibif-napari
+conda install -y git
 pip install "git+https://github.com/CU-IBIF/Napari_Cellpose"
 ibif-napari --download-models     # fetch the models once (Cellpose about 1.2 GB, Cellpose 3's 100 MB)
 ```
@@ -522,6 +525,7 @@ itself would quietly use its default model instead). To use Cellpose 3 models:
   ```bash
   conda create -n ibif-napari-cp3 python=3.11 -y
   conda activate ibif-napari-cp3
+  conda install -y git
   ```
 
   With an NVIDIA GPU, first install the CUDA build of PyTorch in it, as for your usual
@@ -2129,6 +2133,7 @@ datasets to check by eye. The whole procedure, with a sign-off form, is in
 
 | Problem | What to do |
 |---|---|
+| `pip install "git+https://…"` fails with *Cannot find command 'git'* (or *git is not recognized*) | git is not installed. In the environment, run `conda install -y git`, then the `pip install` again ([section 3](#3-installing-and-starting)). |
 | `resolution-too-deep` during `pip install` | Update to the latest version, which constrains its dependencies. Use a fresh environment. |
 | Cellpose does not use the GPU | Check `python -c "import torch; print(torch.cuda.is_available())"`. If it prints `False`, install the CUDA build of PyTorch from [pytorch.org](https://pytorch.org/get-started/locally/), then make sure **Use GPU** is ticked. |
 | The first run is slow or seems stuck | The first run downloads the model weights (about 1.2 GB) into `~/.cellpose/models`. The panel shows the progress. If your network blocks huggingface.co, run `ibif-napari --download-models` elsewhere and copy the folder. |
