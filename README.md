@@ -153,18 +153,21 @@ is wrong.
 
 ## Install
 
-Use a fresh environment (Python 3.10–3.12 recommended):
+Use a fresh environment (Python 3.10–3.12 recommended). The install comes from GitHub, so it
+needs git; `conda install -y git` provides it (without it, `pip` fails with *Cannot find
+command 'git'*, as on most Windows computers):
 
 ```bash
 conda create -n ibif-napari python=3.11 -y
 conda activate ibif-napari
+conda install -y git
 # NVIDIA GPU (optional, much faster for 3D): install the CUDA build of PyTorch first,
 # see https://pytorch.org/get-started/locally/ ; Apple Silicon uses its GPU automatically.
 pip install "git+https://github.com/CU-IBIF/Napari_Cellpose"
 ibif-napari --download-models     # fetch the Cellpose weights once
 ```
 
-Alternatively, `conda env create -f environment.yml` does the first and third steps.
+Alternatively, `conda env create -f environment.yml` creates the environment with git and IBIF napari in one step.
 
 ## Update
 

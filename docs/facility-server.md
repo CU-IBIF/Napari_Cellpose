@@ -17,6 +17,7 @@ back as a layer. Jobs from all users share one queue and run one at a time.
 ```bash
 conda create -n ibif-napari python=3.11 -y
 conda activate ibif-napari
+conda install -y git                   # pip needs git to install from GitHub
 # CUDA build of PyTorch: pick the command for your system at https://pytorch.org/get-started/locally/
 pip install "git+https://github.com/CU-IBIF/Napari_Cellpose"
 python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
