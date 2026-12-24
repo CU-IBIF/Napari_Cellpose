@@ -922,6 +922,8 @@ or [single_channel_nuclei.zip](https://github.com/instanseg/instanseg/releases/d
 on another computer, unzip it, and choose its `instanseg.pt` with **Browse…**. The models are
 under the Apache 2.0 licence.
 
+![The InstanSeg tab: two channels ticked, cells and nuclei in one run, with the nuclei found in the nuclear channel alone](images/23_instanseg.png)
+
 - **Channels**: tick every channel that shows the cells (nuclei, cytoplasm, membranes, markers).
   They must have the same size. The first one ticked gives the pixel size and names the result.
 - **Model**: **fluorescence_nuclei_and_cells** finds both, from one or more channels;
@@ -945,6 +947,12 @@ under the Apache 2.0 licence.
 nuclei. Whole cells are split between planes more often: for cells in 3D, find the nuclei here, then
 use **Secondary objects → Whole cells from these seeds** ([section 8](#8-secondary-objects-cells-cytoplasm-rings-rims-and-inclusions)),
 which works in 3D.
+
+**In protocols and batches.** InstanSeg is a protocol step like the others: copy it from the record or
+add it in the editor, with its channels, nuclear channel and settings. It runs on this computer; a
+facility server does not run it, and a cluster needs it installed there first
+([section 12.5](#125-batches-on-a-gpu-server-a-cluster-or-a-workstation)). Its labels can be the
+seeds of any Secondary objects step, but InstanSeg is not one of the methods inside that section.
 
 **Noise.** On very noisy images (signal-to-noise ratio about 2) single_channel_nuclei found nothing in our
 tests; fluorescence_nuclei_and_cells with **Find: Nuclei**, or Threshold + watershed, did. The V&V suite checks
@@ -1795,7 +1803,7 @@ gates produced your numbers.
 **Every result records how it was made.** Since version 0.43, each labels layer made by
 Segmentation or Secondary objects, and each Measurements table, keeps the step that made it
 and **all** its settings (including the defaults you did not change), the layers it was made
-from, the IBIF napari version and, for Cellpose and StarDist, where they ran. It is in the
+from, the IBIF napari version and, for Cellpose, StarDist and InstanSeg, where they ran. It is in the
 layer's metadata under `ibif_step`, and is saved with the workspace (for tables, in
 `workspace.json`). Use it to fill in your methods section, or to check later how a layer
 was made. Layers made with earlier versions have no such record.
@@ -1822,7 +1830,7 @@ Nothing is ever rewritten or deleted: trial runs you removed stay in the record,
 the removal that follows them. Each layer carries an id (`ibif_output` in its metadata) that
 does not change when you rename it, so the record always knows which layer was which. When
 the session starts, the record notes the versions of Python, IBIF napari, napari, Cellpose,
-StarDist and the other packages that can change the results.
+StarDist, InstanSeg and the other packages that can change the results.
 
 The **Protocol** section (the clipboard button) has two tabs: **Record** and **Protocol**
 (the editor, §12.3). The Record tab shows the record as a table: number, time,
@@ -1886,8 +1894,8 @@ ibif-napari-run my.ibif-protocol.json data/*.nd2 --out results
 Give files, or folders (with `--pattern '*.czi'` to choose files in them). Every dataset is
 checked first (`--check` only checks, and says how each channel was matched). Datasets that
 fail the check are skipped and listed, unless `--stop-on-fail` is given. Then the datasets run
-one after the other, each step over every time point and position, on this computer (Cellpose
-and StarDist on its GPU if it has one). Each dataset gets its own folder:
+one after the other, each step over every time point and position, on this computer (Cellpose,
+StarDist and InstanSeg on its GPU if it has one). Each dataset gets its own folder:
 
 | File | What it holds |
 |---|---|
@@ -1935,7 +1943,7 @@ finds them), **Open…** a protocol file, or **New** for an empty one.
   step's list of settings, as in Processing; *automatic* tick boxes for settings that can be
   left to the step), **Keep** (write its result out), and for segmentation steps the
   **Region** rule and *Drop objects mostly outside a painted region*. Steps that can use a
-  GPU (Cellpose, StarDist, some Processing steps) have **Send to the GPU (a server, or the
+  GPU (Cellpose, StarDist, InstanSeg, some Processing steps) have **Send to the GPU (a server, or the
   cluster's GPU)**, ticked for Cellpose when it is added; they are marked *[GPU]* in the
   list (§12.5).
 
@@ -2007,7 +2015,8 @@ one are segmented whole.
 
 - **This computer, GPU steps on the server …**, for each facility server you have added
   (**Servers…** in Segmentation; see §13). The steps marked *Send to the GPU* run on the
-  server, everything else here; only each step's input is sent. The report and the record
+  server, everything else here; only each step's input is sent. A server runs Cellpose and
+  Processing: StarDist and InstanSeg steps run on this computer even when marked. The report and the record
   say where each step ran. From a terminal: `ibif-napari-run my.ibif-protocol.json data
   --server "<saved server>"`.
 - **<cluster> (Slurm cluster): a batch job**, for each cluster you have added (**Clusters…**,
@@ -2039,7 +2048,9 @@ to the *Fetch results to* folder (by default `~/ibif-napari-results/<protocol> <
 
 The results are the same wherever the batch ran: the V&V checks VV-PROT-02 compare the same
 protocol run here, from a terminal, with a server and on a (simulated) Slurm cluster (§15).
-**Install / update on cluster** installs what a batch needs there, without napari. More in
+**Install / update on cluster** installs what a batch needs there, without napari. It does not
+install StarDist or InstanSeg: for a protocol with one of those steps, add it there first
+([docs/cluster.md](https://github.com/CU-IBIF/Napari_Cellpose/blob/main/docs/cluster.md#protocol-batches-many-datasets-on-a-cluster-or-workstation)). More in
 [docs/cluster.md](https://github.com/CU-IBIF/Napari_Cellpose/blob/main/docs/cluster.md#protocol-batches-many-datasets-on-a-cluster-or-workstation).
 
 ### 12.6 Cytometry in a protocol: gates, classifiers and the pooled table

@@ -46,6 +46,11 @@ Useful options for `run` and `all`:
 | `--limits limits.json` | Override acceptance limits, e.g. `{"seg3d_f1": 0.9}`. The names are in `LIMITS` in `requirements.py`. |
 | `--strict` | Exit with status 1 unless every requirement passed. A requirement that was NOT RUN counts as a failure. |
 
+The checks of the optional tabs need their installs, or they are **NOT RUN**: StarDist
+(`pip install -e ".[vv,stardist]"`; VV-SEG-10, VV-SEC-08) and InstanSeg
+(`pip install -e ".[vv,instanseg]"`, which keeps PyTorch below 2.16; VV-SEG-14). When Cellpose is
+there too, VV-SEG-14 also lists both methods' scores on the same scenes, for information.
+
 On Windows, VV-PROT-02 runs its stand-in Slurm through bash: install Git for Windows (or
 MSYS2) and have its `bash` on PATH. WSL's bash is not used.
 

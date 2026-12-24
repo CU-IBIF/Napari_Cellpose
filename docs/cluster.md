@@ -144,6 +144,18 @@ in the model library) with the fingerprint the protocol records.
 **Install / update on cluster** also installs what the runner needs there, vtea-core for
 Cytometry steps included (it does not install napari). Batch folders are `pbatch-<id>` in the work folder.
 
+It does not install the optional methods. For a protocol with an InstanSeg step, log in to the
+cluster and install it in the same environment (here the default one, in your work folder), then
+fetch its models, as compute nodes often have no internet:
+
+```bash
+source <work folder>/venv/bin/activate
+pip install instanseg-torch "torch<2.16"    # its models cannot be read by PyTorch 2.16 or later
+ibif-napari --download-models
+```
+
+For StarDist steps, install `stardist "tensorflow[and-cuda]"` there in the same way.
+
 From a terminal, `ibif-napari-run my.ibif-protocol.json data --server <saved server or URL>`
 sends the marked steps to a server (with a URL, put the token in
 `IBIF_NAPARI_SERVER_TOKEN`), and `--check --json` prints the check as JSON.
