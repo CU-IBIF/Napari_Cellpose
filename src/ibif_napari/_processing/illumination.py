@@ -291,6 +291,6 @@ STEP = register(StepSpec(
               "all positions together (the same optics), or each position separately",
               options=(EVERY, EACH)),
         Param("field", "Field", "mapping", {}, "The field to use: estimated from these images, or one "
-              "found before (see Illumination results below)"),
+              "found before (see Illumination results below)", unset="Estimated from these images"),
     ),
 ))
