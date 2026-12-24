@@ -174,6 +174,22 @@ class RemoteProcess:
         stack, steps = remote.merge(stack, done)
         return stack, first + steps
 
+    def train(self, recipe, volumes=None):
+        """Train a deconvolution network on the server (`_processing/rln_training.py`);
+        returns (weights, card)."""
+        from ._processing import rln_training
+
+        yield f"Connecting to {self.name}…"
+        if "rln" not in (self.status().get("training") or []):
+            raise RemoteError(f"{self.name} cannot train models: update it, or train on this computer")
+        body = rln_training.encode_request(recipe, volumes)
+        job_id = yield from self._run(body, "application/octet-stream", None, keep=True)
+        try:
+            data = self._request("GET", f"/jobs/{job_id}/result", timeout=max(self.timeout, 300))
+        finally:
+            self._job = None
+        return rln_training.decode_result(data)
+
     def _run(self, body, content_type, done_message, keep=False):
         self._cancelled = False
         reply = self._request("POST", "/jobs", body, content_type, timeout=max(self.timeout, 300))

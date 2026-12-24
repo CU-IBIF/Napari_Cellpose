@@ -53,6 +53,7 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-DEC-05 | Processing | A PSF measured from beads is the microscope's | Processing section: Deconvolution: Measured PSF (Use these beads) | validation |
 | VV-DL-01 | Processing | The bundled networks restore structures they never saw | Processing section: Deep-learning deconvolution (RLN) | validation |
 | VV-DL-02 | Processing | The networks do not invent objects | Processing section: Deep-learning deconvolution (RLN) | validation |
+| VV-DL-03 | Processing | Training a deconvolution model is reproducible | Processing section: Deep-learning deconvolution (RLN): Train a model for your microscope | verification |
 | VV-DL-04 | Processing | A model used outside its training is reported | Processing section: Deep-learning deconvolution (RLN): Match the model's voxel size; the step's summary and records | verification |
 | VV-DL-07 | Processing | Noise2Void removes noise and invents nothing | Processing section: Denoising (Noise2Void): Network: train on these images, 2D | validation |
 | VV-SEC-08 | Secondary objects | Spots found by StarDist | Secondary objects section: Structures inside each object, Method: StarDist | validation |
@@ -785,6 +786,22 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - empty-tile peak over object peak, model over Richardson–Lucy <= 1.0
 
 *needs: torch, rln_models*
+
+## VV-DL-03: Training a deconvolution model is reproducible
+
+**Requirement.** Training from the same recipe and seed on a CPU, with the same number of threads, shall give the same weights, a different seed shall not, and training shall lower the loss.
+
+**Feature.** Processing section: Deep-learning deconvolution (RLN): Train a model for your microscope
+
+**Method.** Test: a 40×/1.15 water recipe trained for 60 steps, twice with one seed and once with another, on the CPU; the loss of the last steps vs the first.
+
+**Acceptance criteria.**
+
+- same seed: largest difference between the weights == 0
+- another seed: weights differ
+- last loss < first loss
+
+*needs: torch*
 
 ## VV-DL-04: A model used outside its training is reported
 

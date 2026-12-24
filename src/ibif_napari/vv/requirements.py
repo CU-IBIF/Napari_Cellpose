@@ -678,6 +678,16 @@ REQUIREMENTS = [
          "empty-tile peak over object peak, model over Richardson–Lucy <= {dl_noise_peaks}"],
         needs=["torch", "rln_models"]),
     Requirement(
+        "VV-DL-03", "Processing", "Training a deconvolution model is reproducible",
+        "Training from the same recipe and seed on a CPU, with the same number of threads, "
+        "shall give the same weights, a different seed shall not, and training shall lower the loss.",
+        "Processing section: Deep-learning deconvolution (RLN): Train a model for your microscope",
+        "Test: a 40×/1.15 water recipe trained for 60 steps, twice with one seed and once with "
+        "another, on the CPU; the loss of the last steps vs the first.",
+        ["same seed: largest difference between the weights == 0", "another seed: weights differ",
+         "last loss < first loss"],
+        kind="verification", needs=["torch"]),
+    Requirement(
         "VV-DL-04", "Processing", "A model used outside its training is reported",
         "The deep-learning deconvolution step shall warn when the image's voxel size or emission "
         "wavelength is far from the model's, and resampling to the model's voxel size shall keep "

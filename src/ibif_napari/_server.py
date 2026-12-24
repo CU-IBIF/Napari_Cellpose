@@ -288,6 +288,8 @@ class CellposeServer:
     def _run(self, job):
         if job.op == "process":
             return self._run_pipeline(job)
+        if job.op == "train_rln":
+            return self._run_training(job)
         job.state = "loading"
         self._drive(job, self._prepare(job.model))
         self._drive(job, self.process.load(job.model, self.gpu))
@@ -321,6 +323,14 @@ class CellposeServer:
         channels, steps = self._drive(job, self.process.call("process", *payload(stack, pipeline)))
         job.result = encode_result(channels, steps)
         job.finish("done", f"Done in {time.monotonic() - start:.1f} s on {self.device_name()}")
+        log.info("%s job %s done (%s)", job.user, job.id[:8], job.message)
+
+    def _run_training(self, job):
+        job.state = "running"
+        job.message = f"Training {job.payload[0]['name']} on {self.device_name()}"
+        start = time.monotonic()
+        job.result = self._drive(job, self.process.call("train_rln", *job.payload))
+        job.finish("done", f"Trained in {time.monotonic() - start:.0f} s on {self.device_name()}")
         log.info("%s job %s done (%s)", job.user, job.id[:8], job.message)
 
     def _warm_up(self):
@@ -387,6 +397,7 @@ class CellposeServer:
             "busy": self.current is not None,
             "max_mb": self.max_bytes / 2**20,
             "processing": self._processing_info(),
+            "training": ["rln"],
         }
 
     @staticmethod
@@ -542,9 +553,14 @@ class Handler(BaseHTTPRequestHandler):
             job = Job(user, "load", self.app.resolve_model(req.get("model")))
         else:
             arrays = _read_npz(body)
-            from ._processing import remote
+            from ._processing import remote, rln_training
 
-            if remote.is_request(arrays):
+            if rln_training.is_request(arrays):
+                try:
+                    job = Job(user, "train_rln", None, payload=rln_training.check_request(arrays))
+                except ValueError as e:
+                    raise RequestError(HTTPStatus.BAD_REQUEST, str(e)) from None
+            elif remote.is_request(arrays):
                 try:
                     stack, pipeline = remote.check_request(arrays, self.app.max_bytes)
                 except ValueError as e:
