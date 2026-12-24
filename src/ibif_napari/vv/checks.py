@@ -168,7 +168,7 @@ def run_checks(ctx, only=None):
         res.seconds = time.perf_counter() - t0
         res.finish()
         ctx.log(f"  -> {res.status} ({res.seconds:.0f} s)")
-        if res.status in (FAIL, ERROR):  # why, also where only the log can be read
+        if res.status in (FAIL, ERROR) or only:  # why, also where only the log can be read
             for line in explain(res):
                 ctx.log(f"     {line}")
         results.append(res)
@@ -176,7 +176,7 @@ def run_checks(ctx, only=None):
 
 
 def explain(res):
-    """The lines that say why a check failed: criteria not met, evidence, notes and tables."""
+    """The lines that explain a result: criteria not met, evidence, notes and tables."""
     lines = [f"{c['name']}: {c['shown']}, wanted {c['want']}" for c in res.criteria if not c["passed"]]
     lines += res.evidence
     for text in res.notes:
@@ -2557,13 +2557,35 @@ def _cp3_restoration_effect(ctx, res):
 
 
 @check("VV-CP3-05")
-def _cp3_speed(ctx, res):
+def _cp3_speed(ctx, res, rounds=11):
+    """Both sides in new processes, in turn, so that a computer that gets busier or quieter
+    during the check (shared CI runners do) affects both, and neither runs inside the long V&V
+    process, with all it has loaded. The fastest run differs by about 10%
+    from process to process, so the medians over the rounds are compared."""
+    import sys
+
+    from . import cellpose3_reference as ref
+
     cases = [dict(id=f"run_{i}", kind="segment", model="nuclei", image="image", diameter=16.0) for i in range(7)]
-    _, _, ours, want = _cp3_both(ctx, res, cases, {"image": ctx.scene("nuclei_2d").acquired["nuclei"]})
-    a, b = min(ours.values()), min(want.values())
+    inputs = {"image": ctx.scene("nuclei_2d").acquired["nuclei"]}
+    folder = ctx.out / "cellpose3" / res.req.id
+    rows = []
+    for k in range(rounds):
+        row = {"round": k + 1}
+        for side in ("built in", "real") if k % 2 == 0 else ("real", "built in"):
+            python = sys.executable if side == "built in" else None
+            _, seconds, engine = ref.run_reference(cases, inputs, folder, python=python)
+            if ("built into" in engine) != (side == "built in"):
+                raise RuntimeError(f"wrong engine timed as {side}: {engine}")
+            row[f"{side} (s)"] = min(seconds.values())
+        rows.append(row)
+    table = pd.DataFrame(rows)
+    a, b = table["built in (s)"].median(), table["real (s)"].median()
     res.check("time / real Cellpose 3's", a / b, "<=", ctx.limits["cp3_time"])
+    res.tables["fastest of 7 runs"] = table
     res.metrics = {"built in (s)": a, "real (s)": b}
-    res.evidence.append(f"Fastest of 7 runs on the CPU: {a:.2f} s, real Cellpose 3 {b:.2f} s.")
+    res.evidence.append(f"Fastest of 7 runs on the CPU, median of {rounds} rounds in turn: {a:.2f} s, "
+                        f"real Cellpose 3 {b:.2f} s.")
 
 
 @check("VV-SEC-01")

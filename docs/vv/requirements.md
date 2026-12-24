@@ -397,7 +397,7 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 
 **Feature.** Segmentation section, Cellpose tab: Model (nuclei)
 
-**Method.** Test on nuclei_2d on the CPU: the fastest of 7 runs here and in an environment with Cellpose 3.1.1.3.
+**Method.** Test on nuclei_2d on the CPU: the fastest of 7 runs here and in an environment with Cellpose 3.1.1.3, the median of 11 rounds, the two taking turns in new processes.
 
 **Acceptance criteria.**
 
