@@ -49,7 +49,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      # torchvision comes from the same index: a PyPI torchvision does not match the CPU torch
+      # ("operator torchvision::nms does not exist"), and Cellpose 4 imports it.
+      - run: pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
       - run: pip install "cellpose>=4,<5" numba pytest && pip install -e . --no-deps
-      - run: python -c "import cellpose, torch, numpy; from importlib.metadata import version; print('cellpose', version('cellpose'), 'torch', torch.__version__, 'numpy', numpy.__version__)"
-      - run: pytest -q tests/test_cellpose3_port.py
+      - run: python -c "import cellpose, torch, numpy; from importlib.metadata import version; print('cellpose', version('cellpose'), 'torch', torch.__version__, 'numpy', numpy.__version__); import cellpose.models"
+      - run: pytest -q tests/test_cellpose3_port.py tests/test_cellpose3_routing.py

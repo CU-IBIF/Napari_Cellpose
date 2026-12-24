@@ -152,8 +152,9 @@ class ServersDialog(QDialog):
         except RemoteError as e:
             self.result.setText(f"Not connected: {e}")
             return False
+        builtin = f" (and {info['cellpose3_builtin']} built in)" if info.get("cellpose3_builtin") else ""
         self.result.setText(
-            f"Connected as {info.get('user')}. {info.get('device')}, Cellpose {info.get('cellpose')}, "
+            f"Connected as {info.get('user')}. {info.get('device')}, Cellpose {info.get('cellpose')}{builtin}, "
             f"server {info.get('version')}. {info.get('queued', 0)} job(s) waiting."
         )
         return True

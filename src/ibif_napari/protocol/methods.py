@@ -10,6 +10,8 @@ from __future__ import annotations
 REFERENCES = {
     "cellpose": "Stringer C, Wang T, Michaelos M, Pachitariu M. Cellpose: a generalist algorithm for cellular "
                 "segmentation. Nat Methods 18:100-106 (2021).",
+    "cellpose3": "Stringer C, Pachitariu M. Cellpose3: one-click image restoration for improved cellular "
+                 "segmentation. Nat Methods 22:592-599 (2025).",
     "cellpose4": "Pachitariu M, Rariden M, Stringer C. Cellpose-SAM: superhuman generalization for cellular "
                  "segmentation. bioRxiv (2025).",
     "stardist": "Schmidt U, Weigert M, Broaddus C, Myers G. Cell detection with star-convex polygons. "
@@ -91,6 +93,8 @@ def _sentence(entry, refs, ctx=None):
         refs.add("cellpose")
         if str(s.get("model", "")).startswith("cpsam"):
             refs.add("cellpose4")
+        if s.get("model") == "cyto3":
+            refs.add("cellpose3")
         mode = "in 3D" if s.get("do_3D") else ("in 2D per plane, stitched (threshold "
                                                f"{_fmt(s.get('stitch_threshold'))})" if s.get("stitch_threshold")
                                                else "in 2D")
