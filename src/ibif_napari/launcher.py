@@ -26,9 +26,9 @@ def main(argv=None):
     parser.add_argument(
         "--download-models",
         action="store_true",
-        help="download the Cellpose model weights, Cellpose 3's models (cyto3, nuclei, cyto2, cyto) for "
-             "an environment with Cellpose 3, and the models of StarDist (its default) and InstanSeg "
-             "when those are installed, then exit (run after installing and after upgrading)",
+        help="download the Cellpose model weights, Cellpose 3's models (cyto3, nuclei, cyto2, cyto), "
+             "which run next to Cellpose 4, and the models of StarDist (its default) and InstanSeg when those "
+             "are installed, then exit (run after installing and after upgrading)",
     )
     parser.add_argument(
         "--no-cellpose3",
@@ -97,8 +97,7 @@ def download_models(model=None, cellpose3=True, restoration=False):
     if cellpose3:
         missing = _cellpose.cellpose3_missing()
         if missing:
-            print(f"Cellpose 3's models ({', '.join(missing)}), for an environment with Cellpose 3 "
-                  f"(user guide, 7.1):", flush=True)
+            print(f"Cellpose 3's models ({', '.join(missing)}; user guide, 7.1):", flush=True)
             try:
                 last = None
                 for message in _cellpose.download_cellpose3(missing):

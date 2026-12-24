@@ -167,9 +167,24 @@ def run_checks(ctx, only=None):
             res.notes.append(traceback.format_exc())
         res.seconds = time.perf_counter() - t0
         res.finish()
-        ctx.log(f"  -> {res.status}")
+        ctx.log(f"  -> {res.status} ({res.seconds:.0f} s)")
+        if res.status in (FAIL, ERROR):  # why, also where only the log can be read
+            for line in explain(res):
+                ctx.log(f"     {line}")
         results.append(res)
     return results
+
+
+def explain(res):
+    """The lines that say why a check failed: criteria not met, evidence, notes and tables."""
+    lines = [f"{c['name']}: {c['shown']}, wanted {c['want']}" for c in res.criteria if not c["passed"]]
+    lines += res.evidence
+    for text in res.notes:
+        lines += str(text).splitlines()
+    for name, table in res.tables.items():
+        if hasattr(table, "to_string") and len(table) <= 200:
+            lines += [f"{name}:"] + table.to_string(index=False).splitlines()
+    return lines
 
 
 def _missing(ctx, req):
@@ -184,6 +199,23 @@ def _missing(ctx, req):
             ok, why = CellposeBackend().available()
             if not ok:
                 return f"Cellpose not available: {why}"
+        if need == "cellpose3_copy":
+            from .. import _cellpose
+
+            if not _cellpose.cellpose3_copy_available():
+                return "the built-in Cellpose 3 needs Cellpose 4, PyTorch and numba"
+            try:
+                for name in ("cyto3", "nuclei"):  # downloads the weights if needed
+                    for _ in _cellpose.ensure_weights(name):
+                        pass
+            except Exception as e:  # e.g. no internet access to download them
+                return f"Cellpose 3's models could not be downloaded ({e})"
+        if need == "cellpose3_reference":
+            from . import cellpose3_reference
+
+            ok, why = cellpose3_reference.available()
+            if not ok:
+                return why
         if need == "stardist":
             from .. import _stardist
 
@@ -1986,6 +2018,55 @@ def _dl_models():
     return [(name, have[name], bundled.generator(spec)) for name, spec in bundled.SPECS.items() if name in have]
 
 
+def _scattered_beads(h, seed, pitch=(1, 56, 56), n=4):
+    """`n` x `n` beads at random sub-voxel places, blurred with `h`, with noise."""
+    from scipy import ndimage as ndi
+
+    rng = np.random.default_rng(seed)
+    half = [s // 2 for s in h.shape]
+    out = np.zeros((h.shape[0] + 8, n * pitch[1], n * pitch[2]))
+    cz, unit = out.shape[0] // 2, h.astype(np.float64) / h.max()
+    for i in range(n):
+        for j in range(n):
+            y, x = i * pitch[1] + pitch[1] // 2, j * pitch[2] + pitch[2] // 2
+            out[cz - half[0]:cz + half[0] + 1, y - half[1]:y + half[1] + 1, x - half[2]:x + half[2] + 1] += \
+                ndi.shift(unit, rng.uniform(-0.5, 0.5, 3), order=3) * rng.uniform(800, 1200)
+    return (rng.poisson(np.clip(out, 0, None) + 20) + 100).astype(np.float32)
+
+
+@check("VV-DEC-05")
+def _dec_measured(ctx, res):
+    from .. import _restoration as R
+
+    P = R.psf
+    optics = dict(na=1.4, immersion=1.515, sample=1.38, emission=520, modality="widefield")
+    fine, coarse = (0.2, 0.08, 0.08), (0.3, 0.11, 0.11)
+    truth = P.compute(fine, P.Optics(depth=10.0, **optics), shape=(31, 45, 45))
+    psf, info = R.beads.average_beads(_scattered_beads(truth, 0), fine)
+    shape = tuple(min(a, b) for a, b in zip(psf.shape, truth.shape))
+    # Both as the step uses them (`measured` puts the centre of the light in the centre).
+    a, b = P.measured(psf, fine, shape=shape).ravel(), P.measured(truth, fine, shape=shape).ravel()
+    ncc = float(np.corrcoef(a, b)[0, 1])
+    want = P.fwhm(P.measured(truth, fine), fine)
+    width = max(abs(g / w - 1) for g, w in zip(info["fwhm"], want))
+    other = P.compute(coarse, P.Optics(depth=10.0, **optics), shape=(21, 33, 33))
+    image = _scattered_beads(other, 1, pitch=(1, 44, 44))
+    be, got = R.backend(gpu=False), {}
+    for name, h in (("true", other), ("measured", P.measured(psf, fine, target_spacing=coarse)),
+                    ("computed", P.compute(coarse, P.Optics(depth=0.0, **optics), shape=(21, 33, 33)))):
+        out = R.deconvolve(image, h, "richardson-lucy", 20, background=120, spacing=coarse, be=be)
+        got[name] = R.beads.average_beads(out, coarse)[1]["fwhm"]
+    after = max(abs(g / w - 1) for g, w in zip(got["measured"], got["true"]))
+    res.check("correlation with the true PSF", ncc, ">=", ctx.limits["dec_beads_ncc"])
+    res.check("FWHM vs the true PSF's", width, "<=", ctx.limits["dec_beads_width"])
+    res.check("FWHM after deconvolution vs with the true PSF", after, "<=", ctx.limits["dec_beads_width"])
+    res.metrics = {"correlation": ncc, "FWHM error": width, "after deconvolution": after}
+    res.evidence.append(
+        f"{info['beads used']} beads averaged: correlation {ncc:.4f} with the true PSF, FWHM within {width:.1%}. "
+        "Axial and lateral FWHM of beads after deconvolution (µm): " + "; ".join(
+            f"{k} PSF {v[0]:.2f} and {(v[1] + v[2]) / 2:.3f}" for k, v in got.items()) + ".")
+
+
 @check("VV-DL-01")
 def _dl_generalise(ctx, res):
     from .._restoration import bundled, synthetic
@@ -2235,6 +2316,160 @@ def _dl_mismatch(ctx, res):
         f"{lost:.3f} when resampled and {t.loc['voxels 25 % larger, not resampled', 'SSIM lost']:.3f} when not; an "
         f"emission 80 nm longer lost {t.loc['emission 80 nm longer', 'SSIM lost']:.3f}. The step's summary: "
         f"“{summary}”")
+
+
+# ---- Cellpose 3 built in -------------------------------------------------------------------------
+
+
+def _cp3_both(ctx, res, cases, inputs):
+    """The cases on the built-in Cellpose 3 (here) and on real Cellpose 3.1.1.3 (its own
+    environment): (ours, reference, our seconds, reference seconds)."""
+    from . import cellpose3_reference as ref
+
+    ours, seconds, engine = ref.run_cases(cases, inputs)
+    want, want_seconds, want_engine = ref.run_reference(cases, inputs, ctx.out / "cellpose3" / res.req.id)
+    if "built into" not in engine or want_engine != f"Cellpose {ref.VERSION}":
+        raise RuntimeError(f"wrong engines compared: {engine} and {want_engine}")
+    res.evidence.append(f"Compared {engine} with {want_engine} in its own environment.")
+    return ours, want, seconds, want_seconds
+
+
+@check("VV-CP3-01")
+def _cp3_segmentation(ctx, res):
+    n2, n3, c2 = ctx.scene("nuclei_2d"), ctx.scene("nuclei_3d"), ctx.scene("cells_2d")
+    spacing = n3.spec.spacing
+    inputs = {"nuclei_2d": n2.acquired["nuclei"], "nuclei_3d": n3.acquired["nuclei"],
+              "cells_cyto": c2.acquired["cytoplasm"], "cells_nuc": c2.acquired["nuclei"]}
+    cases = [
+        dict(id="nuclei_2d", kind="segment", model="nuclei", image="nuclei_2d"),
+        dict(id="cyto3_cells_2d", kind="segment", model="cyto3", image="cells_cyto", nuclei="cells_nuc"),
+        dict(id="cyto3_model_file_2d", kind="model_file", model="cyto3", image="nuclei_2d", diameter=16.0),
+        dict(id="nuclei_stitched", kind="segment", model="nuclei", image="nuclei_3d", do_3D=False,
+             stitch_threshold=0.3),
+        dict(id="nuclei_3d", kind="segment", model="nuclei", image="nuclei_3d", do_3D=True,
+             anisotropy=float(spacing[0]) / float(spacing[1])),
+        dict(id="cyto3_3d", kind="segment", model="cyto3", image="nuclei_3d", do_3D=True,
+             anisotropy=float(spacing[0]) / float(spacing[1])),
+    ]
+    ours, want, seconds, want_seconds = _cp3_both(ctx, res, cases, inputs)
+    rows = []
+    for case in cases:
+        name = case["id"]
+        m = metrics.match(want[name], ours[name])
+        same = sum(p[2] >= ctx.limits["cp3_iou"] for p in m["pairs"]) / max(m["n_true"], m["n_pred"], 1)
+        # No objects in either would pass without comparing anything.
+        res.check(f"{name}: objects found by real Cellpose 3", m["n_true"], ">=", 1, "{:.0f}")
+        res.check(f"{name}: share of objects the same", same, ">=", ctx.limits["cp3_share"])
+        res.check(f"{name}: |count difference|", abs(m["count_error"]), "<=", ctx.limits["cp3_count"])
+        rows.append({"case": name, "objects, real": m["n_true"], "objects, built in": m["n_pred"],
+                     "share the same": same, "pixels different": int(np.sum((want[name] > 0) != (ours[name] > 0))),
+                     "seconds, real": want_seconds[name], "seconds, built in": seconds[name]})
+    res.tables["cases"] = pd.DataFrame(rows)
+    res.metrics = {r["case"]: {k: v for k, v in r.items() if k != "case"} for r in rows}
+
+
+@check("VV-CP3-02")
+def _cp3_diameter(ctx, res):
+    cases = [dict(id=m, kind="diameter", model=m, image="image") for m in ("cyto3", "nuclei")]
+    ours, want, _, _ = _cp3_both(ctx, res, cases, {"image": ctx.scene("nuclei_2d").acquired["nuclei"]})
+    for case in cases:
+        a, b = float(ours[case["id"]][0]), float(want[case["id"]][0])
+        res.check(f"{case['id']}: relative difference", abs(a - b) / max(abs(b), 1e-12), "<=",
+                  ctx.limits["cp3_diameter"])
+        res.metrics[case["id"]] = {"built in (px)": a, "real (px)": b}
+        res.evidence.append(f"{case['id']}: {a:.3f} px, real Cellpose 3 {b:.3f} px.")
+
+
+@check("VV-CP3-03")
+def _cp3_restoration(ctx, res):
+    from .. import _cellpose
+
+    cases = [dict(id=name, kind="restore", model=name, image="image", diameter=16.0)
+             for kind in ("cyto3", "nuclei") for name in
+             (_cellpose.restoration_model(task, kind) for task in _cellpose.RESTORATION_TASKS)]
+    ours, want, _, _ = _cp3_both(ctx, res, cases, {"image": ctx.scene("snr_4").acquired["nuclei"]})
+    for case in cases:
+        a, b = ours[case["id"]], want[case["id"]]
+        largest = float(np.abs(a - b).max()) if a.shape == b.shape else np.inf
+        res.check(f"{case['id']}: largest difference", largest, "<=", ctx.limits["cp3_restore"])
+        res.metrics[case["id"]] = {"largest difference": largest, "range": float(np.ptp(b))}
+
+
+def _cp3_restoration_repeats(seeds=range(101, 107)):
+    """The nuclei model (automatic diameter) on 6 scenes per noise level, 120 nuclei, raw and
+    restored: objects found, missed and false, summed over the scenes. One scene has 20 nuclei,
+    so a single one lost would already cost it 0.025 to 0.05 of F1."""
+    from dataclasses import replace
+
+    from .. import _cellpose, _processing
+
+    base = next(s for s in synth.standard_scenes() if s.name == "snr_4")
+    ways = {"raw": None, "denoise (nuclei)": ("denoise", "nuclei"), "denoise (cyto3)": ("denoise", "cells (cyto3)"),
+            "one-click (nuclei)": ("one-click (denoise, deblur, upsample)", "nuclei")}
+    rows = []
+    for snr in (2.0, 4.0, 8.0):
+        scenes = [synth.generate(replace(base, name=f"snr_{snr:g}_{seed}", snr=snr, seed=seed)) for seed in seeds]
+        for way, step in ways.items():
+            images = []
+            for sc in scenes:
+                image = sc.acquired["nuclei"]
+                if step:
+                    pipe = _processing.Pipeline()
+                    pipe.add("cp3_restoration", {"task": step[0], "trained_on": step[1], "diameter": 16.0, "gpu": False})
+                    stack = _processing.Stack({"n": image}, "YX", dict(zip("YX", sc.spec.spacing)))
+                    image = pipe.run(stack).stack.channels["n"]
+                images.append(image)
+            found = [metrics.match(sc.nuclei, _cellpose.segment(im, model="nuclei", gpu=False), thresholds=(0.5,))
+                     for sc, im in zip(scenes, images)]
+            tp, fp, fn = (sum(f[k][0] for f in found) for k in ("tp", "fp", "fn"))
+            rows.append({"SNR": snr, "image": way, "nuclei": tp + fn, "found": tp, "missed": fn, "false": fp,
+                         "F1": 2 * tp / max(2 * tp + fp + fn, 1),
+                         "mean IoU": float(np.mean([f["mean_iou"] for f in found]))})
+    return pd.DataFrame(rows)
+
+
+@check("VV-CP3-04")
+def _cp3_restoration_effect(ctx, res):
+    from .. import _cellpose, _processing
+
+    rows = []
+    for name in ("snr_2", "snr_4"):
+        sc = ctx.scene(name)
+        raw = sc.acquired["nuclei"]
+        stack = _processing.Stack({"nuclei": raw}, "YX", {"Y": sc.spec.spacing[0], "X": sc.spec.spacing[1]})
+        pipe = _processing.Pipeline()
+        pipe.add("cp3_restoration", {"task": "denoise", "trained_on": "nuclei", "diameter": 16.0, "gpu": False})
+        restored = pipe.run(stack).stack.channels["nuclei"]
+        for model in ("nuclei", _cellpose.default_model()):
+            f1 = {}
+            for what, image in (("raw", raw), ("restored", restored)):
+                f1[what] = metrics.match(sc.nuclei, _cellpose.segment(image, model=model, gpu=False))["f1@0.5"]
+            rows.append({"scene": name, "model": model, "F1, raw": f1["raw"], "F1, restored": f1["restored"]})
+    table = _cp3_restoration_repeats()
+    by = table.set_index(["SNR", "image"])
+    for snr in table["SNR"].unique():
+        raw, restored = by.loc[(snr, "raw")], by.loc[(snr, "denoise (nuclei)")]
+        res.check(f"SNR {snr:g}, nuclei model, {raw['nuclei']:.0f} nuclei: F1 lost", raw["F1"] - restored["F1"], "<=",
+                  ctx.limits["cp3_restore_f1_drop"])
+    res.tables["nuclei model, 6 scenes per noise level"] = table
+    res.tables["one scene"] = pd.DataFrame(rows)
+    res.evidence.append("Nuclei model, F1 (mean IoU of the outlines), raw to denoised (nuclei): " + "; ".join(
+        f"SNR {snr:g} {by.loc[(snr, 'raw'), 'F1']:.3f} ({by.loc[(snr, 'raw'), 'mean IoU']:.2f}) to "
+        f"{by.loc[(snr, 'denoise (nuclei)'), 'F1']:.3f} ({by.loc[(snr, 'denoise (nuclei)'), 'mean IoU']:.2f})"
+        for snr in table["SNR"].unique()) + ".")
+    res.metrics = {f"{r['scene']} {r['model']}": {k: r[k] for k in ("F1, raw", "F1, restored")} for r in rows}
+    res.evidence.append("One scene of 20 nuclei each, F1 at IoU 0.5, raw to denoised (nuclei): " + "; ".join(
+        f"{r['scene']} {r['model']} {r['F1, raw']:.3f} to {r['F1, restored']:.3f}" for r in rows) + ".")
+
+
+@check("VV-CP3-05")
+def _cp3_speed(ctx, res):
+    cases = [dict(id=f"run_{i}", kind="segment", model="nuclei", image="image", diameter=16.0) for i in range(7)]
+    _, _, ours, want = _cp3_both(ctx, res, cases, {"image": ctx.scene("nuclei_2d").acquired["nuclei"]})
+    a, b = min(ours.values()), min(want.values())
+    res.check("time / real Cellpose 3's", a / b, "<=", ctx.limits["cp3_time"])
+    res.metrics = {"built in (s)": a, "real (s)": b}
+    res.evidence.append(f"Fastest of 7 runs on the CPU: {a:.2f} s, real Cellpose 3 {b:.2f} s.")
 
 
 @check("VV-SEC-01")

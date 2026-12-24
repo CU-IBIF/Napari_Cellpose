@@ -73,7 +73,7 @@ def test_methods_text_uses_what_was_kept_and_current_names():
     text = methods_text(rec.entries)
     assert "cellpose 3.1.0" in text and "Python 3.12.1" in text
     assert "*embryo DAPI* were read from embryo.nd2" in text
-    assert "*nuclei* were segmented in *embryo DAPI* with Cellpose (model nuclei) in 3D" in text
+    assert "*nuclei* were segmented in *embryo DAPI* with Cellpose 3 (model nuclei) in 3D" in text
     assert "a diameter of 17 px" in text and "trial" not in text  # the removed trial run is left out
     assert "StarDist" not in text  # failed
     assert "Stringer" in text  # the Cellpose reference

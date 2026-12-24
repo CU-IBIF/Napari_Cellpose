@@ -21,6 +21,7 @@ MODALITIES = {"Confocal (point scanning)": "confocal", "Spinning disk": "spinnin
               "Widefield": "widefield", "Two-photon": "two-photon"}
 METHODS = {"Richardson–Lucy": "richardson-lucy", "Wiener–Butterworth (fast)": "wiener-butterworth"}
 SPATIAL = "ZYX"
+EVERY = "*"  # a measured PSF for every channel
 
 
 def optics_of(params, emission_nm):
@@ -51,6 +52,36 @@ def _emission(stack, name, params):
     return float(nm)
 
 
+def measured_name(given, channel):
+    """The entry of the measured PSFs that belongs to `channel`: its own name, the only one
+    ending in the same word ("beads GFP" for "cells GFP"), or the one for every channel;
+    None when there is none (its PSF is then computed)."""
+    from .illumination import match_field
+
+    named = {k: v for k, v in given.items() if k != EVERY}
+    if named:
+        try:
+            return match_field(named, channel)
+        except ValueError:
+            pass
+    return EVERY if EVERY in given else None
+
+
+def _measured(entry, spacing, shape):
+    """A measured PSF on the image's voxels, no larger than the image."""
+    h, own = R.beads.unpack(entry)
+    if h.ndim < len(spacing):
+        raise ValueError("the measured PSF is a single plane; a Z stack needs a Z stack of beads")
+    if h.ndim > len(spacing):  # a plane is deconvolved with the PSF in focus
+        h, own = h[h.shape[0] // 2], own[1:]
+    out = R.psf.measured(h, own, target_spacing=spacing)
+    fits = tuple(min(n, m if m % 2 else m - 1) for n, m in zip(out.shape, shape))
+    if fits != out.shape:
+        out = R.psf._crop_or_pad(out, fits)
+        out = out / out.sum()
+    return out
+
+
 def deconvolve_stack(stack, params, progress):
     """The Processing step: returns (stack, records, summary)."""
     axes = stack.axes
@@ -69,14 +100,24 @@ def deconvolve_stack(stack, params, progress):
     series = list(np.ndindex(*[stack.shape[i] for i in loops]))
     total = len(series) * len(stack.channels)
     psfs, records, out = {}, [], {}
+    given = params["measured_psf"] or {}
+    from_beads = {name: measured_name(given, name) for name in stack.channels} if given else {}
+    if given and not any(from_beads.values()):
+        raise ValueError(f"the measured PSF is for {', '.join(given)}, none of the channels chosen; clear it to "
+                         f"compute the PSF")
     done = 0
     for name, data in stack.channels.items():
-        nm = _emission(stack, name, params)
-        o = optics_of(params, nm)
-        if o not in psfs:
-            progress(done / total, f"computing the PSF of {name}")
-            psfs[o] = R.psf.compute(spacing, o, max_shape=shape)
-        h = psfs[o]
+        o, beads = None, from_beads.get(name)
+        if beads:
+            nm = stack.emission.get(name)
+            h = _measured(given[beads], spacing, shape)
+        else:
+            nm = _emission(stack, name, params)
+            o = optics_of(params, nm)
+            if o not in psfs:
+                progress(done / total, f"computing the PSF of {name}")
+                psfs[o] = R.psf.compute(spacing, o, max_shape=shape)
+            h = psfs[o]
         data = np.asarray(data)
         # The spatial axes last, in Z Y X order, for the deconvolution.
         order = loops + sp_index
@@ -92,11 +133,17 @@ def deconvolve_stack(stack, params, progress):
             done += 1
         out[name] = np.transpose(result, np.argsort(order))
         widths = R.psf.fwhm(h, spacing)
-        row = {"channel": name, "emission (nm)": nm, "excitation (nm)": o.excitation_nm,
-               "modality": o.modality, "NA": o.na, "immersion index": o.immersion,
-               "sample index": o.sample, "depth (µm)": o.depth,
-               "pinhole (AU)": round(o.pinhole, 3) if o.modality in ("confocal", "spinning disk") else None,
-               "crosstalk": round(o.crosstalk, 4) if o.modality == "spinning disk" else None,
+        if beads:
+            optics = {"PSF": f"measured from {given[beads].get('source', 'beads')}",
+                      "beads averaged": given[beads].get("beads")}
+        else:
+            optics = {"excitation (nm)": o.excitation_nm, "modality": o.modality, "NA": o.na,
+                      "immersion index": o.immersion, "sample index": o.sample, "depth (µm)": o.depth,
+                      "pinhole (AU)": round(o.pinhole, 3) if o.modality in ("confocal", "spinning disk") else None,
+                      "crosstalk": round(o.crosstalk, 4) if o.modality == "spinning disk" else None}
+            if given:
+                optics["PSF"] = "computed"
+        row = {"channel": name, "emission (nm)": nm, **optics,
                "PSF size (voxels)": "x".join(map(str, h.shape)),
                "PSF FWHM lateral (µm)": round(float(widths[-1]), 4),
                "method": method,
@@ -109,7 +156,7 @@ def deconvolve_stack(stack, params, progress):
     first = records[0]
     summary = (f"{params['method']}, {first['iterations']} iterations on the {be.label}; "
                f"{len(records)} channel{'s' if len(records) > 1 else ''}; PSF FWHM "
-               + "; ".join(f"{r['channel']} {r['PSF FWHM lateral (µm)']:.3f} µm lateral"
+               + "; ".join(f"{r['channel']} {'(' + r['PSF'] + ') ' if 'PSF' in r else ''}{r['PSF FWHM lateral (µm)']:.3f} µm lateral"
                            + (f", {r['PSF FWHM axial (µm)']:.3f} µm axial" if "PSF FWHM axial (µm)" in r else "")
                            for r in records))
     if all(abs(stack.spacing.get(a, 0) - 1.0) < 1e-9 for a in "YX"):
@@ -124,7 +171,8 @@ STEP = register(StepSpec(
     run=deconvolve_stack,
     description=(
         "Undoes the blur of the microscope with a point spread function computed from the "
-        "objective, the microscope type, each channel's emission wavelength and the voxel size. "
+        "objective, the microscope type, each channel's emission wavelength and the voxel size, or "
+        "measured from beads. "
         "Richardson–Lucy is the standard method; Wiener–Butterworth (Guo et al. 2020) reaches the "
         "same sharpness in fewer iterations. Runs on the GPU when PyTorch finds one. Intensities "
         "are kept in total, but the result is sharper and noisier: check it before measuring."),
@@ -156,6 +204,9 @@ STEP = register(StepSpec(
               minimum=1.0, maximum=1.6, step=0.005, decimals=3),
         Param("magnification", "Magnification", "float", 60.0, "Custom objective only (spinning "
               "disk: include any relay lens)", minimum=1.0, maximum=200.0, step=1.0, decimals=1),
+        Param("measured_psf", "Measured PSF", "mapping", {}, "A PSF from an image of beads, instead of the "
+              "computed one (chosen under Measured PSF below); the optics above are then not used",
+              unset="None: computed from the settings above"),
         Param("method", "Method", "choice", "Richardson–Lucy", options=tuple(METHODS)),
         Param("iterations", "Iterations", "int", 0, "0 = automatic: 20 (Richardson–Lucy) or 2 "
               "(Wiener–Butterworth). More = sharper but noisier", minimum=0, maximum=500, step=1, decimals=0),

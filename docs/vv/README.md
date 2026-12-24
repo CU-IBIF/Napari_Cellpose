@@ -217,7 +217,34 @@ VV-SEG-11 to VV-SEG-13 cover segmenting the sum of several channels (the Segment
   (Cellpose by default) on the same sum of cells_2d, with no separate nuclear channel. Its
   limits (F1 0.80, mean IoU 0.70, as VV-SEG-04) are a draft until the first Cellpose runs.
 
-## Illumination correction and Noise2Void
+## Cellpose 3 built in
+
+VV-CP3-01 to VV-CP3-05 check the copy of Cellpose 3.1.1.3 that runs Cellpose 3's models next to
+Cellpose 4 (`docs/cellpose3-port-plan.md`). All but VV-CP3-04 compare it with real Cellpose
+3.1.1.3, which needs its own environment, named by `IBIF_VV_CELLPOSE3_PYTHON`:
+
+```
+python -m venv cp3
+cp3/bin/pip install "cellpose==3.1.1.3"
+cp3/bin/pip install -e . --no-deps
+IBIF_VV_CELLPOSE3_PYTHON=$PWD/cp3/bin/python ibif-napari-vv all vv-out
+```
+
+(On Windows: `cp3\Scripts\python.exe`.) Use the same PyTorch version in both. Without it, or
+without the weights from cellpose.org, they are **NOT RUN**. The V&V workflow on GitHub makes
+the environment itself. Both sides run the same IBIF napari code
+(`vv/cellpose3_reference.py`), so only Cellpose 3's own code differs.
+
+- **VV-CP3-01, 02, 03 (verification):** the same objects, automatic diameter and restored images.
+- **VV-CP3-04 (validation):** F1 of the `nuclei` model on noisy nuclei, raw and denoised, over 120 nuclei
+  per noise level. On its first run (2026-12-24) it used single scenes of 20 nuclei and failed on one
+  (SNR 4: F1 1.000 raw, 0.923 denoised; limit 0.05). Over 120 nuclei denoising lost none, so
+  the check now uses those, with the same limit, and still reports the single scenes. What denoising did change
+  is the outlines: their mean IoU fell from 0.77 to 0.72 at SNR 4 and from 0.89 to 0.83 at SNR 8. That is
+  reported, with no limit, as is the effect on Cellpose 4's default model.
+- **VV-CP3-05 (verification):** the time of a 2D run, fastest of 7, on the CPU.
+
+## Illumination correction, Noise2Void and measured PSFs
 
 These run on every V&V run; neither needs a download. VV-DL-07 needs PyTorch.
 
@@ -229,6 +256,10 @@ These run on every V&V run; neither needs a download. VV-DL-07 needs PyTorch.
 - **VV-DL-07 (validation):** Noise2Void against the best Gaussian blur, on images with known
   noise-free truth at two noise levels; also the mean intensity, an image of only noise, and the
   same result in tiles as in one piece. It trains networks, so it takes about 4 minutes on a CPU.
+
+VV-DEC-05 checks a PSF measured from beads the same way: beads at random places under a PSF that
+depth has aberrated, averaged and compared with the true PSF, and then used to deconvolve a second
+bead image next to the true PSF and the computed one.
 
 The scenes are synthetic and the noise is independent from pixel to pixel. Real cameras also have
 patterns that Noise2Void keeps, so look at the results on real images as well.

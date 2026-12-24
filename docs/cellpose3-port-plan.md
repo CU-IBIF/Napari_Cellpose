@@ -1,9 +1,8 @@
 # Plan: Cellpose 3 models inside Cellpose 4's environment
 
-Status: **phases 0 (spike), 1 (the copy, PR 72) and 2 (routing, PR 73) done, phase 3 (restoration) in review**, on the development branch
-`dev/cellpose3`; `main` is unchanged until the work is complete. Until it is released,
-both versions work together through a second environment: **Segmentation → Cellpose →
-Environments…** (0.48.3; user guide, 7.1).
+Status: **phases 0 (spike), 1 (the copy, PR 72), 2 (routing, PR 73) and 3 (restoration, PR 74) done; phases 4 (V&V)
+and 5 (documentation) in review**, on the development branch `dev/cellpose3`; `main` is unchanged until the
+work is complete. How to use it: user guide, 7.1 (models) and 6.1 (restoration).
 
 ## Why
 
@@ -38,9 +37,9 @@ restoration output are identical to real Cellpose 3.1.1.3.
 | 0. Spike | Import the copy next to Cellpose 4.3 and compare with real Cellpose 3 | Done 2026-12-24 |
 | 1. Package (done, PR 72) | The copy with LICENSE and VENDORED.md; `cellpose>=3.0,<5`; `tests/test_cellpose3_port.py` against a reference made with real Cellpose 3.1.1.3 (`tests/make_cellpose3_reference.py`); CI job `cellpose3-copy` | Masks identical, flows within 1e-5, on CI |
 | 2. Routing (done, PR 73) | `_cellpose.engine(name)`: Cellpose 3 for `CELLPOSE3_MODELS` and model files without Cellpose 4's `W2` key, else Cellpose 4; `get_model`, `segment`, `builtin_models`, `check_model`, Model list labels | Both model sets in one list; existing tests pass |
-| 3. Restoration step | "Cellpose 3 restoration" Processing step (`_processing/cp3_restoration.py`: denoise / deblur / upsample / one-click; trained on cyto3, nuclei or cyto2; diameter; result scaled back to each plane's 1st–99th percentile range unless asked not to), per plane, new `[processed]` layer, the RQ-DL-05 "restored by a neural network" warning, weights via `ensure_restoration_weights()` and `ibif-napari --download-models --restoration` | Runs from Processing and from a protocol |
-| 4. V&V | Segmentation against real Cellpose 3.1 through the Environments runner (2D, stitch, 3D; `cyto3`, `nuclei`; a custom model; automatic diameter; speed); restoration against real Cellpose 3 and its effect on `cyto3` and `cpsam_v2` | IoU ≥ 0.99 for ≥ 99 % of objects, counts within 1 %, diameter within 1 %, speed within 10 % |
-| 5. Docs and release | User guide 7.1 and Processing, README, troubleshooting, protocol citations | — |
+| 3. Restoration step (done, PR 74) | "Cellpose 3 restoration" Processing step (`_processing/cp3_restoration.py`: denoise / deblur / upsample / one-click; trained on cyto3, nuclei or cyto2; diameter; result scaled back to each plane's 1st–99th percentile range unless asked not to), per plane, new `[processed]` layer, the RQ-DL-05 "restored by a neural network" warning, weights via `ensure_restoration_weights()` and `ibif-napari --download-models --restoration` | Runs from Processing and from a protocol |
+| 4. V&V (PR 75) | VV-CP3-01 to 05 (`docs/vv/requirements.md`): the built-in Cellpose 3 against real Cellpose 3.1.1.3 in its own environment, with the same IBIF napari code on both sides (`vv/cellpose3_reference.py`): segmentation (`cyto3`, `nuclei`, a model file; 2D, stitch, 3D), automatic diameter, the 8 restoration models, speed; and the effect of denoising on `nuclei` and Cellpose 4's default model | IoU ≥ 0.99 for ≥ 99 % of objects, counts within 1 %, diameter within 1 %, restored images within 1e-4, speed within 10 % |
+| 5. Docs and release | User guide (3, 6.1, 7.1, 14 to 16), README, server and cluster guides; the methods text names Cellpose 3 and cites it | The documentation matches the app; no text says Cellpose 3's models need a second environment |
 
 ## Risks
 

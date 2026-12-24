@@ -121,7 +121,8 @@ def test_suite_with_a_perfect_segmentation_passes_everything(quick_truth, tmp_pa
     for e in summary["results"]:
         if e["status"] == "NOT RUN":  # e.g. pylibCZIrw or Cellpose (spots) not installed here
             assert e["id"] in ("VV-IO-01", "VV-IO-02", "VV-SEC-07", "VV-SEG-10", "VV-SEG-14", "VV-SEC-08", "VV-DL-01",
-                               "VV-DL-02", "VV-DL-04", "VV-DL-07"), e
+                               "VV-DL-02", "VV-DL-04", "VV-DL-07",
+                               "VV-CP3-01", "VV-CP3-02", "VV-CP3-03", "VV-CP3-04", "VV-CP3-05"), e
             allowed.add("NOT RUN")
     assert set(statuses.values()) <= allowed, {k: v for k, v in statuses.items() if v != "PASS"}
     html, md = build(tmp_path / "res")
@@ -286,3 +287,40 @@ def test_stardist_checks_run_with_a_stand_in(monkeypatch, quick_truth):
         assert res.status in ("PASS", "FAIL") and len(res.criteria) == n, rid
     assert {c["model"] for c in calls} == {"2D_versatile_fluo"} and {c["mode"] for c in calls} == {"planes"}
     assert {c.get("scale", 1.0) for c in calls} == {1.0, 2.0}
+
+
+@pytest.mark.parametrize("what, status", [("same", "PASS"), ("shifted", "FAIL"), ("lost", "FAIL"), ("none", "FAIL")])
+def test_cellpose3_comparison_sees_differences(quick_truth, tmp_path, monkeypatch, what, status):
+    """VV-CP3-01 needs real Cellpose 3 (run in CI); here its comparison is given labels."""
+    from ibif_napari.vv import cellpose3_reference as ref
+    from ibif_napari.vv import checks
+    from ibif_napari.vv.backends import BACKENDS
+
+    labels = np.zeros((40, 40), np.uint16)
+    labels[4:14, 4:14], labels[22:34, 22:34] = 1, 2
+    ours = labels.copy()
+    if what == "shifted":
+        ours = np.roll(ours, 1, axis=0)
+    elif what == "lost":
+        ours[ours == 2] = 0
+    elif what == "none":
+        ours, labels = np.zeros_like(ours), np.zeros_like(labels)
+
+    def result(value, engine):
+        return lambda cases, *a: ({c["id"]: value for c in cases}, {c["id"]: 1.0 for c in cases}, engine)
+
+    monkeypatch.setattr(ref, "run_cases", result(ours, "Cellpose 3.1.1.3 (built into IBIF napari)"))
+    monkeypatch.setattr(ref, "run_reference", result(labels, "Cellpose 3.1.1.3"))
+    ctx = checks.Context(quick_truth, tmp_path, BACKENDS["truth"](), log=lambda *a: None)
+    res = checks.Result(next(r for r in REQUIREMENTS if r.id == "VV-CP3-01"))
+    checks.CHECKS["VV-CP3-01"](ctx, res)
+    assert res.finish().status == status
+
+
+def test_cellpose3_reference_says_what_is_missing(monkeypatch, tmp_path):
+    from ibif_napari.vv import cellpose3_reference as ref
+
+    monkeypatch.delenv(ref.PYTHON_ENV, raising=False)
+    assert not ref.available()[0] and ref.PYTHON_ENV in ref.available()[1]
+    monkeypatch.setenv(ref.PYTHON_ENV, str(tmp_path / "python"))
+    assert "does not exist" in ref.available()[1]
