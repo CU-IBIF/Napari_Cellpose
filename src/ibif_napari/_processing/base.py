@@ -105,6 +105,8 @@ class StepSpec:
     # outputs(params, names, emission) -> {channel: emission in nm or None}, in order, or
     # ValueError when the settings do not fit the channels. None: the same channels.
     outputs: object = None
+    # Settings that write files: used on this computer only, refused by a server.
+    here_only: tuple = ()
 
     @property
     def available(self):

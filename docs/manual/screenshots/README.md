@@ -16,6 +16,8 @@ synthetic data:
   display: `QT_QPA_PLATFORM=offscreen python protocol_shots.py ../../../src/ibif_napari/manual/images`.
   Nothing is sent anywhere: the cluster is a profile only, and Batch jobs is given a running
   job's status.
+- `processing_shots.py`: the Processing section's picture (§6.1), also without a display:
+  `QT_QPA_PLATFORM=offscreen python processing_shots.py ../../../src/ibif_napari/manual/images`.
 
 Run them in an environment with IBIF napari installed (`pip install -e ".[dev,vv]"`). On a
 machine without a display, use Xvfb:

@@ -118,6 +118,10 @@ class RemoteProcess:
         from ._processing import Pipeline, remote
 
         here, there = remote.split_local(pipeline)
+        try:
+            remote.refuse_here_only(there)
+        except ValueError as e:
+            raise RemoteError(str(e)) from None
         first = []
         if here:
             self._cancelled = False

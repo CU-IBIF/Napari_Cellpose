@@ -58,6 +58,7 @@ def _load_builtin():
     from . import deconvolution  # noqa: F401
     from . import dl_deconvolution  # noqa: F401
     from . import cp3_restoration  # noqa: F401
+    from . import denoising  # noqa: F401
 
 
 from .pipeline import Pipeline, PipelineStep, Result  # noqa: E402,F401
