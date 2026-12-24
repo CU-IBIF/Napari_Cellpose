@@ -98,6 +98,9 @@ class StepSpec:
     run: object = None
     status: str = AVAILABLE
     needs_reference: bool = False  # uses the stack's reference channel
+    # Quick, and needs every position at once: at the start of a pipeline sent to a server
+    # (which gets one position at a time) it runs on this computer before sending.
+    local: bool = False
 
     @property
     def available(self):

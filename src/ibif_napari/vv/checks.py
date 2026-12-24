@@ -1664,6 +1664,108 @@ def _reg_intensity(ctx, res):
                         f"reference frame's (28 frames, linear interpolation).")
 
 
+# ---- illumination ----------------------------------------------------------------------------
+
+
+def _shaded_scene(n, dense, seed, size=512, offset=100.0, even=False):
+    """`n` fields of cells (sparse, or packed as in tissue) of random brightness, under one
+    shading pattern, with Poisson and read noise: (images, truth, shading, cells per field)."""
+    from scipy.ndimage import gaussian_filter
+
+    rng = np.random.default_rng(seed)
+    y, x = np.mgrid[:size, :size] / (size - 1)
+    cy, cx = rng.uniform(0.35, 0.65, 2)
+    shade = np.ones((size, size)) if even else 1 - 0.9 * ((y - cy) ** 2 + (x - cx) ** 2)
+    shade = shade / shade.mean()
+    images, truths, cells = [], [], []
+    for _ in range(n):
+        im = np.zeros((size, size), np.float32)
+        spots = np.c_[rng.uniform(0, size, (900 if dense else 60, 2)), rng.uniform(9, 14, 900 if dense else 60)]
+        level = rng.uniform(300, 900, len(spots))
+        for (py, px, r), a in zip(spots, level):
+            y0, x0 = max(0, int(py) - 16), max(0, int(px) - 16)
+            box = np.s_[y0:int(py) + 17, x0:int(px) + 17]
+            yy, xx = np.ogrid[y0:min(size, int(py) + 17), x0:min(size, int(px) + 17)]
+            im[box] = np.maximum(im[box], a * (np.hypot(yy - py, xx - px) < r))
+        truth = gaussian_filter(im, 1.5) + 150
+        truths.append(truth)
+        images.append(rng.poisson(truth * shade) + rng.normal(offset, 3, truth.shape))
+        cells.append(spots)
+    return np.array(images, np.float32), np.array(truths), shade, cells
+
+
+def _illumination(images, **params):
+    from .._processing import Pipeline, PipelineStep, Stack
+
+    pipe = Pipeline([PipelineStep("illumination", {"offset": 100.0, **params})])
+    result = pipe.run(Stack({"A": images}, "TYX"))
+    return result.stack.channels["A"], result.steps[0]["records"][0]
+
+
+def _rms(got, truth):
+    r = got / truth
+    return float(np.sqrt(np.mean((r / r.mean() - 1) ** 2)))
+
+
+@check("VV-ILL-01")
+def _ill_shading(ctx, res):
+    from .._processing.illumination import expand
+
+    rows = []
+    for name, dense in (("sparse cells", False), ("packed cells", True)):
+        for n in (10, 30):
+            left, before = [], []
+            for seed in range(3):
+                images, _, shade, _ = _shaded_scene(n, dense, seed)
+                _, record = _illumination(images)
+                left.append(_rms(expand(record["field"]["flat"], shade.shape), shade))
+                before.append(_rms(np.ones_like(shade), shade))
+            rows.append({"scene": name, "images": n, "uneven before": np.mean(before), "left after": max(left)})
+            res.check(f"{name}, {n} images: shading left", max(left), "<=",
+                      ctx.limits["ill_dense" if dense else "ill_sparse"])
+    res.metrics = {f"{r['scene']}, {r['images']} images": r["left after"] for r in rows}
+    res.evidence.append("RMS unevenness of the field, before and after (worst of 3 seeds): " + "; ".join(
+        f"{r['scene']}, {r['images']} images {r['uneven before']:.1%} to {r['left after']:.1%}" for r in rows) + ".")
+
+
+@check("VV-ILL-02")
+def _ill_intensity(ctx, res):
+    even, _, _, _ = _shaded_scene(20, False, 5, even=True)
+    out, _ = _illumination(even)
+    changed = _rms(out - 100 + 1000, even - 100 + 1000)  # + 1000: not ruled by noise near 0
+    images, truth, shade, cells = _shaded_scene(20, False, 6)
+    out, _ = _illumination(images)
+
+    def readings(stack):
+        got = []
+        for im, tr, spots in zip(stack, truth, cells):
+            for y, x, _ in spots:
+                box = np.s_[max(0, int(y) - 3):int(y) + 4, max(0, int(x) - 3):int(x) + 4]
+                got.append(float(np.mean(im[box] - 100) / np.mean(tr[box])))
+        got = np.array(got)
+        return got / got.mean()
+
+    raw, fixed = readings(images), readings(out)
+    # Z decay: 5 % per plane in a stack of cells
+    rng = np.random.default_rng(7)
+    gone = np.exp(-0.05 * np.arange(20))
+    deep = rng.poisson(truth * gone[:, None, None]).astype(np.float32)
+    from .._processing import Pipeline, Stack
+
+    pipe = Pipeline.from_dict({"steps": [{"key": "illumination", "params": {"flatfield": False, "z_decay": True}}]})
+    found = pipe.run(Stack({"A": deep}, "ZYX", {"Z": 1.0})).steps[0]["records"][0]["Z decay (1/µm)"][0]
+    res.check("evenly lit images: RMS change", changed, "<=", ctx.limits["ill_even"])
+    res.check("spread of the cells' brightness / truth after correction", float(fixed.std()), "<=",
+              ctx.limits["ill_cells"])
+    res.check("Z decay of 0.05 per µm: error", abs(found - 0.05), "<=", ctx.limits["ill_decay"])
+    res.metrics = {"even images": changed, "cells before": float(raw.std()), "cells after": float(fixed.std()),
+                   "Z decay": found}
+    res.evidence.append(
+        f"Evenly lit images change by {changed:.2%}. The cells' brightness relative to the truth spreads "
+        f"by {raw.std():.1%} under the shading and {fixed.std():.1%} after correction. A Z decay of 0.05 per µm "
+        f"is found as {found:.3f}.")
+
+
 # ---- deconvolution ---------------------------------------------------------------------------
 
 

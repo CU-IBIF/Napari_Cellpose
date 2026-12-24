@@ -115,8 +115,23 @@ class RemoteProcess:
         (`Pipeline.run`). The image goes one position at a time. Refuses before sending
         anything when the server cannot run pipelines (older than 0.37) or a part is
         larger than it accepts."""
-        from ._processing import remote
+        from ._processing import Pipeline, remote
 
+        here, there = remote.split_local(pipeline)
+        first = []
+        if here:
+            self._cancelled = False
+
+            def check(fraction, message=""):
+                if self._cancelled:
+                    raise Cancelled()
+
+            yield f"{', '.join(s.spec.title for s in here)} on this computer, before sending…"
+            result = Pipeline(here).run(stack, check)
+            stack, first = result.stack, result.steps
+            if not there:
+                return stack, first
+            pipeline = Pipeline(there)
         yield f"Connecting to {self.name}…"
         info = self.status()
         caps = info.get("processing")
@@ -128,6 +143,10 @@ class RemoteProcess:
         if missing:
             raise RemoteError(f"{self.name} does not have the step(s) {', '.join(missing)}: update it")
         parts = remote.series(stack)
+        late = [s.spec.title for s in there if s.spec.local]
+        if late and len(parts) > 1:
+            raise RemoteError(f"{late[0]} needs every position at once, and {self.name} gets one at a time: "
+                              f"move it to the top of the pipeline, or run on this computer")
         limit = float(info.get("max_mb") or 0) * 2**20
         for index, label in parts:
             size = sum(np.asarray(a[index]).nbytes for a in stack.channels.values())
@@ -148,7 +167,8 @@ class RemoteProcess:
                 self._job = None
             channels, steps = remote.decode_result(data)
             done.append((index, label, channels, steps))
-        return remote.merge(stack, done)
+        stack, steps = remote.merge(stack, done)
+        return stack, first + steps
 
     def _run(self, body, content_type, done_message, keep=False):
         self._cancelled = False

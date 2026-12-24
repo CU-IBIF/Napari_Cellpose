@@ -40,6 +40,16 @@ def test_steps():
         _processing.unregister(s.key)
 
 
+@pytest.fixture
+def planned():
+    """A step that is not built yet (the library has none at the moment)."""
+    spec = _processing.register(StepSpec(
+        "test_planned", "Planned step", "Test", "Will do something. Feature coming soon.",
+        status=_processing.COMING_SOON, params=(Param("amount", "Amount", "float", 1.0),)))
+    yield spec
+    _processing.unregister(spec.key)
+
+
 def stack(shape=(2, 3, 4), channels=("A", "B")):
     return Stack({c: np.full(shape, k + 1.0, np.float32) for k, c in enumerate(channels)}, "TYX",
                  {"Y": 0.5, "X": 0.5})
@@ -47,10 +57,9 @@ def stack(shape=(2, 3, 4), channels=("A", "B")):
 
 # ---- library, parameters and stubs ---------------------------------------------------------
 
-def test_library_lists_the_stubs_as_coming_soon():
+def test_library_lists_the_stubs_as_coming_soon(planned):
     stubs = [s for s in _processing.library() if not s.available]
-    assert {s.key for s in stubs} >= {"illumination"}
-    assert _processing.get("deconvolution").available  # built (D1), no longer a stub
+    assert {s.key for s in stubs} == {"test_planned"}  # every step of ours is built
     for s in stubs:
         assert s.status == _processing.COMING_SOON and s.run is None and "coming soon" in s.description
         assert s.params  # planned settings are shown
@@ -58,11 +67,11 @@ def test_library_lists_the_stubs_as_coming_soon():
     assert [s.available for s in lib] == sorted([s.available for s in lib], reverse=True)  # available first
 
 
-def test_stubs_cannot_be_added():
+def test_stubs_cannot_be_added(planned):
     with pytest.raises(ValueError, match="coming soon"):
-        Pipeline().add("illumination")
-    with pytest.raises(ValueError, match="step 1: .*Illumination.*coming soon"):
-        Pipeline.from_json(json.dumps({"steps": [{"key": "illumination"}]}))
+        Pipeline().add("test_planned")
+    with pytest.raises(ValueError, match="step 1: .*Planned.*coming soon"):
+        Pipeline.from_json(json.dumps({"steps": [{"key": "test_planned"}]}))
 
 
 def test_parameters_are_checked():
@@ -206,21 +215,21 @@ def _library_row(w, key):
     return next(i for i in range(w.library.count()) if w.library.item(i).data(Qt.UserRole) == key)
 
 
-def test_panel_shows_stubs_as_coming_soon(panel):
-    row = _library_row(panel, "illumination")
+def test_panel_shows_stubs_as_coming_soon(planned, panel):
+    row = _library_row(panel, "test_planned")
     item = panel.library.item(row)
     assert item.text().endswith("— coming soon") and item.font().italic()
     panel.library.setCurrentRow(row)
-    assert panel.step_title.text() == "Illumination correction (BaSiC)"
+    assert panel.step_title.text() == "Planned step"
     assert "Feature coming soon" in panel.step_note.text()
     assert not panel.add_btn.isEnabled()
-    assert panel.editor("smoothness").value() == 1.0 and not panel.editor("smoothness").isEnabled()
+    assert panel.editor("amount").value() == 1.0 and not panel.editor("amount").isEnabled()
     assert panel.add_selected() is None and len(panel.pipeline) == 0  # not addable
     assert "coming soon" in panel.status.text()
     assert not panel.run_btn.isEnabled()
 
 
-def test_panel_builds_and_edits_a_pipeline(test_steps, panel, tmp_path):
+def test_panel_builds_and_edits_a_pipeline(test_steps, planned, panel, tmp_path):
     panel.library.setCurrentRow(_library_row(panel, "test_scale"))
     assert panel.add_btn.isEnabled() and "Add it to the pipeline" in panel.step_note.text()
     panel.add_selected()
@@ -253,7 +262,7 @@ def test_panel_builds_and_edits_a_pipeline(test_steps, panel, tmp_path):
     assert panel.import_pipeline(path) is not None
     assert [(s.key, s.enabled) for s in panel.pipeline] == [("test_scale", False), ("test_add", True)]
     assert panel.pipeline_list.item(0).checkState() == Qt.Unchecked
-    (tmp_path / "stub.json").write_text(json.dumps({"steps": [{"key": "illumination"}]}))
+    (tmp_path / "stub.json").write_text(json.dumps({"steps": [{"key": "test_planned"}]}))
     assert panel.import_pipeline(tmp_path / "stub.json") is None
     assert "coming soon" in panel.status.text() and len(panel.pipeline) == 2  # unchanged
 
