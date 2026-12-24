@@ -70,7 +70,7 @@ flowchart LR
 | Section | What it is for | Main method |
 |---|---|---|
 | Configuration | Move through time points, stage positions and Z; turn channels on and off; 2D/3D view | — |
-| Processing | Correct the image before segmenting it: an ordered pipeline of steps | Stack registration (translation, rigid, affine, non-rigid; after IMART); deconvolution (Richardson–Lucy, or Wiener–Butterworth after Guo et al. 2020) with a computed PSF; deep-learning deconvolution (RLN, Li et al. 2022); illumination correction (BaSiC, Peng et al. 2017) |
+| Processing | Correct the image before segmenting it: an ordered pipeline of steps | Stack registration (translation, rigid, affine, non-rigid; after IMART); deconvolution (Richardson–Lucy, or Wiener–Butterworth after Guo et al. 2020) with a computed PSF; deep-learning deconvolution (RLN, Li et al. 2022); illumination correction (BaSiC, Peng et al. 2017); denoising trained on the images themselves (Noise2Void, Krull et al. 2019) |
 | Segmentation | Find each nucleus or cell and give it a number | [Cellpose](https://www.cellpose.org) or StarDist deep-learning segmentation, or a classical threshold + watershed (no GPU needed) |
 | Secondary objects | Build whole cells, cytoplasm, rings or rims from the first objects, find inclusions (vesicles, puncta, nucleoli) inside them, and combine two segmentations with AND, OR, NOT or XOR | Distance transforms, seeded watershed; inclusions by intensity + watershed, Cellpose or StarDist; logic operators on labels |
 | Measurements | Measure every object: size, position and intensity in every channel | Per-object statistics |
@@ -344,6 +344,8 @@ The library has:
   microscope and voxel size (see below).
 - **Illumination correction (BaSiC)** (Peng et al. 2017): evens out a field that is brighter
   in the middle than at the edges, and optionally the dimming with depth (see below).
+- **Denoising (Noise2Void)** (Krull et al. 2019): removes pixel-to-pixel noise with a small
+  network trained on your noisy images, with no clean images needed (see below).
 
 **Illumination correction** settings:
 
@@ -376,6 +378,26 @@ and *day2 GFP*). A saved pipeline keeps the field.
 On a server or cluster, illumination correction runs on this computer before the image is sent,
 because the server gets one position at a time. Intensities may be measured on the corrected
 image.
+
+**Denoising (Noise2Void)** settings:
+
+- **Network**: **train on these images** (one network per channel), or a network saved before. Use a
+  saved one only on images taken with the same settings.
+- **Mode**: **2D** works plane by plane; **3D** also uses the planes above and below, which helps
+  when they are close together, and takes longer. 3D needs at least 4 planes.
+- **Training steps**: 400 is a good start. On a CPU that takes a few minutes per channel; a GPU is
+  much faster.
+- **Save the network as**: a name, to use the network again. Networks are kept on this computer in
+  `~/.ibif-napari/restoration-models`, so this setting cannot be used in a run on a server. On a
+  server, each position trains its own network.
+- **Use the GPU**: runs on the GPU when PyTorch finds one.
+
+Noise2Void differs from **Cellpose 3 restoration**, which is trained beforehand on cells and nuclei
+to help Cellpose find them. Noise2Void learns from your own images, so it suits other structures
+too. It removes noise that differs from one pixel to the next. Stripes and camera patterns stay,
+and it does not work on images that were already smoothed, resampled, moved or deconvolved, so put
+it before those steps. As with the other networks, segment the result and measure the raw image;
+Measurements warns if you choose the denoised one.
 
 **Stack registration** settings:
 
