@@ -86,6 +86,7 @@ def check_request(arrays, max_bytes):
         err.too_large = True
         raise err
     pipeline = Pipeline.from_dict(manifest.get("pipeline"))  # refuses unknown steps and stubs
+    refuse_here_only(pipeline)
     if not len(pipeline) or not any(s.enabled for s in pipeline):
         raise ValueError("the pipeline has no enabled steps")
     emission = manifest.get("emission") or {}
@@ -150,6 +151,15 @@ def series(stack):
             index[i] = p
         out.append((tuple(index), {stack.axes[i]: int(p) for i, p in zip(outer, pos)}))
     return out
+
+
+def refuse_here_only(pipeline):
+    """ValueError if an enabled step has a setting that only this computer may use."""
+    for s in pipeline:
+        for p in s.spec.params:
+            if s.enabled and p.name in s.spec.here_only and s.params.get(p.name):
+                raise ValueError(f"{s.spec.title}: '{p.label}' works on this computer only; clear it to run "
+                                 f"on a server")
 
 
 def split_local(pipeline):

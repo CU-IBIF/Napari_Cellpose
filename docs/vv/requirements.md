@@ -48,6 +48,7 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-DL-01 | Processing | The bundled networks restore structures they never saw | Processing section: Deep-learning deconvolution (RLN) | validation |
 | VV-DL-02 | Processing | The networks do not invent objects | Processing section: Deep-learning deconvolution (RLN) | validation |
 | VV-DL-04 | Processing | A model used outside its training is reported | Processing section: Deep-learning deconvolution (RLN): Match the model's voxel size; the step's summary and records | verification |
+| VV-DL-07 | Processing | Noise2Void removes noise and invents nothing | Processing section: Denoising (Noise2Void): Network: train on these images, 2D | validation |
 | VV-SEC-08 | Secondary objects | Spots found by StarDist | Secondary objects section: Structures inside each object, Method: StarDist | validation |
 | VV-MEAS-01 | Measurements | Object size in µm² / µm³ | Measurements section: area / volume, equivalent diameter | verification |
 | VV-MEAS-02 | Measurements | Object centroids in µm | Measurements section: centroid Z/Y/X (µm), click a row to go to the object | verification |
@@ -707,6 +708,24 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - SSIM lost with resampling <= 0.05
 
 *needs: torch, rln_models*
+
+## VV-DL-07: Noise2Void removes noise and invents nothing
+
+**Requirement.** Noise2Void denoising, trained on the noisy images alone, shall bring them closer to the truth than a blur can, keep the objects' brightness, and leave images of noise alone empty.
+
+**Feature.** Processing section: Denoising (Noise2Void): Network: train on these images, 2D
+
+**Method.** Test: 12 synthetic images (256 × 256 px, cells and fibres, Poisson and Gaussian noise) at SNR 4 and 8, the default settings; PSNR against the truth, compared with the best of six Gaussian blurs; mean of the bright pixels vs the truth; the trained network on 4 images with background and noise only; tiled vs whole.
+
+**Acceptance criteria.**
+
+- PSNR gain at SNR 4 >= 6.0 dB
+- PSNR minus the best Gaussian's >= 1.0 dB
+- mean of the bright pixels within 2% of the raw image's
+- noise only: spread left <= 25% of the noise
+- tiled = whole within 1e-3 of the SD
+
+*needs: torch*
 
 ## VV-SEC-08: Spots found by StarDist
 

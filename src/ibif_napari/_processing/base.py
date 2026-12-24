@@ -101,6 +101,8 @@ class StepSpec:
     # Quick, and needs every position at once: at the start of a pipeline sent to a server
     # (which gets one position at a time) it runs on this computer before sending.
     local: bool = False
+    # Settings that write files: used on this computer only, refused by a server.
+    here_only: tuple = ()
 
     @property
     def available(self):
