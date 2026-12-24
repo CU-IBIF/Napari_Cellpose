@@ -37,6 +37,12 @@ LIMITS = {
     "sum_f1": 0.85, "sum_iou": 0.85,
     "sum_nuclei_inside": 0.95,  # share of true nuclear pixels inside a found cell
     "sum_cp_f1": 0.80, "sum_cp_iou": 0.70,  # Cellpose on the sum: a draft, as cells_f1 / cells_iou
+    # Cellpose 3 built into IBIF napari, against real Cellpose 3.1.1.3 (docs/cellpose3-port-plan.md)
+    "cp3_iou": 0.99, "cp3_share": 0.99,  # share of objects matched at that IoU
+    "cp3_count": 0.01, "cp3_diameter": 0.01,  # relative differences
+    "cp3_restore": 1e-4,  # largest difference, in the networks' 0-1 units
+    "cp3_restore_f1_drop": 0.05,  # F1 lost by restoring first, at most: a draft, to be set from the first runs
+    "cp3_time": 1.10,  # time / real Cellpose 3's
     # Secondary objects
     "seeded_iou": 0.80, "seeded_f1": 0.90,
     "membrane_agree": 0.95,  # mean IoU between the cells of different automatic thresholds
@@ -281,6 +287,50 @@ REQUIREMENTS = [
         "panel sums them.",
         ["F1 at IoU 0.5 >= {sum_cp_f1}", "mean IoU of matched cells >= {sum_cp_iou}"],
         needs=["segmentation"], scenes=["cells_2d"]),
+    # ---- Cellpose 3 built in ----------------------------------------------------------------
+    Requirement(
+        "VV-CP3-01", "Cellpose 3 built in", "Cellpose 3's models find the same objects as in real Cellpose 3",
+        "Next to Cellpose 4, cyto3, nuclei and a Cellpose 3 model file shall give the objects that "
+        "Cellpose 3.1.1.3 gives, in 2D, per plane with stitching, and in true 3D.",
+        "Segmentation section, Cellpose tab: Model (cyto3, nuclei, a model file)",
+        "Test: the same scenes and settings here and in an environment with Cellpose 3.1.1.3 "
+        "(nuclei_2d, cells_2d with the nuclear channel, nuclei_3d), object by object.",
+        ["each case: objects found, and >= {cp3_share:.0%} of them the same at IoU >= {cp3_iou}",
+         "each case: object counts within {cp3_count:.0%}"],
+        kind="verification", needs=["cellpose3_copy", "cellpose3_reference"],
+        scenes=["nuclei_2d", "cells_2d", "nuclei_3d"]),
+    Requirement(
+        "VV-CP3-02", "Cellpose 3 built in", "The automatic diameter equals real Cellpose 3's",
+        "The diameter estimated by the size models of cyto3 and nuclei shall be that of Cellpose 3.1.1.3.",
+        "Segmentation section, Cellpose tab: Diameter automatic",
+        "Test on nuclei_2d, against an environment with Cellpose 3.1.1.3.",
+        ["each model: relative difference <= {cp3_diameter:.0%}"],
+        kind="verification", needs=["cellpose3_copy", "cellpose3_reference"], scenes=["nuclei_2d"]),
+    Requirement(
+        "VV-CP3-03", "Cellpose 3 built in", "Restored images equal real Cellpose 3's",
+        "Cellpose 3's denoise, deblur, upsample and one-click models shall give the images that "
+        "Cellpose 3.1.1.3 gives.",
+        "Processing section: Cellpose 3 restoration",
+        "Test on snr_4 with the models for cells and for nuclei, against an environment with Cellpose 3.1.1.3.",
+        ["each model: largest difference <= {cp3_restore} (the networks' 0-1 units)"],
+        kind="verification", needs=["cellpose3_copy", "cellpose3_reference"], scenes=["snr_4"]),
+    Requirement(
+        "VV-CP3-04", "Cellpose 3 built in", "Denoising a noisy image does not cost objects",
+        "Segmenting an image denoised by the Cellpose 3 restoration step shall find the nuclei of a "
+        "noisy image about as well as, or better than, segmenting the raw image with the same "
+        "Cellpose 3 model. The effect on Cellpose 4's default model is reported.",
+        "Processing section: Cellpose 3 restoration, then Segmentation",
+        "Test on snr_2 and snr_4: the Processing step (denoise, nuclei), then the nuclei model and "
+        "Cellpose 4's default model, on the raw and the restored image, against the truth.",
+        ["nuclei model, each scene: F1 at IoU 0.5 lost <= {cp3_restore_f1_drop}"],
+        needs=["cellpose3_copy", "cellpose"], scenes=["snr_2", "snr_4"]),
+    Requirement(
+        "VV-CP3-05", "Cellpose 3 built in", "Cellpose 3's models run as fast as in real Cellpose 3",
+        "Segmentation with the built-in Cellpose 3 shall not take longer than with Cellpose 3.1.1.3.",
+        "Segmentation section, Cellpose tab: Model (nuclei)",
+        "Test on nuclei_2d on the CPU: the fastest of 7 runs here and in an environment with Cellpose 3.1.1.3.",
+        ["time / real Cellpose 3's time <= {cp3_time}"],
+        kind="verification", needs=["cellpose3_copy", "cellpose3_reference"], scenes=["nuclei_2d"]),
     # ---- secondary objects ------------------------------------------------------------------
     Requirement(
         "VV-SEC-01", "Secondary objects", "Expand grows objects by the set distance",

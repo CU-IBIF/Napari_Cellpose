@@ -212,6 +212,29 @@ VV-SEG-11 to VV-SEG-13 cover segmenting the sum of several channels (the Segment
   (Cellpose by default) on the same sum of cells_2d, with no separate nuclear channel. Its
   limits (F1 0.80, mean IoU 0.70, as VV-SEG-04) are a draft until the first Cellpose runs.
 
+## Cellpose 3 built in
+
+VV-CP3-01 to VV-CP3-05 check the copy of Cellpose 3.1.1.3 that runs Cellpose 3's models next to
+Cellpose 4 (`docs/cellpose3-port-plan.md`). All but VV-CP3-04 compare it with real Cellpose
+3.1.1.3, which needs its own environment, named by `IBIF_VV_CELLPOSE3_PYTHON`:
+
+```
+python -m venv cp3
+cp3/bin/pip install "cellpose==3.1.1.3"
+cp3/bin/pip install -e . --no-deps
+IBIF_VV_CELLPOSE3_PYTHON=$PWD/cp3/bin/python ibif-napari-vv all vv-out
+```
+
+(On Windows: `cp3\Scripts\python.exe`.) Use the same PyTorch version in both. Without it, or
+without the weights from cellpose.org, they are **NOT RUN**. The V&V workflow on GitHub makes
+the environment itself. Both sides run the same IBIF napari code
+(`vv/cellpose3_reference.py`), so only Cellpose 3's own code differs.
+
+- **VV-CP3-01, 02, 03 (verification):** the same objects, automatic diameter and restored images.
+- **VV-CP3-04 (validation):** F1 on noisy nuclei, raw and denoised. Its limit is a draft until
+  the first runs; the effect on Cellpose 4's default model is reported, with no limit.
+- **VV-CP3-05 (verification):** the time of a 2D run, fastest of 7, on the CPU.
+
 ## Adding a requirement
 
 1. Add a `Requirement` to `REQUIREMENTS` in `requirements.py`: a new ID, the feature it
