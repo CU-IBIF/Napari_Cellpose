@@ -239,7 +239,7 @@ the environment itself. Both sides run the same IBIF napari code
   reported, with no limit, as is the effect on Cellpose 4's default model.
 - **VV-CP3-05 (verification):** the time of a 2D run, fastest of 7, on the CPU.
 
-## Illumination correction and Noise2Void
+## Illumination correction, Noise2Void and measured PSFs
 
 These run on every V&V run; neither needs a download. VV-DL-07 needs PyTorch.
 
@@ -251,6 +251,10 @@ These run on every V&V run; neither needs a download. VV-DL-07 needs PyTorch.
 - **VV-DL-07 (validation):** Noise2Void against the best Gaussian blur, on images with known
   noise-free truth at two noise levels; also the mean intensity, an image of only noise, and the
   same result in tiles as in one piece. It trains networks, so it takes about 4 minutes on a CPU.
+
+VV-DEC-05 checks a PSF measured from beads the same way: beads at random places under a PSF that
+depth has aberrated, averaged and compared with the true PSF, and then used to deconvolve a second
+bead image next to the true PSF and the computed one.
 
 The scenes are synthetic and the noise is independent from pixel to pixel. Real cameras also have
 patterns that Noise2Void keeps, so look at the results on real images as well.

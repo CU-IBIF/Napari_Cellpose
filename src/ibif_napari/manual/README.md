@@ -467,6 +467,15 @@ voxel size of the image, so check the voxel size is right first (Configuration s
 - **Sample refractive index** and **Depth below coverslip**: when the sample (water 1.33,
   glycerol 1.47, mountants 1.45–1.52) does not match the immersion oil, the PSF stretches
   along Z and becomes asymmetric with depth. Give the depth of the stack's middle.
+- **Measured PSF**: uses an image of beads instead of the computed PSF; the settings above are
+  then not used. Image fluorescent beads smaller than the resolution (0.1–0.2 µm) with the same
+  objective, pinhole and filters, as a Z stack with fine steps, and open the stack like any image.
+  With the step selected in the pipeline, choose it under **Measured PSF** below the settings,
+  choose the channel it was taken in (or **Every channel**), and click **Use these beads**. Beads
+  that lie apart are centred and averaged; pairs and beads at the edge are left out. The status
+  line gives the number of beads and the PSF's width. The PSF is adapted to the voxel size of the
+  image, saved with the pipeline, and sent along in a server run. Channels without a measured PSF
+  use the computed one. The channel is matched by name, or by the last word of the name.
 - **Method**: **Richardson–Lucy** (Richardson 1972; Lucy 1974), the standard, with 20
   iterations by default; or **Wiener–Butterworth (fast)** (Guo et al. 2020), which reaches in 2
   iterations the sharpness Richardson–Lucy reaches in about 5. **Iterations**: 0 uses those
@@ -2163,7 +2172,9 @@ and reproducible (Senft et al. 2023; Aaron & Chew 2021; Schmied et al. 2024):
   restoration: the task, what the model was trained on and the diameter. For illumination
   correction: how many images the field was estimated from, the camera offset, and whether the
   Z decay was corrected. For Noise2Void: 2D or 3D, the training steps, and whether each image
-  trained its own network or a saved one was used.
+  trained its own network or a saved one was used. For deconvolution: the method and
+  iterations, and the PSF: computed (from which optics) or measured (bead size, and how many
+  beads were averaged).
 - Segmentation settings: mode (3D or 2D stitched), diameter, flow and cell-probability
   thresholds, minimum size, and any manual corrections. The labels layer's `ibif_step`
   record (section 12) lists them all, and **Export methods…** in the Protocol section
@@ -2215,7 +2226,8 @@ same result on a server). Illumination correction is checked on scenes with a kn
 (VV-ILL-01 and 02): sparse cells come out even to within 1%, while in packed cells 3 to 4% of
 the shading is left from 30 images, because cells everywhere look like shading. Noise2Void
 (VV-DL-07) is compared with the best Gaussian blur on images whose noise-free truth is known.
-None of this replaces a check on your own images.
+A PSF measured from beads (VV-DEC-05) is compared with the true one, also where a wrong
+refractive index makes the computed PSF wrong. None of this replaces a check on your own images.
 
 The built-in Cellpose 3 is compared with real Cellpose 3.1.1.3, installed in its own
 environment: the same objects, automatic diameter, restored images and speed (VV-CP3-01 to 03 and
@@ -2296,6 +2308,10 @@ datasets to check by eye. The whole procedure, with a sign-off form, is in
 | Noise2Void leaves the noise, stripes or a pattern | It removes only noise that differs from one pixel to the next. Put it before registration and deconvolution, use the raw file rather than a resampled or JPEG-compressed copy, and try more **Training steps**. Stripes and fixed camera patterns stay. |
 | Noise2Void is slow | It trains a network for each channel. Use a GPU or the facility server, choose **2D**, or train once, **Save the network as** a name, and choose that network for the other images taken with the same settings. |
 | *'Save the network as' works on this computer only*, or a saved network is refused on a server or cluster | Saved Noise2Void networks stay on this computer. Run on **this computer**, or choose **train on these images** and leave the name empty. |
+| **Use these beads**: *no beads stand out of the background* | Choose the layer with the beads, raise the exposure (without saturating them), or average several frames. |
+| **Use these beads**: *none of the beads found is isolated* | The beads are too dense or too near the edges of the image. Dilute them until they lie several µm apart, and image a larger field or deeper stack. |
+| Deconvolution with a measured PSF leaves halos or rings | The beads were not imaged like the sample: use the same objective, immersion, pinhole and filters, and mount the beads in the same medium at a similar depth. Beads larger than about 0.2 µm make the PSF too wide. |
+| A channel was deconvolved with the computed PSF although one was measured | The channel names do not match. Choose **Every channel**, or the channel's own name, before **Use these beads**. |
 | Processing on a server reports it cannot run pipelines, or the image is too large | Update the server to 0.37 or later; for size, process fewer channels or the **Current position**, or run on this computer. |
 | A CZI or LIF file reports a missing package | `pip install bioio-czi bioio-lif` |
 | Something else | Start `ibif-napari` from a terminal and read the messages there; report problems at [github.com/CU-IBIF/Napari_Cellpose/issues](https://github.com/CU-IBIF/Napari_Cellpose/issues). |
@@ -2311,6 +2327,7 @@ datasets to check by eye. The whole procedure, with a sign-off form, is in
 | **Centroid** | Centre of mass of an object |
 | **Channel** | Image of one fluorophore |
 | **Dark-field** | What the camera records with no light: an offset, sometimes with a fixed pattern |
+| **Deconvolution** | Undoing the microscope's blur with the point spread function |
 | **Denoising** | Removing the random pixel-to-pixel noise of an image, keeping its structure |
 | **Flat-field** | How evenly the field is lit and detected; dividing by it corrects shading |
 | **Gate** | A region on a scatter plot (or image) that selects objects |
@@ -2321,6 +2338,7 @@ datasets to check by eye. The whole procedure, with a sign-off form, is in
 | **Neighbourhood** | An object and the objects around it (within a radius or its nearest k); its mix of cell types defines its type |
 | **Phenotype** | A named cell type defined by gates or rules, arranged in a hierarchy |
 | **Pipeline** | An ordered list of Processing steps, run one after the other |
+| **Point spread function (PSF)** | The blurred image the microscope makes of a single point; computed from the optics or measured on beads |
 | **Pseudotime** | Position along an inferred lineage, from its start (Trajectories) |
 | **Primary / secondary objects** | Objects found directly (e.g. nuclei) / built from them (e.g. cells) |
 | **Registration** | Aligning frames (time points or Z planes) so the same structure is in the same place; rigid moves and turns, affine also scales, non-rigid warps locally |
