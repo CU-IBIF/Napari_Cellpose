@@ -38,3 +38,18 @@ jobs:
       # napari 0.10+ needs Qt 6.7+ (its pyqt5 extra is gone). pylibCZIrw writes test CZI files.
       - run: pip install "napari[pyqt6]" nd2 bioio-czi bioio-lif pylibCZIrw skan paramiko matplotlib pytest pytest-qt "vtea-core[graph,umap,opentsne] @ git+https://github.com/winfrees/vtea-python@1007554de00a09ce3b3d4c59db6c1555ba8ff8bf#subdirectory=packages/vtea-core" && pip install -e . --no-deps
       - run: pytest -q
+
+  # IBIF napari's copy of Cellpose 3 (src/ibif_napari/_cellpose3) must give the same results as
+  # real Cellpose 3.1.1.3 (tests/data/cellpose3_reference.npz), next to Cellpose 4 and on the
+  # current PyTorch and NumPy. CPU-only PyTorch keeps the install small.
+  cellpose3-copy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install "cellpose>=4,<5" numba pytest && pip install -e . --no-deps
+      - run: python -c "import cellpose, torch, numpy; from importlib.metadata import version; print('cellpose', version('cellpose'), 'torch', torch.__version__, 'numpy', numpy.__version__)"
+      - run: pytest -q tests/test_cellpose3_port.py
