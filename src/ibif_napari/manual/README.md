@@ -969,6 +969,7 @@ perfect):
 | Whole cells, 2D | F1 1.00, 0.7 s | F1 1.00, 16 s |
 | Whole cells, Z stack | F1 0.70, 2 s | F1 1.00, 18 min |
 
+In the Z stacks Cellpose ran in true 3D and InstanSeg per plane, which is part of the difference in time.
 InstanSeg is far faster without a GPU; Cellpose is the safer choice for noisy images and for
 whole cells in 3D. These are simple synthetic images: try both on a small region of your own.
 
