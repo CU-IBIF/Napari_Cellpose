@@ -3,16 +3,14 @@ of a Z stack (stitched), or in true 3D with a 3D model. See `_stardist`."""
 from __future__ import annotations
 
 import numpy as np
-from napari.layers import Image, Labels, Shapes
+from napari.layers import Image, Labels
 from napari.qt.threading import thread_worker
 from qtpy.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
     QLabel,
-    QProgressBar,
     QPushButton,
     QSpinBox,
     QVBoxLayout,
@@ -23,16 +21,14 @@ from . import _record, _stardist, steps
 from ._channel_picker import ImagePicker, resolve_image
 from ._classic_widget import _crop_translate, _float_spin, _index_tag
 from ._process import Cancelled
-from ._region import add_region_layer, painted_mask, region_crop
+from ._region import painted_mask, region_crop
+from ._run_panel import SCOPE_CURRENT, RunPanel
 from ._util import current_volume, layer_axes
 from ._util import on_rename
 
 MODE_PLANES = "2D model per plane, stitched"
 MODE_3D = "True 3D (3D model)"
 MODES = {MODE_PLANES: "planes", MODE_3D: "3d"}
-SCOPE_CURRENT = "Current time point / position"
-SCOPE_ALL = "Every time point / position"
-WHOLE_IMAGE = "(whole image)"
 MODEL_TIPS = {
     "2D_versatile_fluo": "Fluorescent nuclei (StarDist's versatile model)",
     "2D_versatile_he": "Nuclei in H&E-stained brightfield (RGB) images",
@@ -77,16 +73,13 @@ def _stardist_step():
     return steps.get("segment.stardist")
 
 
-class StarDistWidget(QWidget):
+class StarDistWidget(RunPanel, QWidget):
     def __init__(self, napari_viewer):
         super().__init__()
         self.viewer = napari_viewer
         import weakref
 
         _widgets[id(napari_viewer)] = weakref.ref(self)
-        self._worker = None
-        self._cancelling = False
-        self._region_syncs = []
         self.process = _stardist.get_process()
         self.device = ""  # where TensorFlow runs StarDist (after a model is loaded)
         layout = QVBoxLayout(self)
@@ -137,37 +130,7 @@ class StarDistWidget(QWidget):
         self.min_size.setValue(15)
         form.addRow("Min size (px)", self.min_size)
 
-        self.scope = QComboBox()
-        self.scope.addItems([SCOPE_CURRENT, SCOPE_ALL])
-        form.addRow("Run on", self.scope)
-        region_row = QHBoxLayout()
-        self.region = QComboBox()
-        self.region.setToolTip("Segment only this area: a Labels layer (painted) or a Shapes layer (rectangle)")
-        draw = QPushButton("Draw…")
-        draw.clicked.connect(self.add_region_layer)
-        region_row.addWidget(self.region, 1)
-        region_row.addWidget(draw)
-        form.addRow("Region", region_row)
-        z_row = QHBoxLayout()
-        self.z_first, self.z_last = QSpinBox(), QSpinBox()
-        z_row.addWidget(self.z_first)
-        z_row.addWidget(QLabel("to"))
-        z_row.addWidget(self.z_last)
-        form.addRow("Z planes", z_row)
-        self.keep_inside = QCheckBox("Drop objects mostly outside the painted area")
-        self.keep_inside.setChecked(True)
-        form.addRow("", self.keep_inside)
-
-        self.run_btn = QPushButton("Run")
-        self.run_btn.clicked.connect(self.run)
-        layout.addWidget(self.run_btn)
-        self.progress = QProgressBar()
-        self.progress.setVisible(False)
-        layout.addWidget(self.progress)
-        self.status = QLabel()
-        self.status.setWordWrap(True)
-        layout.addWidget(self.status)
-        layout.addStretch(1)
+        self._build_run_rows(form, layout)
 
         self.mode.currentTextChanged.connect(self._update_enabled)
         self.region.currentTextChanged.connect(self._update_enabled)
@@ -256,56 +219,17 @@ class StarDistWidget(QWidget):
 
     # ---- layers (as in the Threshold + watershed tab) ----------------------------------------
 
-    def _layer(self, name):
-        return self.viewer.layers[name] if name and name in self.viewer.layers else None
-
     def _refresh_layers(self, event=None):
         images = [l.name for l in self.viewer.layers if isinstance(l, Image) and not l.rgb]
-        regions = [l.name for l in self.viewer.layers if isinstance(l, (Labels, Shapes))
-                   and not {"ibif_cellpose", "ibif_filaments", "ibif_preview"} & set(l.metadata or {})]
         self.image.set_names(images)
-        for combo, extra, names in ((self.region, [WHOLE_IMAGE], regions),):
-            current = combo.currentText()
-            combo.blockSignals(True)
-            combo.clear()
-            combo.addItems(extra + names)
-            if current in extra + names:
-                combo.setCurrentText(current)
-            combo.blockSignals(False)
+        self._refresh_regions()
         self._on_image_changed()
 
     def _on_image_changed(self, *_):
         layer = self._layer(self.image.currentText())
         if layer is not None:
-            axes = layer_axes(layer)
-            nz = layer.data.shape[axes.index("Z")] if "Z" in axes else 1
-            if self.z_last.maximum() != nz - 1 or self.z_last.value() > nz - 1:
-                for spin in (self.z_first, self.z_last):
-                    spin.setRange(0, nz - 1)
-                self.z_first.setValue(0)
-                self.z_last.setValue(nz - 1)
+            self._set_z_range(layer)
         self._update_enabled()
-
-    def add_region_layer(self):
-        layer = self._layer(self.image.currentText())
-        if layer is None:
-            self.status.setText("Choose an image layer first.")
-            return
-        region, sync = add_region_layer(self.viewer, layer, layer_axes(layer),
-                                        (self.z_first.value(), self.z_last.value()), self._grow_z_range)
-        if sync is not None:
-            self._region_syncs.append(sync)
-        self.viewer.layers.selection.active = region
-        self.region.setCurrentText(region.name)
-
-    def _sync_region_ranges(self, *_):
-        self._region_syncs = [s for s in self._region_syncs if s.layer in self.viewer.layers]
-        for sync in self._region_syncs:
-            sync.set_range(self.z_first.value(), self.z_last.value())
-
-    def _grow_z_range(self, first, last):
-        self.z_first.setValue(min(first, self.z_first.value()))
-        self.z_last.setValue(max(last, self.z_last.value()))
 
     # ---- running -----------------------------------------------------------------------------
 
@@ -437,25 +361,6 @@ class StarDistWidget(QWidget):
             self.status.setText(f"{name}: {int(labels.max())} objects (max label).{on}")
 
         return add
-
-    def _on_progress(self, value):
-        if value is None or self._cancelling:
-            return
-        if isinstance(value, str):
-            self.status.setText(value)
-            return
-        done, total = value
-        self.progress.setRange(0, total)
-        self.progress.setValue(done)
-        self.status.setText(f"Segmenting {done + 1} of {total}…")
-
-    def _on_finished(self):
-        self._worker = None
-        self.run_btn.setText("Run")
-        self.progress.setVisible(False)
-        if self._cancelling:
-            self._cancelling = False
-            self.status.setText("Cancelled.")
 
 
 __all__ = ["StarDistWidget", "segmentation_params"]

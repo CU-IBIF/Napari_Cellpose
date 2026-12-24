@@ -276,7 +276,9 @@ def _run_step(protocol, step, values, axis_scale, backends, say, stop, where, re
             resolved[port.name] = (ref, _resolve(ref, values))
     if spec.inputs and all(p.kind == "table" for p in spec.inputs):
         return _run_table_step(protocol, step, spec, resolved, params, backends, say, where)
-    first = next(v for v in resolved.values() if not isinstance(v, list))[1]
+    # The input that sets the axes and size: the first one (a list, for a step of channels only).
+    first = next((v for v in resolved.values() if not isinstance(v, list)), None)
+    first = (first if first is not None else next(iter(resolved.values()))[0])[1]
     axes = first.axes
     spatial = "".join(a for a in axes if a in "ZYX")
     lead = len(axes) - len(spatial)
@@ -405,6 +407,10 @@ def _backend(spec, backends, step=None):
         from .. import _stardist
 
         return _stardist.get_process()
+    if spec.key == "segment.instanseg":
+        from .. import _instanseg
+
+        return _instanseg.get_process()
     from .. import _process
 
     if os.environ.get(CELLPOSE_BACKEND):

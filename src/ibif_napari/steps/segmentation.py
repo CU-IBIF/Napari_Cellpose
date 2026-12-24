@@ -1,4 +1,4 @@
-"""Segmentation steps: Cellpose, Threshold + watershed and StarDist on one block.
+"""Segmentation steps: Cellpose, Threshold + watershed, StarDist and InstanSeg on one block.
 
 A painted region is the optional `mask` input: objects mostly outside it are dropped, as
 the Segmentation tabs do with *Drop cells mostly outside the painted area*. Cropping to the
@@ -163,4 +163,54 @@ STARDIST = register(Step(
     run=_run_stardist, prepare=_prepare_stardist, params=STARDIST_PARAMS, gpu=True,
     inputs=(Port("image", "image", "Image"), Port("mask", "mask", "Painted region", optional=True)),
     outputs=(Port("labels", "labels", "Objects"),),
+))
+
+
+# ---- InstanSeg ------------------------------------------------------------------------
+
+INSTANSEG_PARAMS = (
+    Param("model", "Model", "text", "fluorescence_nuclei_and_cells", tip="A built-in model name, or a model file"),
+    Param("gpu", "Use GPU", "bool", True, tip="When there is one"),
+    Param("find", "Find", "choice", "both", options=("both", "cells", "nuclei")),
+    Param("pixel_size", "Pixel size", "float", None, optional=True, minimum=0.0, decimals=4, unit="µm",
+          tip="Empty: the image's own"),
+    Param("seed_threshold", "Detection threshold", "float", None, optional=True, minimum=0.0, maximum=1.0),
+    Param("mask_threshold", "Outline threshold", "float", None, optional=True, minimum=0.0, maximum=1.0),
+    Param("stitch_threshold", "Stitch threshold", "float", 0.3, minimum=0.0, maximum=1.0),
+    Param("min_size", "Min size", "int", 15, minimum=0, unit="px"),
+)
+
+
+def _prepare_instanseg(settings, ctx):
+    if ctx.backend is None:
+        raise ValueError("InstanSeg needs its process")
+    for message in ctx.backend.load(settings["model"], settings["gpu"]):
+        if message:
+            yield message
+
+
+def _run_instanseg(inputs, settings, ctx):
+    if ctx.backend is None:
+        raise ValueError("InstanSeg needs its process")
+    channels = inputs["channels"]
+    channels = list(channels.values()) if isinstance(channels, dict) else list(channels)
+    nuclei = inputs.get("nuclei")
+    params = {**settings, "pixel_size": settings["pixel_size"] or (ctx.spacing[-1] if ctx.spacing else None)}
+    out = yield from ctx.backend.call("segment", np.stack([np.asarray(c) for c in channels]),
+                                      None if nuclei is None else np.asarray(nuclei), **params)
+    labels = _keep_inside(out["labels"], inputs.get("mask"))
+    found = {"labels": labels}
+    if out["nuclei"] is not None:  # the nuclei of the cells kept
+        found["nuclei"] = np.where(np.isin(out["nuclei"], np.unique(labels)), out["nuclei"], 0)
+    return found
+
+
+INSTANSEG = register(Step(
+    key="segment.instanseg", title="InstanSeg", section="Segmentation",
+    description="Nuclei and whole cells in one run, from any number of channels, per plane",
+    run=_run_instanseg, prepare=_prepare_instanseg, params=INSTANSEG_PARAMS, gpu=True,
+    inputs=(Port("channels", "images", "Channels"), Port("nuclei", "image", "Nuclear channel", optional=True),
+            Port("mask", "mask", "Painted region", optional=True)),
+    outputs=(Port("labels", "labels", "Cells (or nuclei, when only those are found)"),
+             Port("nuclei", "labels", "Nuclei", optional=True)),
 ))

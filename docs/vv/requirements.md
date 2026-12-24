@@ -18,6 +18,7 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-SEG-07 | Segmentation | Threshold + watershed does each step as specified | Segmentation section, Threshold + watershed tab | verification |
 | VV-SEG-08 | Segmentation | Threshold + watershed finds nuclei in 2D and 3D | Segmentation section, Threshold + watershed tab (3D, and 2D per plane + stitch) | validation |
 | VV-SEG-10 | Segmentation | StarDist finds nuclei in 2D and per plane in 3D | Segmentation section, StarDist tab (2D_versatile_fluo; Z stacks: 2D model per plane, stitched) | validation |
+| VV-SEG-14 | Segmentation | InstanSeg finds nuclei and whole cells in one run | Segmentation section, InstanSeg tab | validation |
 | VV-SEG-09 | Segmentation | Touching nuclei are split by the watershed | Segmentation section, Threshold + watershed tab: Split touching objects | validation |
 | VV-SEG-11 | Segmentation | Sum channels adds the channels exactly, without overflow | Segmentation section, all tabs: Image, Sum channels | verification |
 | VV-SEG-12 | Segmentation | Whole cells are found in the sum of a nuclear and a cytoplasm channel | Segmentation section, Threshold + watershed tab: Image, Sum channels | validation |
@@ -255,6 +256,25 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - 3D per plane, stitched: F1 at IoU 0.5 >= 0.9
 
 *scenes: `nuclei_2d`, `nuclei_3d`; needs: stardist*
+
+## VV-SEG-14: InstanSeg finds nuclei and whole cells in one run
+
+**Requirement.** The InstanSeg tab shall segment nuclei in 2D and, plane by plane with the planes stitched, in a Z stack; and whole cells with their nuclei from several channels in one run, each nucleus with the number of its cell.
+
+**Feature.** Segmentation section, InstanSeg tab
+
+**Method.** Test with real InstanSeg on the CPU and the tab's defaults: single_channel_nuclei on nuclei_2d and nuclei_3d; fluorescence_nuclei_and_cells (Cells and nuclei) on the nuclear and cytoplasm channels of cells_2d, and of cells_3d with the nuclear channel chosen. Whole cells in the Z stack are reported without a limit: the model is 2D and splits some of them between planes. Where Cellpose runs too, its results on the same scenes, and both methods' on the noise scenes, are listed side by side, without a limit.
+
+**Acceptance criteria.**
+
+- nuclei, 2D: F1 at IoU 0.5 >= 0.9 and mean IoU >= 0.8
+- nuclei, 3D per plane, stitched: F1 at IoU 0.5 >= 0.9
+- whole cells, 2D: F1 at IoU 0.5 >= 0.85 and mean IoU >= 0.8
+- their nuclei, 2D: F1 at IoU 0.5 >= 0.85
+- their nuclei, 3D, with the nuclear channel: F1 at IoU 0.5 >= 0.7
+- every nucleus has the number of the cell it lies in
+
+*scenes: `nuclei_2d`, `nuclei_3d`, `cells_2d`, `cells_3d`, `snr_20`, `snr_8`, `snr_4`, `snr_2`; needs: instanseg*
 
 ## VV-SEG-09: Touching nuclei are split by the watershed
 

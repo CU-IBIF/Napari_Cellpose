@@ -27,8 +27,8 @@ def main(argv=None):
         "--download-models",
         action="store_true",
         help="download the Cellpose model weights, Cellpose 3's models (cyto3, nuclei, cyto2, cyto) for "
-             "an environment with Cellpose 3, and StarDist's default model when StarDist is installed, "
-             "then exit (run after installing and after upgrading)",
+             "an environment with Cellpose 3, and the models of StarDist (its default) and InstanSeg "
+             "when those are installed, then exit (run after installing and after upgrading)",
     )
     parser.add_argument(
         "--no-cellpose3",
@@ -80,13 +80,14 @@ def download_models(model=None, cellpose3=True, restoration=False):
     """The models IBIF napari uses: the installed Cellpose's default (or `model`), Cellpose 3's
     models (run by IBIF napari's copy of Cellpose 3 next to Cellpose 4, or by an environment
     with Cellpose 3: Cellpose keeps its models in one folder for every version), Cellpose 3's
-    restoration models for cells and nuclei when `restoration`, and StarDist's default model
-    when StarDist is installed."""
-    from . import _cellpose, _stardist
+    restoration models for cells and nuclei when `restoration`, and the models of StarDist
+    (its default one) and InstanSeg when those are installed."""
+    from . import _cellpose, _instanseg, _stardist
 
     names = [model] if model else _cellpose.builtin_models()[:1]
     stardist, _ = _stardist.available()
-    if not names and not stardist and not cellpose3:
+    instanseg, _ = _instanseg.available()
+    if not names and not stardist and not instanseg and not cellpose3:
         print("Cellpose is not installed.", file=sys.stderr)
         return 1
     for name in names:
@@ -125,6 +126,9 @@ def download_models(model=None, cellpose3=True, restoration=False):
             failed = True
     if stardist and _stardist.download():  # its default model, when it is installed
         print("Could not download StarDist's model; see the user guide, section 7.7.", file=sys.stderr)
+        failed = True
+    if instanseg and _instanseg.download():
+        print("Could not download InstanSeg's models; see the user guide, section 7.8.", file=sys.stderr)
         failed = True
     if failed:
         return 1

@@ -195,6 +195,14 @@ def _missing(ctx, req):
                     ok, why = False, f"the StarDist model could not be loaded ({e})"
             if not ok:
                 return why
+        if need == "instanseg":
+            from .. import _instanseg
+
+            ok, why = _instanseg.available()
+            if ok and _instanseg.download(report=ctx.log):
+                ok, why = False, "InstanSeg's models could not be downloaded"
+            if not ok:
+                return why
         if need == "napari" and find_spec("napari") is None:
             return "napari is not installed"
         if need == "czi" and (find_spec("pylibCZIrw") is None or find_spec("bioio_czi") is None):
@@ -608,6 +616,71 @@ def _stardist_nuclei(ctx, res):
     res.metrics = {r["scene"]: {k: v for k, v in r.items() if k != "scene"} for r in rows}
     res.evidence.append("; ".join(f"{r['scene']}: F1 {r['f1@0.5']:.3f}, mean IoU {r['mean_iou']:.3f}, "
                                   f"{r['seconds']:.1f} s" for r in rows) + " (StarDist 2D_versatile_fluo).")
+
+
+@check("VV-SEG-14")
+def _instanseg_cells(ctx, res):
+    from .. import _instanseg
+
+    nuclei_model = _instanseg.NUCLEI_ONLY[0]
+    rows, found = [], {}
+
+    def add(method, scene, what, truth, pred, seconds):
+        m = metrics.match(truth, pred)
+        rows.append({"method": method, "scene": scene, "objects": what, **metrics.summary(m), "seconds": seconds})
+        return m
+
+    def run(scene, channels, nuclear=None, **params):
+        sc = ctx.scene(scene)
+        start = time.time()
+        out = _instanseg.segment(np.stack([sc.acquired[c] for c in channels]),
+                                 None if nuclear is None else sc.acquired[nuclear], pixel_size=sc.spec.spacing[-1],
+                                 min_size=15, **params)
+        return sc, out, time.time() - start
+
+    for scene in ("nuclei_2d", "nuclei_3d", "snr_20", "snr_8", "snr_4", "snr_2"):
+        sc, out, seconds = run(scene, ["nuclei"], model=nuclei_model, find="nuclei")
+        found[scene] = add("InstanSeg", scene, "nuclei", sc.nuclei, out["labels"], seconds)
+        if scene in ("nuclei_2d", "nuclei_3d"):
+            res.figures.append((f"{scene}: truth and InstanSeg outlines",
+                                seg_figure(sc.acquired["nuclei"], sc.nuclei, out["labels"], f"InstanSeg {scene}")))
+    inside = []
+    for scene, nuclear in (("cells_2d", None), ("cells_3d", "nuclei")):
+        sc, out, seconds = run(scene, ["nuclei", "cytoplasm"], nuclear, find="both")
+        found[scene] = add("InstanSeg", scene, "cells", sc.cells, out["labels"], seconds)
+        found[f"{scene} nuclei"] = add("InstanSeg", scene, "nuclei", sc.nuclei, out["nuclei"], seconds)
+        cells, nuclei = out["labels"], out["nuclei"]
+        for i in np.unique(nuclei[nuclei > 0]):
+            under = cells[(nuclei == i) & (cells > 0)]
+            inside.append(under.size > 0 and int(np.bincount(under).argmax()) == int(i))
+        res.figures.append((f"{scene}: true and InstanSeg whole cells",
+                            seg_figure(sc.acquired["cytoplasm"], sc.cells, cells, f"InstanSeg {scene}")))
+
+    f1, iou, limit = "f1@0.5", "mean_iou", ctx.limits
+    res.check("nuclei, 2D: F1 at IoU 0.5", found["nuclei_2d"][f1], ">=", limit["is2d_f1"])
+    res.check("nuclei, 2D: mean IoU", found["nuclei_2d"][iou], ">=", limit["is2d_iou"])
+    res.check("nuclei, 3D per plane: F1 at IoU 0.5", found["nuclei_3d"][f1], ">=", limit["is3d_f1"])
+    res.check("whole cells, 2D: F1 at IoU 0.5", found["cells_2d"][f1], ">=", limit["is_cells_f1"])
+    res.check("whole cells, 2D: mean IoU", found["cells_2d"][iou], ">=", limit["is_cells_iou"])
+    res.check("their nuclei, 2D: F1 at IoU 0.5", found["cells_2d nuclei"][f1], ">=", limit["is_cells_f1"])
+    res.check("their nuclei, 3D: F1 at IoU 0.5", found["cells_3d nuclei"][f1], ">=", limit["is_nuclei_3d_f1"])
+    res.check("every nucleus has its cell's number", bool(inside) and all(inside), "is", True)
+
+    compared = getattr(ctx, "backend_ok", False)
+    if compared:  # the suite's own segmentation (real Cellpose in the V&V workflow), for comparison
+        name = ctx.backend.name
+        for scene in ("nuclei_2d", "nuclei_3d", "snr_20", "snr_8", "snr_4", "snr_2"):
+            pred, seconds = ctx.predict(scene)
+            add(name, scene, "nuclei", ctx.scene(scene).nuclei, pred, seconds)
+        for scene in ("cells_2d", "cells_3d"):
+            pred, seconds = ctx.predict(scene, "cells")
+            add(name, scene, "cells", ctx.scene(scene).cells, pred, seconds)
+    table = pd.DataFrame(rows).sort_values(["scene", "objects", "method"], kind="stable").reset_index(drop=True)
+    res.tables["methods compared"] = table
+    res.metrics = {f"{r['method']} {r['scene']} {r['objects']}": {k: r[k] for k in (f1, iou, "seconds")} for r in rows}
+    res.evidence.append("F1 at IoU 0.5 / mean IoU: " + "; ".join(
+        f"{r['method']}, {r['scene']} {r['objects']} {r[f1]:.2f} / {r[iou]:.2f} ({r['seconds']:.1f} s)" for r in rows)
+        + ("." if compared else ". Not compared with Cellpose, which is not available here."))
 
 
 @check("VV-SEG-09")

@@ -58,6 +58,9 @@ Cellpose from a [facility GPU server](docs/facility-server.md) or a
   background when it starts; see the user guide, 7.7),
   segments star-convex objects such as nuclei with StarDist's pretrained 2D models, per
   plane and stitched in Z stacks, or in true 3D with a 3D model folder of your own.
+  A fourth tab, **InstanSeg** (optional install: `pip install "ibif-napari[instanseg]"`, which
+  needs PyTorch below 2.16; see the user guide, 7.8), finds nuclei and whole cells in one run
+  from any number of channels, numbering each nucleus like its cell; Z stacks per plane, stitched.
 - **Secondary objects**: builds on a first segmentation (e.g. Cellpose nuclei).
   *Expand* grows every object by a distance without merging neighbours; *Ring* makes a
   band around each object (gap + width); *Rim* the band just inside its edge; *Whole cells

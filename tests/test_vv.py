@@ -226,6 +226,38 @@ def test_cellpose_spots_check_runs_with_a_stand_in(monkeypatch):
     assert list(res.tables["cellpose spots"]["scene"]) == ["2D seed 0", "3D seed 0"]
 
 
+def test_instanseg_check_runs_with_a_stand_in(monkeypatch, quick_truth):
+    """VV-SEG-14 needs real InstanSeg (run in the V&V workflow); here its code runs on a
+    stand-in that gives the truth, once as it is and once with cells and nuclei unpaired."""
+    from types import SimpleNamespace
+
+    from ibif_napari import _instanseg
+    from ibif_napari.vv import checks
+    from ibif_napari.vv.requirements import BY_ID, LIMITS
+
+    scenes, shift = {}, [0]
+
+    def scene(name):
+        scenes["now"] = scenes.setdefault(name, synth.load(quick_truth / name))
+        return scenes["now"]
+
+    def segment(images, nuclei=None, *, find, **params):
+        sc = scenes["now"]
+        if find == "nuclei":
+            return {"labels": sc.nuclei, "nuclei": None}
+        return {"labels": sc.cells, "nuclei": np.where(sc.nuclei > 0, sc.nuclei + shift[0], 0)}
+
+    monkeypatch.setattr(_instanseg, "segment", segment)
+    ctx = SimpleNamespace(limits=LIMITS, scene=scene)
+    for shift[0], status in ((0, "PASS"), (1, "FAIL")):
+        res = checks.Result(BY_ID["VV-SEG-14"])
+        checks.CHECKS["VV-SEG-14"](ctx, res)
+        res.finish()
+        assert res.status == status and len(res.criteria) == 8
+        assert [c["passed"] for c in res.criteria[:7]] == [True] * 7  # only the numbers differ
+    assert "Not compared with Cellpose" in res.evidence[-1]
+
+
 def test_stardist_checks_run_with_a_stand_in(monkeypatch, quick_truth):
     """VV-SEG-10 and VV-SEC-08 need real StarDist (run in CI); here their code runs on a
     stand-in that finds the bright connected areas."""

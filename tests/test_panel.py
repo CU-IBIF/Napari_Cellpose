@@ -46,7 +46,7 @@ def test_opens_on_configuration_and_switches(panel):
 
     seg = panel.pages["segmentation"]
     assert isinstance(seg, SegmentationWidget) and isinstance(seg.cellpose, CellposeWidget)
-    assert [seg.tabs.tabText(i) for i in range(seg.tabs.count())] == ["Cellpose", "Threshold + watershed", "StarDist"]
+    assert [seg.tabs.tabText(i) for i in range(seg.tabs.count())] == ["Cellpose", "Threshold + watershed", "StarDist", "InstanSeg"]
     assert isinstance(seg.show_tab(CLASSIC_TAB), ClassicWidget) and seg.tabs.currentWidget() is seg.classic
     assert not panel.buttons["configuration"].isChecked()
     assert isinstance(panel.show_section("save_workspace"), WorkspaceWidget)

@@ -35,7 +35,7 @@ STATUSES = ("finished", "failed", "cancelled")
 
 # Packages whose version can change the results; recorded when a session starts.
 PACKAGES = ("ibif-napari", "napari", "numpy", "scipy", "scikit-image", "pandas", "dask", "cellpose", "torch",
-            "stardist", "tensorflow", "vtea-core", "nd2", "bioio", "bioio-czi", "bioio-lif", "tifffile")
+            "stardist", "tensorflow", "instanseg-torch", "vtea-core", "nd2", "bioio", "bioio-czi", "bioio-lif", "tifffile")
 
 # What a reader of the record calls each event; steps of the library use their own title.
 TITLES = {
