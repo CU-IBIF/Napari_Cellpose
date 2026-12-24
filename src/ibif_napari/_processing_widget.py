@@ -156,6 +156,13 @@ class ProcessingWidget(QWidget):
         self.psf_box.setVisible(False)
         layout.addWidget(self.psf_box)
 
+        self.train_btn = QPushButton("Train a model for your microscope…")
+        self.train_btn.setToolTip("Make a deep-learning deconvolution model for another objective, voxel size or "
+                                  "wavelength")
+        self.train_btn.clicked.connect(lambda: self.open_training())
+        self.train_btn.setVisible(False)
+        layout.addWidget(self.train_btn)
+
         run_form = QFormLayout()
         layout.addLayout(run_form)
         self.run_on = QComboBox()
@@ -386,6 +393,7 @@ class ProcessingWidget(QWidget):
         while self.settings_form.rowCount():
             self.settings_form.removeRow(0)
         self._editors = {}
+        self.train_btn.setVisible(spec is not None and spec.key == "dl_deconvolution")
         self.psf_box.setVisible(spec is not None and spec.key == "deconvolution" and index is not None)
         if spec is None:
             self.step_title.setText("")
@@ -585,6 +593,31 @@ class ProcessingWidget(QWidget):
                 self.export_transforms(path)
             except ValueError as e:
                 self.status.setText(str(e))
+
+    # ---- training a model ----------------------------------------------------------------
+
+    def open_training(self):
+        """The window that trains a deep-learning deconvolution model; returns it."""
+        from ._rln_training_dialog import TrainingDialog
+
+        self._refresh_run_on()
+        given = next((s.params["measured_psf"] for s in self.pipeline
+                      if s.key == "deconvolution" and s.params["measured_psf"]), None)
+        if given:  # one PSF: a model is for one channel
+            given = dict(list(given.items())[:1])
+        self._training = TrainingDialog(self.viewer, self, self._targets, given)
+        self._training.trained.connect(self._model_trained)
+        self._training.show()
+        return self._training
+
+    def _model_trained(self, name):
+        """Choose the new model in the step shown."""
+        i = self.selected_index()
+        if i is not None and self.pipeline.steps[i].key == "dl_deconvolution":
+            step = self.pipeline.set_params(i, model=name)
+            self._show_step(step.spec, i)
+        elif self._selected_key() == "dl_deconvolution":
+            self._library_selected()
 
     # ---- measured PSF --------------------------------------------------------------------
 

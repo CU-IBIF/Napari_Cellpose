@@ -1,7 +1,8 @@
-"""The user guide's picture of the Processing section (§6.1): illumination correction and
-Noise2Void in the pipeline, after a run, with the illumination results below.
+"""The user guide's pictures of the Processing section (§6.1): illumination correction and
+Noise2Void in the pipeline, after a run, with the illumination results below; and the window that
+trains a deconvolution model.
 
-Only the panel is pictured (no image canvas), so this runs without a display:
+Only the panels are pictured (no image canvas), so this runs without a display:
 
     QT_QPA_PLATFORM=offscreen python processing_shots.py ../../../src/ibif_napari/manual/images
 
@@ -66,4 +67,13 @@ panel.show()
 pump(0.5)
 img = panel.grab()
 img.save(str(OUT / "24_processing.png"))
+print("saved", img.width(), img.height())
+
+panel.add_step("dl_deconvolution")
+dialog = panel.open_training()
+dialog.setStyleSheet(get_stylesheet("dark"))
+dialog.resize(560, dialog.sizeHint().height())
+pump(0.5)
+img = dialog.grab()
+img.save(str(OUT / "25_train_model.png"))
 print("saved", img.width(), img.height())

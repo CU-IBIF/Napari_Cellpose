@@ -28,7 +28,8 @@ Cellpose from a [facility GPU server](docs/facility-server.md) or a
   from a library of steps (stack registration over time or Z; deconvolution with a
   computed PSF, or one measured from beads, for confocal, spinning-disk, widefield and two-photon microscopes, on the
   GPU when there is one; deep-learning deconvolution with a Richardson–Lucy Network and
-  bundled models for 60× oil and 20× air confocal and spinning-disk microscopes;
+  bundled models for 60× oil and 20× air confocal and spinning-disk microscopes, and
+  training of models for others;
   Cellpose 3's denoising, deblurring and upsampling, to make poor images easier to segment;
   illumination correction with BaSiC; denoising with Noise2Void, trained on the images
   themselves; spectral unmixing of filter channels and lambda stacks, with spectra from
