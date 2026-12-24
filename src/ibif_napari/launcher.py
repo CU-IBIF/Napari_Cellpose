@@ -36,6 +36,12 @@ def main(argv=None):
         help="with --download-models: leave out Cellpose 3's models (about 100 MB)",
     )
     parser.add_argument(
+        "--restoration",
+        action="store_true",
+        help="with --download-models: also Cellpose 3's restoration models for cells (cyto3) and "
+             "nuclei (denoise, deblur, upsample, one-click; about 210 MB), for Processing",
+    )
+    parser.add_argument(
         "--download-stardist-models",
         nargs="*",
         metavar="MODEL",
@@ -45,7 +51,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     if args.download_models:
-        return download_models(args.model, cellpose3=not args.no_cellpose3)
+        return download_models(args.model, cellpose3=not args.no_cellpose3, restoration=args.restoration)
     if args.download_stardist_models is not None:
         return download_stardist_models(args.download_stardist_models)
 
@@ -70,10 +76,12 @@ def main(argv=None):
     return 0
 
 
-def download_models(model=None, cellpose3=True):
+def download_models(model=None, cellpose3=True, restoration=False):
     """The models IBIF napari uses: the installed Cellpose's default (or `model`), Cellpose 3's
-    models (for an environment with Cellpose 3 on this computer: Cellpose keeps its models in
-    one folder for every version), and StarDist's default model when StarDist is installed."""
+    models (run by IBIF napari's copy of Cellpose 3 next to Cellpose 4, or by an environment
+    with Cellpose 3: Cellpose keeps its models in one folder for every version), Cellpose 3's
+    restoration models for cells and nuclei when `restoration`, and StarDist's default model
+    when StarDist is installed."""
     from . import _cellpose, _stardist
 
     names = [model] if model else _cellpose.builtin_models()[:1]
@@ -100,6 +108,21 @@ def download_models(model=None, cellpose3=True):
             except RuntimeError as e:
                 print(f"Could not download Cellpose 3's models: {e}", file=sys.stderr)
                 failed = True
+    if restoration:
+        names = [_cellpose.restoration_model(t, k) for k in ("cyto3", "nuclei") for t in _cellpose.RESTORATION_TASKS]
+        missing = [n for n in names if not (_cellpose.models_dir() / n).exists()]
+        if missing:
+            print(f"Cellpose 3's restoration models ({', '.join(missing)}):", flush=True)
+        try:
+            for name in missing:
+                last = None
+                for message in _cellpose.ensure_restoration_weights(name):
+                    if message and message.split(":")[0] != last:
+                        last = message.split(":")[0]
+                        print(message, flush=True)
+        except RuntimeError as e:
+            print(f"Could not download Cellpose 3's restoration models: {e}", file=sys.stderr)
+            failed = True
     if stardist and _stardist.download():  # its default model, when it is installed
         print("Could not download StarDist's model; see the user guide, section 7.7.", file=sys.stderr)
         failed = True
