@@ -25,6 +25,7 @@ from qtpy.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QProgressBar,
@@ -740,6 +741,8 @@ class _MappingEditor(QWidget):
 def _editor(p, value):
     if p.kind == "mapping":
         w = _MappingEditor(value or {})
+    elif p.kind == "text":
+        w = QLineEdit(str(value or ""))
     elif p.kind == "bool":
         w = QCheckBox()
         w.setChecked(bool(value))
@@ -768,6 +771,8 @@ def _editor(p, value):
 def _connect(w, p, setter):
     if p.kind == "mapping":
         w.cleared.connect(setter)
+    elif p.kind == "text":
+        w.textChanged.connect(setter)
     elif p.kind == "bool":
         w.toggled.connect(setter)
     elif p.kind == "choice":

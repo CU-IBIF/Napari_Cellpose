@@ -30,7 +30,8 @@ Cellpose from a [facility GPU server](docs/facility-server.md) or a
   GPU when there is one; deep-learning deconvolution with a Richardson–Lucy Network and
   bundled models for 60× oil and 20× air confocal and spinning-disk microscopes;
   Cellpose 3's denoising, deblurring and upsampling, to make poor images easier to segment;
-  illumination correction with BaSiC), each with its settings. It makes new
+  illumination correction with BaSiC; denoising with Noise2Void, trained on the images
+  themselves), each with its settings. It makes new
   `<channel> [processed]` layers, and is saved with the workspace or as JSON.
 - **Painting labels in the 3D view** works on any labels layer (napari's own brush in 3D
   only re-paints existing labels). The *3D brush* setting in Configuration picks

@@ -138,7 +138,7 @@ RQ-PROC-08's rule.
 | **D2** | RLN inference | `_restoration/` package: RLN module (PyTorch port of the MIT RLN package), tiled inference, normalisation, model registry and cards; Processing step; one bundled synthetic model for a common objective (e.g. 60×/1.4 oil, 520 nm) | RQ-DL-01, 02, 04; VV-DL-01, 02, 04 |
 | **D3** | Training | Phantom generator (Python port of the published recipe), synthetic and deconvolved-target modes, CLI and dialog; local GPU, server and Slurm; paired-data acquisition protocol | RQ-DL-03 (two modes, three places); VV-DL-03, 06 |
 | **D4** | Server, cluster, measurement guard | Server registry of models, `/status` lists them; guard in Measurements/Cytometry | RQ-DL-05, 06; VV-DL-05 |
-| **D5** | Denoising: CAREamics (N2V, N2N, CARE) + fine-tune | `restoration` extra; N2V first (no pairs), then N2N and CARE on the requester's paired data; model import/export in bioimage.io format; fine-tuning RLN | RQ-DL-01/03 complete; VV-DL-07 |
+| **D5** (N2V built in 0.52.0 as our own code, `_restoration/n2v.py`: CAREamics needs zarr 3, vtea-core zarr 2) | Denoising: CAREamics (N2V, N2N, CARE) + fine-tune | `restoration` extra; N2V first (no pairs), then N2N and CARE on the requester's paired data; model import/export in bioimage.io format; fine-tuning RLN | RQ-DL-01/03 complete; VV-DL-07 |
 | **D6** | Real-data acceptance | Requester's datasets: widefield and confocal, a thick tissue stack | §5.3 met; sign-off |
 | *later* | DeAbe-style depth aberration; multiview fusion | — | Separate plan |
 

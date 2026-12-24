@@ -239,6 +239,22 @@ the environment itself. Both sides run the same IBIF napari code
   reported, with no limit, as is the effect on Cellpose 4's default model.
 - **VV-CP3-05 (verification):** the time of a 2D run, fastest of 7, on the CPU.
 
+## Illumination correction and Noise2Void
+
+These run on every V&V run; neither needs a download. VV-DL-07 needs PyTorch.
+
+- **VV-ILL-01 (validation):** the shading left after correction, on synthetic cells under a known
+  field, for sparse cells and for packed ones. Packed cells look partly like shading, so their
+  limit is wider (5% against 1%).
+- **VV-ILL-02 (verification):** an even image is not changed, the intensity of equal cells
+  agrees across the field after correction, and a known decay with depth is found.
+- **VV-DL-07 (validation):** Noise2Void against the best Gaussian blur, on images with known
+  noise-free truth at two noise levels; also the mean intensity, an image of only noise, and the
+  same result in tiles as in one piece. It trains networks, so it takes about 4 minutes on a CPU.
+
+The scenes are synthetic and the noise is independent from pixel to pixel. Real cameras also have
+patterns that Noise2Void keeps, so look at the results on real images as well.
+
 ## Adding a requirement
 
 1. Add a `Requirement` to `REQUIREMENTS` in `requirements.py`: a new ID, the feature it

@@ -70,7 +70,7 @@ flowchart LR
 | Section | What it is for | Main method |
 |---|---|---|
 | Configuration | Move through time points, stage positions and Z; turn channels on and off; 2D/3D view | — |
-| Processing | Correct the image before segmenting it: an ordered pipeline of steps | Stack registration (translation, rigid, affine, non-rigid; after IMART); deconvolution (Richardson–Lucy, or Wiener–Butterworth after Guo et al. 2020) with a computed PSF; deep-learning deconvolution (RLN, Li et al. 2022); denoising, deblurring and upsampling with Cellpose 3's networks (Stringer & Pachitariu 2025); illumination correction (BaSiC, Peng et al. 2017) |
+| Processing | Correct the image before segmenting it: an ordered pipeline of steps | Stack registration (translation, rigid, affine, non-rigid; after IMART); deconvolution (Richardson–Lucy, or Wiener–Butterworth after Guo et al. 2020) with a computed PSF; deep-learning deconvolution (RLN, Li et al. 2022); denoising, deblurring and upsampling with Cellpose 3's networks (Stringer & Pachitariu 2025); illumination correction (BaSiC, Peng et al. 2017); denoising trained on the images themselves (Noise2Void, Krull et al. 2019) |
 | Segmentation | Find each nucleus or cell and give it a number | [Cellpose](https://www.cellpose.org) or StarDist deep-learning segmentation, or a classical threshold + watershed (no GPU needed) |
 | Secondary objects | Build whole cells, cytoplasm, rings or rims from the first objects, find inclusions (vesicles, puncta, nucleoli) inside them, and combine two segmentations with AND, OR, NOT or XOR | Distance transforms, seeded watershed; inclusions by intensity + watershed, Cellpose or StarDist; logic operators on labels |
 | Measurements | Measure every object: size, position and intensity in every channel | Per-object statistics |
@@ -337,6 +337,10 @@ after the other, top to bottom.
 
 The library has:
 
+- **Illumination correction (BaSiC)** (Peng et al. 2017): evens out a field that is brighter
+  in the middle than at the edges, and optionally the dimming with depth (see below).
+- **Denoising (Noise2Void)** (Krull et al. 2019): removes pixel-to-pixel noise with a small
+  network trained on your noisy images, with no clean images needed (see below).
 - **Stack registration**: corrects movement between time points or Z planes (for example
   drift, breathing or heartbeat in intravital imaging).
 - **Deconvolution (Richardson–Lucy)**: undoes the microscope's blur, so objects are sharper
@@ -347,8 +351,13 @@ The library has:
 - **Cellpose 3 restoration**: denoises, deblurs or upsamples noisy, blurred or coarsely sampled
   images with Cellpose 3's networks (Stringer & Pachitariu 2025), so that cells and nuclei are
   easier to segment (see below).
-- **Illumination correction (BaSiC)** (Peng et al. 2017): evens out a field that is brighter
-  in the middle than at the edges, and optionally the dimming with depth (see below).
+
+Few images need every step. When you use several, this order suits their assumptions:
+**illumination correction** first (it needs the field where the camera saw it), then
+**denoising** (it needs noise that nothing has smoothed), then **registration**, then
+**deconvolution**. Add one step at a time and look at its result before adding the next.
+
+![The Processing section with illumination correction and Noise2Void in the pipeline](images/24_processing.png)
 
 **Illumination correction** settings:
 
@@ -381,6 +390,26 @@ and *day2 GFP*). A saved pipeline keeps the field.
 On a server or cluster, illumination correction runs on this computer before the image is sent,
 because the server gets one position at a time. Intensities may be measured on the corrected
 image.
+
+**Denoising (Noise2Void)** settings:
+
+- **Network**: **train on these images** (one network per channel), or a network saved before. Use a
+  saved one only on images taken with the same settings.
+- **Mode**: **2D** works plane by plane; **3D** also uses the planes above and below, which helps
+  when they are close together, and takes longer. 3D needs at least 4 planes.
+- **Training steps**: 400 is a good start. On a CPU that takes a few minutes per channel; a GPU is
+  much faster.
+- **Save the network as**: a name, to use the network again. Networks are kept on this computer in
+  `~/.ibif-napari/restoration-models`, so this setting cannot be used in a run on a server. On a
+  server, each position trains its own network.
+- **Use the GPU**: runs on the GPU when PyTorch finds one.
+
+Noise2Void differs from **Cellpose 3 restoration**, which is trained beforehand on cells and nuclei
+to help Cellpose find them. Noise2Void learns from your own images, so it suits other structures
+too. It removes noise that differs from one pixel to the next. Stripes and camera patterns stay,
+and it does not work on images that were already smoothed, resampled, moved or deconvolved, so put
+it before those steps. As with the other networks, segment the result and measure the raw image;
+Measurements warns if you choose the denoised one.
 
 **Stack registration** settings:
 
@@ -2113,7 +2142,11 @@ and reproducible (Senft et al. 2023; Aaron & Chew 2021; Schmied et al. 2024):
 - Keep raw data unchanged. Display settings (contrast, colours) do not change measurements,
   but processing does: the Processing section makes new layers and keeps the originals. Check
   a registration by playing the processed layer, and measure intensities on the layer you
-  intend to report (interpolation smooths noise a little).
+  intend to report (interpolation smooths noise a little). After illumination correction, look at
+  the field: it should be smooth, with no cells in it. Treat all conditions the same way, with
+  the same field where the optics are the same.
+- Segment denoised images, but measure the raw or illumination-corrected ones. Compare the
+  denoised image with the raw one: a structure you cannot find in the raw image is not evidence.
 - Save a workspace and the exported tables for each analysis.
 
 **What to report in your methods section**
@@ -2126,8 +2159,11 @@ and reproducible (Senft et al. 2023; Aaron & Chew 2021; Schmied et al. 2024):
   Stringer & Pachitariu 2025 for `cyto3` and the restoration step.
 - Processing: each step in order with its settings; for registration, the axis, transform,
   reference, and the correlation with the reference before and after (from the exported
-  transforms); for Cellpose 3 restoration, the task, what the model was trained on and the
-  diameter. Say which layers were processed and which were measured.
+  transforms). Say which layers were processed and which were measured. For Cellpose 3
+  restoration: the task, what the model was trained on and the diameter. For illumination
+  correction: how many images the field was estimated from, the camera offset, and whether the
+  Z decay was corrected. For Noise2Void: 2D or 3D, the training steps, and whether each image
+  trained its own network or a saved one was used.
 - Segmentation settings: mode (3D or 2D stitched), diameter, flow and cell-probability
   thresholds, minimum size, and any manual corrections. The labels layer's `ibif_step`
   record (section 12) lists them all, and **Export methods…** in the Protocol section
@@ -2175,7 +2211,11 @@ The suite also covers Secondary objects (VV-SEC: expand, rings, whole cells, inc
 by the watershed and linked to their object, spots found by Cellpose) and Processing
 (VV-PROC: the pipeline, and stack registration on moving samples with a known movement:
 shifts, rotations, scaling, smooth warps, several channels, a drifting time-lapse, and the
-same result on a server).
+same result on a server). Illumination correction is checked on scenes with a known shading
+(VV-ILL-01 and 02): sparse cells come out even to within 1%, while in packed cells 3 to 4% of
+the shading is left from 30 images, because cells everywhere look like shading. Noise2Void
+(VV-DL-07) is compared with the best Gaussian blur on images whose noise-free truth is known.
+None of this replaces a check on your own images.
 
 The built-in Cellpose 3 is compared with real Cellpose 3.1.1.3, installed in its own
 environment: the same objects, automatic diameter, restored images and speed (VV-CP3-01 to 03 and
@@ -2250,6 +2290,12 @@ datasets to check by eye. The whole procedure, with a sign-off form, is in
 | StarDist refuses the model ("a 2D model", "a 3D model") | Per plane needs a 2D model; True 3D needs a 3D model folder. There is no general pretrained 3D model. |
 | **Cellpose** is greyed out under Method (spots) | Its tooltip says why: Cellpose is not installed here and no server is chosen in Segmentation → Cellpose, or the cluster there is not connected. |
 | A registered layer still moves | Try **Rigid** or **Non-rigid**, a little **Smoothing**, or **Mean of the first frames** as reference; along Z use **Previous frame**. Frames marked *registered: False* in the transforms moved more than **Maximum shift**. |
+| Illumination correction *needs at least 3 images of the field* | Shading cannot be told from the sample in one image. Tick **every position** under **Estimate from**, process all time points, or estimate the field on another image taken with the same optics and click **Use it in the pipeline** ([section 6.1](#61-processing-correcting-the-image-before-segmenting)). |
+| The illumination field shows cells, or the corrected image has dark patches | Too few images, or cells packed in the same place in all of them. Estimate from more positions (30 or more for tissue), then try **Smoothness** 2, or reuse a field from a sparser sample. |
+| The corners are too bright after illumination correction | The **Camera offset** is probably left at 0. Enter the camera's reading with no light (about 100 on many sCMOS cameras). |
+| Noise2Void leaves the noise, stripes or a pattern | It removes only noise that differs from one pixel to the next. Put it before registration and deconvolution, use the raw file rather than a resampled or JPEG-compressed copy, and try more **Training steps**. Stripes and fixed camera patterns stay. |
+| Noise2Void is slow | It trains a network for each channel. Use a GPU or the facility server, choose **2D**, or train once, **Save the network as** a name, and choose that network for the other images taken with the same settings. |
+| *'Save the network as' works on this computer only*, or a saved network is refused on a server or cluster | Saved Noise2Void networks stay on this computer. Run on **this computer**, or choose **train on these images** and leave the name empty. |
 | Processing on a server reports it cannot run pipelines, or the image is too large | Update the server to 0.37 or later; for size, process fewer channels or the **Current position**, or run on this computer. |
 | A CZI or LIF file reports a missing package | `pip install bioio-czi bioio-lif` |
 | Something else | Start `ibif-napari` from a terminal and read the messages there; report problems at [github.com/CU-IBIF/Napari_Cellpose/issues](https://github.com/CU-IBIF/Napari_Cellpose/issues). |
@@ -2264,6 +2310,9 @@ datasets to check by eye. The whole procedure, with a sign-off form, is in
 | **asinh transform** | Inverse hyperbolic sine; log-like for large values, linear near zero |
 | **Centroid** | Centre of mass of an object |
 | **Channel** | Image of one fluorophore |
+| **Dark-field** | What the camera records with no light: an offset, sometimes with a fixed pattern |
+| **Denoising** | Removing the random pixel-to-pixel noise of an image, keeping its structure |
+| **Flat-field** | How evenly the field is lit and detected; dividing by it corrects shading |
 | **Gate** | A region on a scatter plot (or image) that selects objects |
 | **Inclusion** | A structure inside an object (vesicle, punctum, nucleolus), found by Secondary objects; linked to its object by number |
 | **Labels image** | Image whose values are object numbers (0 = background) |
@@ -2327,6 +2376,12 @@ datasets to check by eye. The whole procedure, with a sign-off form, is in
 - Peng T, Thorn K, Schroeder T, et al. A BaSiC tool for background and shading correction of
   optical microscopy images. *Nat Commun* 8:14836 (2017).
   [doi:10.1038/ncomms14836](https://doi.org/10.1038/ncomms14836)
+- Krull A, Buchholz T-O, Jug F. Noise2Void – learning denoising from single noisy images.
+  *Proc. IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)*, 2129–2137 (2019).
+  [doi:10.1109/CVPR.2019.00223](https://doi.org/10.1109/CVPR.2019.00223). The network masks pixels as
+  Noise2Void2 does: Höck E, Buchholz T-O, Brachmann A, Jug F, Freytag A. N2V2 – fixing Noise2Void
+  checkerboard artifacts with modified sampling strategies and a tweaked network architecture.
+  *ECCV 2022 Workshops*. [arXiv:2211.08512](https://arxiv.org/abs/2211.08512)
 - Richardson WH. Bayesian-based iterative method of image restoration. *J Opt Soc Am*
   62:55–59 (1972). [doi:10.1364/JOSA.62.000055](https://doi.org/10.1364/JOSA.62.000055)
 - Lucy LB. An iterative technique for the rectification of observed distributions. *Astron J*

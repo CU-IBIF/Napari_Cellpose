@@ -34,7 +34,7 @@ def has_torch():
 
 
 def _model_names():
-    names = sorted(R.models.available())
+    names = sorted(R.models.available("RLN"))
     return tuple(names) or (NO_MODEL,)
 
 

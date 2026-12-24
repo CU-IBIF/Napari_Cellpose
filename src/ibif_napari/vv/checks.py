@@ -2076,6 +2076,69 @@ def _dl_ghosts(ctx, res):
         f"(Richardson–Lucy {tt['Richardson–Lucy: empty peak / object peak'].max():.1%}).")
 
 
+def _fibre_scene(rng, size=256):
+    from scipy.ndimage import gaussian_filter
+
+    im = np.zeros((size, size), np.float32)
+    yy, xx = np.mgrid[:size, :size]
+    for _ in range(22):
+        y, x, r = *rng.uniform(0, size, 2), rng.uniform(9, 15)
+        im = np.maximum(im, rng.uniform(0.4, 1) * (np.hypot(yy - y, xx - x) < r))
+    for _ in range(12):
+        t, (oy, ox) = rng.uniform(0, np.pi), rng.uniform(0, size, 2)
+        im = np.maximum(im, 0.7 * (np.abs((yy - oy) * np.cos(t) + (xx - ox) * np.sin(t)) < 1))
+    return gaussian_filter(im, 1.2)
+
+
+def _camera(truth, snr, rng):
+    """`truth` (peak 1) at a peak SNR: Poisson noise with a background of 2 photons, and
+    read noise of 1 electron."""
+    peak = snr ** 2
+    return ((rng.poisson(truth * peak + 2) + rng.normal(0, 1, truth.shape)) - 2).astype(np.float32) / peak
+
+
+@check("VV-DL-07")
+def _n2v(ctx, res):
+    from scipy.ndimage import gaussian_filter
+
+    from .._processing import Pipeline, Stack
+    from .._restoration import n2v
+
+    def psnr(a, b):
+        return float(10 * np.log10(1 / np.mean((a - b) ** 2)))
+
+    rng = np.random.default_rng(1)
+    truth = np.stack([_fibre_scene(rng) for _ in range(12)])
+    step = Pipeline.from_dict({"steps": [{"key": "n2v_denoising", "params": {"gpu": False}}]})
+    said = []
+    for snr in (4, 8):
+        noisy = np.stack([_camera(t, snr, rng) for t in truth])
+        out = step.run(Stack({"A": noisy}, "TYX")).stack.channels["A"]
+        raw, got = psnr(noisy, truth), psnr(out, truth)
+        blur = max(psnr(np.stack([gaussian_filter(p, s) for p in noisy]), truth) for s in (0.5, 0.7, 1, 1.4, 2, 3))
+        bright = truth > 0.3
+        level = abs(float(out[bright].mean() / noisy[bright].mean()) - 1)
+        if snr == 4:
+            res.check("SNR 4: PSNR gain (dB)", got - raw, ">=", ctx.limits["n2v_gain"])
+        res.check(f"SNR {snr}: PSNR minus the best Gaussian's (dB)", got - blur, ">=", ctx.limits["n2v_vs_blur"])
+        res.check(f"SNR {snr}: mean of the bright pixels vs raw", level, "<=", ctx.limits["n2v_mean"])
+        res.metrics.update({f"SNR {snr} raw (dB)": raw, f"SNR {snr} best blur (dB)": blur,
+                            f"SNR {snr} Noise2Void (dB)": got})
+        said.append(f"SNR {snr}: {raw:.1f} dB raw, {blur:.1f} dB with the best blur, {got:.1f} dB with Noise2Void")
+        if snr == 4:
+            net, _ = n2v.train(list(noisy), steps=400)
+            empty = np.stack([_camera(np.zeros_like(truth[0]), snr, rng) for _ in range(4)])
+            clean = np.stack([n2v.predict(net, e) for e in empty])
+            ghost = float(clean.std() / empty.std())
+            tiled = float(np.abs(n2v.predict(net, noisy[0], tile=100) - n2v.predict(net, noisy[0], tile=0)).max()
+                          / noisy[0].std())
+            res.check("noise only: spread left / the noise's", ghost, "<=", ctx.limits["n2v_ghost"])
+            res.check("tiled vs whole (of the image's SD)", tiled, "<=", 1e-3)
+            res.metrics["noise only"] = ghost
+            said.append(f"images of noise alone keep {ghost:.0%} of its spread")
+    res.evidence.append("; ".join(said) + ".")
+
+
 @check("VV-DL-04")
 def _dl_mismatch(ctx, res):
     from dataclasses import replace
