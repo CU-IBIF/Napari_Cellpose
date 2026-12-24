@@ -2211,8 +2211,8 @@ same result on a server). Illumination correction is checked on scenes with a kn
 (VV-ILL-01 and 02): sparse cells come out even to within 1%, while in packed cells 3 to 4% of
 the shading is left from 30 images, because cells everywhere look like shading. Noise2Void
 (VV-DL-07) is compared with the best Gaussian blur on images whose noise-free truth is known.
-Training a deconvolution model twice from one recipe gives the same model on a CPU
-(VV-DL-03). A PSF measured from beads (VV-DEC-05) is compared with the true one, also where a wrong
+Training a deconvolution model twice from one recipe gives the same model on a CPU with the same
+number of threads (VV-DL-03); another number of threads, or a GPU, changes it by rounding. A PSF measured from beads (VV-DEC-05) is compared with the true one, also where a wrong
 refractive index makes the computed PSF wrong. None of this replaces a check on your own images.
 
 The Threshold + watershed tab needs no model, so its requirements (VV-SEG-07 to 09) run on

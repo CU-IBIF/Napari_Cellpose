@@ -230,7 +230,8 @@ depth has aberrated, averaged and compared with the true PSF, and then used to d
 bead image next to the true PSF and the computed one.
 
 VV-DL-03 trains a small deconvolution model twice from one recipe on the CPU and expects identical
-weights. It checks that training is reproducible, not that a model is good: every trained model is
+weights. That holds for one computer and number of CPU threads: another number, or a GPU, rounds
+sums differently. It checks that training is reproducible, not that a model is good: every trained model is
 scored next to Richardson–Lucy when it is made.
 
 The scenes are synthetic and the noise is independent from pixel to pixel. Real cameras also have

@@ -5,7 +5,7 @@ import json
 import numpy as np
 import pytest
 
-pytest.importorskip("torch")
+torch = pytest.importorskip("torch")
 from ibif_napari import _restoration as R  # noqa: E402
 from ibif_napari._processing import Cancelled, Pipeline, Stack  # noqa: E402
 from ibif_napari._processing import rln_training as T  # noqa: E402
@@ -115,10 +115,11 @@ def test_training_on_a_server(tmp_path, monkeypatch):
                          prepare=lambda name: iter(()))
     httpd = make_http_server(app, "127.0.0.1", 0)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    calls = []
+    calls, threads = [], []
 
     def call(op, *args, **kwargs):  # what the worker process would do, here and quickly
         calls.append(op)
+        threads.append(torch.get_num_threads())  # each thread has its own setting
         yield None
         return T.run_payload(*args, **kwargs)
 
@@ -127,7 +128,12 @@ def test_training_on_a_server(tmp_path, monkeypatch):
         c = RemoteProcess(f"http://127.0.0.1:{httpd.server_address[1]}", token, name="server")
         weights, card = wait(c.train(RECIPE), timeout=120)
         assert calls == ["train_rln"] and card["name"] == "my 40x"
-        here, _ = T.train_model(RECIPE, gpu=False)
+        mine = torch.get_num_threads()
+        torch.set_num_threads(threads[0])  # sums round differently on another number of threads
+        try:
+            here, _ = T.train_model(RECIPE, gpu=False)
+        finally:
+            torch.set_num_threads(mine)
         assert all(np.array_equal(weights[k], here[k]) for k in here)
         monkeypatch.setattr(c, "status", lambda: {"server": "ibif-napari-server"})
         with pytest.raises(RemoteError, match="cannot train"):

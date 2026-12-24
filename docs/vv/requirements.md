@@ -712,7 +712,7 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 
 ## VV-DL-03: Training a deconvolution model is reproducible
 
-**Requirement.** Training from the same recipe and seed on a CPU shall give the same weights, a different seed shall not, and training shall lower the loss.
+**Requirement.** Training from the same recipe and seed on a CPU, with the same number of threads, shall give the same weights, a different seed shall not, and training shall lower the loss.
 
 **Feature.** Processing section: Deep-learning deconvolution (RLN): Train a model for your microscope
 

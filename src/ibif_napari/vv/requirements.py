@@ -626,8 +626,8 @@ REQUIREMENTS = [
         needs=["torch", "rln_models"]),
     Requirement(
         "VV-DL-03", "Processing", "Training a deconvolution model is reproducible",
-        "Training from the same recipe and seed on a CPU shall give the same weights, a different "
-        "seed shall not, and training shall lower the loss.",
+        "Training from the same recipe and seed on a CPU, with the same number of threads, "
+        "shall give the same weights, a different seed shall not, and training shall lower the loss.",
         "Processing section: Deep-learning deconvolution (RLN): Train a model for your microscope",
         "Test: a 40×/1.15 water recipe trained for 60 steps, twice with one seed and once with "
         "another, on the CPU; the loss of the last steps vs the first.",
