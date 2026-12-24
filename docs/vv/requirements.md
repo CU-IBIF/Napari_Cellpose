@@ -44,6 +44,8 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-PROC-06 | Processing | Registration takes the drift out of segmented cell tracks | Processing section: Stack registration + Segmentation (Threshold + watershed) + Measurements | validation |
 | VV-PROC-07 | Processing | Registration keeps intensities | Processing section: Stack registration, Interpolation: Linear | verification |
 | VV-PROC-08 | Processing | A pipeline gives the same result on a server | Processing section: Run on (a server or a connected cluster) | verification |
+| VV-ILL-01 | Processing | Illumination correction recovers the shading | Processing section: Illumination correction (Flat-field, Estimate from) | validation |
+| VV-ILL-02 | Processing | Illumination correction keeps intensities comparable | Processing section: Illumination correction (Camera offset, Z intensity decay) | validation |
 | VV-DEC-01 | Processing | The computed PSF is the diffraction model | Processing section: Deconvolution (objective, microscope, wavelengths, pinhole) | verification |
 | VV-DEC-02 | Processing | Deconvolution sharpens beads and keeps their intensities | Processing section: Deconvolution (Richardson–Lucy) | validation |
 | VV-DEC-03 | Processing | Wiener–Butterworth needs fewer iterations | Processing section: Deconvolution, Method: Wiener–Butterworth (fast) | verification |
@@ -651,6 +653,33 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - largest difference between the images == 0
 - records identical
 - positions sent separately and put back in place
+
+## VV-ILL-01: Illumination correction recovers the shading
+
+**Requirement.** Illumination correction shall find the uneven brightness of the field from the images themselves, for sparse and for packed cells.
+
+**Feature.** Processing section: Illumination correction (Flat-field, Estimate from)
+
+**Method.** Test: 10 and 30 synthetic fields of sparse and of packed cells (512 × 512 px, three seeds) under one off-centre shading pattern (about 15 % RMS), with noise and a camera offset; RMS difference between the field found and the true one.
+
+**Acceptance criteria.**
+
+- sparse cells: shading left <= 1.0%
+- packed cells: shading left <= 5.0%
+
+## VV-ILL-02: Illumination correction keeps intensities comparable
+
+**Requirement.** Illumination correction shall leave evenly lit images as they are, make cells of the same brightness read the same wherever they lie, and undo a known loss of light with depth.
+
+**Feature.** Processing section: Illumination correction (Camera offset, Z intensity decay)
+
+**Method.** Test: 20 evenly lit fields; 20 shaded fields, each cell's mean over 7 × 7 px relative to the truth; a 20-plane stack dimmed by exp(-0.05 z).
+
+**Acceptance criteria.**
+
+- evenly lit images: RMS change <= 1.0%
+- spread of the cells' brightness / truth <= 3.0%
+- decay found within 0.005 per µm
 
 ## VV-DEC-01: The computed PSF is the diffraction model
 

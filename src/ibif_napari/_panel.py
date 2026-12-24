@@ -48,8 +48,8 @@ SECTIONS = (
             "Time, position and Z sliders, channels, 2D/3D view, projections and the 3D brush",
             "._dims_widget:DimensionsWidget"),
     Section("processing", "Processing",
-            "Correct the image before segmenting it: an ordered pipeline of steps such as stack "
-            "registration (illumination correction and deconvolution coming soon)",
+            "Correct the image before segmenting it: an ordered pipeline of steps such as "
+            "illumination correction, registration, deconvolution and restoration",
             "._processing_widget:ProcessingWidget"),
     Section("segmentation", "Segmentation",
             "Cellpose segmentation in 2D or 3D, on this computer, a facility server or a cluster; "

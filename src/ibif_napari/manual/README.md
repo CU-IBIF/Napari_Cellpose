@@ -70,7 +70,7 @@ flowchart LR
 | Section | What it is for | Main method |
 |---|---|---|
 | Configuration | Move through time points, stage positions and Z; turn channels on and off; 2D/3D view | — |
-| Processing | Correct the image before segmenting it: an ordered pipeline of steps | Stack registration (translation, rigid, affine, non-rigid; after IMART); deconvolution (Richardson–Lucy, or Wiener–Butterworth after Guo et al. 2020) with a computed PSF; deep-learning deconvolution (RLN, Li et al. 2022); denoising, deblurring and upsampling with Cellpose 3's networks (Stringer & Pachitariu 2025); illumination correction coming soon |
+| Processing | Correct the image before segmenting it: an ordered pipeline of steps | Stack registration (translation, rigid, affine, non-rigid; after IMART); deconvolution (Richardson–Lucy, or Wiener–Butterworth after Guo et al. 2020) with a computed PSF; deep-learning deconvolution (RLN, Li et al. 2022); denoising, deblurring and upsampling with Cellpose 3's networks (Stringer & Pachitariu 2025); illumination correction (BaSiC, Peng et al. 2017) |
 | Segmentation | Find each nucleus or cell and give it a number | [Cellpose](https://www.cellpose.org) or StarDist deep-learning segmentation, or a classical threshold + watershed (no GPU needed) |
 | Secondary objects | Build whole cells, cytoplasm, rings or rims from the first objects, find inclusions (vesicles, puncta, nucleoli) inside them, and combine two segmentations with AND, OR, NOT or XOR | Distance transforms, seeded watershed; inclusions by intensity + watershed, Cellpose or StarDist; logic operators on labels |
 | Measurements | Measure every object: size, position and intensity in every channel | Per-object statistics |
@@ -347,8 +347,40 @@ The library has:
 - **Cellpose 3 restoration**: denoises, deblurs or upsamples noisy, blurred or coarsely sampled
   images with Cellpose 3's networks (Stringer & Pachitariu 2025), so that cells and nuclei are
   easier to segment (see below).
-- **Illumination correction (BaSiC)** (Peng et al. 2017): marked *coming soon*. It is listed
-  with its planned settings, but cannot be added yet.
+- **Illumination correction (BaSiC)** (Peng et al. 2017): evens out a field that is brighter
+  in the middle than at the edges, and optionally the dimming with depth (see below).
+
+**Illumination correction** settings:
+
+- **Flat-field**: estimates the uneven brightness from the images themselves, separately for
+  each channel, and divides it out. It needs several images of the field (planes, time points or
+  positions): at least 3, and 10 or more is better. Sparse cells need few; where cells are packed,
+  as in tissue, they are partly taken for shading, and 30 or more images from different places
+  are needed. Put this step **first**, before anything that moves the image.
+- **Camera offset**: the camera's reading with no light, often about 100 on sCMOS cameras and 0 on
+  confocals. The offset is not shaded, so an image with a large offset is over-corrected at its
+  edges if this is left at 0.
+- **Dark-field**: also corrects a pattern the camera adds to every image. Leave it off unless you
+  see one; it needs images of differing brightness.
+- **Smoothness**: BaSiC's own choice at 1. If the field shows cells, use more images first, then
+  try 2. Much higher values leave the shading in.
+- **Z intensity decay**: fits one exponential to the brightness of the planes of each stack and
+  undoes it. It cannot tell light lost with depth from less stain with depth, so it is off by
+  default; do not use it when you compare intensities at different depths.
+- **Estimate from**: **every position** together (the same optics; the usual choice), or **each
+  position on its own**.
+- **Field**: estimated from these images, or one found before.
+
+Afterwards, **Illumination results** shows the field: **Show the field** adds it as an image
+(1 is the average brightness). It should be smooth, with no cells in it. **Use it in the
+pipeline** corrects other images with the same field, which is how to correct a single image:
+estimate the field on an image with many planes or positions taken with the same objective and
+filters, then reuse it. Channels are matched by name, or by the last word of the name (*day1 GFP*
+and *day2 GFP*). A saved pipeline keeps the field.
+
+On a server or cluster, illumination correction runs on this computer before the image is sent,
+because the server gets one position at a time. Intensities may be measured on the corrected
+image.
 
 **Stack registration** settings:
 
@@ -2199,7 +2231,7 @@ datasets to check by eye. The whole procedure, with a sign-off form, is in
 | `cyto3` or `nuclei` is not in the **Model** list of a server, cluster or environment | The list is that computer's. Update IBIF napari there to 0.52.0 or later. |
 | A Cellpose 3 model or a restoration model cannot be downloaded (no internet, proxy, firewall) | They come from www.cellpose.org. Run `ibif-napari --download-models --restoration` on a computer with internet access, then copy its `.cellpose/models` folder (in your home folder) to the same place on the other one. |
 | **Cellpose 3 restoration** says it needs Cellpose with PyTorch and numba | Install what is missing where the step runs: `pip install "cellpose>=4,<5" numba`. |
-| A server refuses a pipeline: *unknown processing step 'cp3_restoration'* | The server is older than 0.52.0: update it, or run the pipeline on this computer. |
+| Processing on a server says it *does not have the step(s) cp3_restoration: update it* | The server is older than 0.52.0: update it, or run the pipeline on this computer. |
 | Measurements warns that an image was restored by a network | Intensities of a network's output are estimates. Choose the raw channel for measuring, and use the restored one for segmentation ([section 6.1](#61-processing-correcting-the-image-before-segmenting)). |
 | Under an environment, **Model** still lists Cellpose 4's models | Fixed in 0.48.5: update IBIF napari in both environments, then choose the environment under **Run on** again. |
 | An environment says *runs on the CPU* (or **Check and add** says *CPU only*) | That environment's PyTorch was installed from PyPI without GPU support. In it, run `pip uninstall -y torch`, then install the CUDA build from [pytorch.org](https://pytorch.org/get-started/locally/); check with `python -c "import torch; print(torch.cuda.is_available())"`. Then **Disconnect** and **Connect** it. |
