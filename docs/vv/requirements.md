@@ -25,6 +25,11 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-SEG-11 | Segmentation | Sum channels adds the channels exactly, without overflow | Segmentation section, all tabs: Image, Sum channels | verification |
 | VV-SEG-12 | Segmentation | Whole cells are found in the sum of a nuclear and a cytoplasm channel | Segmentation section, Threshold + watershed tab: Image, Sum channels | validation |
 | VV-SEG-13 | Segmentation | Cellpose finds whole cells in the sum of a nuclear and a cytoplasm channel | Segmentation section, Cellpose tab: Image, Sum channels (Nuclear channel: none) | validation |
+| VV-CP3-01 | Cellpose 3 built in | Cellpose 3's models find the same objects as in real Cellpose 3 | Segmentation section, Cellpose tab: Model (cyto3, nuclei, a model file) | verification |
+| VV-CP3-02 | Cellpose 3 built in | The automatic diameter equals real Cellpose 3's | Segmentation section, Cellpose tab: Diameter automatic | verification |
+| VV-CP3-03 | Cellpose 3 built in | Restored images equal real Cellpose 3's | Processing section: Cellpose 3 restoration | verification |
+| VV-CP3-04 | Cellpose 3 built in | Denoising a noisy image does not cost objects | Processing section: Cellpose 3 restoration, then Segmentation | validation |
+| VV-CP3-05 | Cellpose 3 built in | Cellpose 3's models run as fast as in real Cellpose 3 | Segmentation section, Cellpose tab: Model (nuclei) | verification |
 | VV-SEC-01 | Secondary objects | Expand grows objects by the set distance | Secondary objects section: Expand | verification |
 | VV-SEC-02 | Secondary objects | Rings and rims have the set gap and width | Secondary objects section: Ring, Rim | verification |
 | VV-SEC-03 | Secondary objects | Whole cells grown from nuclei match the true cells | Secondary objects section: Whole cells from these seeds (Cytoplasm, Membranes), Also add cytoplasm | validation |
@@ -379,6 +384,78 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - mean IoU of matched cells >= 0.7
 
 *scenes: `cells_2d`; needs: segmentation*
+
+## VV-CP3-01: Cellpose 3's models find the same objects as in real Cellpose 3
+
+**Requirement.** Next to Cellpose 4, cyto3, nuclei and a Cellpose 3 model file shall give the objects that Cellpose 3.1.1.3 gives, in 2D, per plane with stitching, and in true 3D.
+
+**Feature.** Segmentation section, Cellpose tab: Model (cyto3, nuclei, a model file)
+
+**Method.** Test: the same scenes and settings here and in an environment with Cellpose 3.1.1.3 (nuclei_2d, cells_2d with the nuclear channel, nuclei_3d), object by object.
+
+**Acceptance criteria.**
+
+- each case: objects found, and >= 99% of them the same at IoU >= 0.99
+- each case: object counts within 1%
+
+*scenes: `nuclei_2d`, `cells_2d`, `nuclei_3d`; needs: cellpose3_copy, cellpose3_reference*
+
+## VV-CP3-02: The automatic diameter equals real Cellpose 3's
+
+**Requirement.** The diameter estimated by the size models of cyto3 and nuclei shall be that of Cellpose 3.1.1.3.
+
+**Feature.** Segmentation section, Cellpose tab: Diameter automatic
+
+**Method.** Test on nuclei_2d, against an environment with Cellpose 3.1.1.3.
+
+**Acceptance criteria.**
+
+- each model: relative difference <= 1%
+
+*scenes: `nuclei_2d`; needs: cellpose3_copy, cellpose3_reference*
+
+## VV-CP3-03: Restored images equal real Cellpose 3's
+
+**Requirement.** Cellpose 3's denoise, deblur, upsample and one-click models shall give the images that Cellpose 3.1.1.3 gives.
+
+**Feature.** Processing section: Cellpose 3 restoration
+
+**Method.** Test on snr_4 with the models for cells and for nuclei, against an environment with Cellpose 3.1.1.3.
+
+**Acceptance criteria.**
+
+- each model: largest difference <= 0.0001 (the networks' 0-1 units)
+
+*scenes: `snr_4`; needs: cellpose3_copy, cellpose3_reference*
+
+## VV-CP3-04: Denoising a noisy image does not cost objects
+
+**Requirement.** Segmenting an image denoised by the Cellpose 3 restoration step shall find the nuclei of a noisy image about as well as, or better than, segmenting the raw image with the same Cellpose 3 model. The effect on the outlines, of the other restoration models and on Cellpose 4's default model is reported.
+
+**Feature.** Processing section: Cellpose 3 restoration, then Segmentation
+
+**Method.** Test on 6 scenes (120 nuclei) at each of SNR 2, 4 and 8: the Processing step (denoise, nuclei), then the nuclei model on the raw and the restored images, against the truth; and Cellpose 4's default model on snr_2 and snr_4.
+
+**Acceptance criteria.**
+
+- nuclei model, each SNR, over its 120 nuclei: F1 at IoU 0.5 lost <= 0.05
+- reported, not a criterion: the mean IoU of the outlines, and F1 on single scenes of 20 nuclei
+
+*scenes: `snr_2`, `snr_4`; needs: cellpose3_copy, cellpose*
+
+## VV-CP3-05: Cellpose 3's models run as fast as in real Cellpose 3
+
+**Requirement.** Segmentation with the built-in Cellpose 3 shall not take longer than with Cellpose 3.1.1.3.
+
+**Feature.** Segmentation section, Cellpose tab: Model (nuclei)
+
+**Method.** Test on nuclei_2d on the CPU: the fastest of 7 runs here and in an environment with Cellpose 3.1.1.3.
+
+**Acceptance criteria.**
+
+- time / real Cellpose 3's time <= 1.1
+
+*scenes: `nuclei_2d`; needs: cellpose3_copy, cellpose3_reference*
 
 ## VV-SEC-01: Expand grows objects by the set distance
 

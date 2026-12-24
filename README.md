@@ -29,6 +29,7 @@ Cellpose from a [facility GPU server](docs/facility-server.md) or a
   computed PSF, or one measured from beads, for confocal, spinning-disk, widefield and two-photon microscopes, on the
   GPU when there is one; deep-learning deconvolution with a Richardson–Lucy Network and
   bundled models for 60× oil and 20× air confocal and spinning-disk microscopes;
+  Cellpose 3's denoising, deblurring and upsampling, to make poor images easier to segment;
   illumination correction with BaSiC; denoising with Noise2Void, trained on the images
   themselves), each with its settings. It makes new
   `<channel> [processed]` layers, and is saved with the workspace or as JSON.
@@ -173,7 +174,7 @@ conda install -y git
 # NVIDIA GPU (optional, much faster for 3D): install the CUDA build of PyTorch first,
 # see https://pytorch.org/get-started/locally/ ; Apple Silicon uses its GPU automatically.
 pip install "git+https://github.com/CU-IBIF/Napari_Cellpose"
-ibif-napari --download-models     # fetch the Cellpose weights once
+ibif-napari --download-models     # fetch the Cellpose weights once (add --restoration for the denoising models)
 ```
 
 Alternatively, `conda env create -f environment.yml` creates the environment with git and IBIF napari in one step.
@@ -201,7 +202,7 @@ message names, e.g. `pip install bioio-czi bioio-lif`.
 ```bash
 ibif-napari                      # napari with the panels docked
 ibif-napari sample.nd2           # ...and open a file
-ibif-napari --model nuclei       # preload a different model (Cellpose 3)
+ibif-napari --model nuclei       # preload a different model (here one of Cellpose 3's)
 ibif-napari --no-preload         # start without loading Cellpose
 ```
 
@@ -241,18 +242,17 @@ segment just the cells you care about:
    region is fine. The result is a labels layer of just that block, positioned over the
    image.
 
-Which models you get depends on the Cellpose version installed. Cellpose 4 has `cpsam_v2`
+The Model list has the models of Cellpose 4 and Cellpose 3 together. Cellpose 4 has `cpsam_v2`
 (the default) and `cpsam`; its `cpdino` models appear once the separate `dinov3` package
-is installed. Cellpose 3 has `cyto3`, `nuclei`, `cyto2` and `cyto`. To use your own trained
-model, type its path in the Model box or click **…**. On a facility server, custom models
+is installed. Cellpose 3's `cyto3`, `nuclei`, `cyto2` and `cyto` run on a copy of Cellpose 3.1.1.3
+built into IBIF napari, so they need no second environment. To use your own model, trained with
+either version, type its path in the Model box or click **…**. On a facility server, custom models
 are placed in the server's `--models-dir` folder and appear in the list by file name.
 
-To use both versions in one session, install Cellpose 3 in a second environment and add it
-under **Environments…** in the Cellpose panel. It is then listed under **Run on** as
+To use another Cellpose version, install it in a second environment and add it under
+**Environments…** in the Cellpose panel. It is then listed under **Run on** as
 *<name> (environment)*: choosing it starts that environment's Cellpose on this computer and
-lists its models, and **This computer** switches back (user guide, 7.1). Running Cellpose 3's
-models inside Cellpose 4's environment is planned for a future release
-([docs/cellpose3-port-plan.md](docs/cellpose3-port-plan.md)).
+lists its models, and **This computer** switches back (user guide, 7.1).
 
 ## Filament tracing
 
@@ -371,7 +371,8 @@ The requirements, the test data and how to read the report are described in
   `C:\Users\<you>\.cellpose\models`). The panel shows the download progress. If the
   connection stalls for 60 s you get an error instead of a hang. If your network blocks
   huggingface.co, download the file (e.g. `cpsam_v2`) on another machine and copy it
-  into that folder. You can also run `ibif-napari --download-models` once in a terminal.
+  into that folder. Cellpose 3's models (about 25 MB each) come from www.cellpose.org and go
+  in the same folder. You can also run `ibif-napari --download-models` once in a terminal.
 - **CPU is slow for 3D.** Expect minutes per volume; use *Region* to segment a
   smaller block. CPU use only starts once the status line says "Segmenting…". On CPU
   the model runs in 32-bit floats, which is much faster than Cellpose's 16-bit default

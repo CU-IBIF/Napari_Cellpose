@@ -7,6 +7,8 @@ It is a draft to edit, not a finished methods section.
 """
 from __future__ import annotations
 
+from .._cellpose import CELLPOSE3_MODELS
+
 REFERENCES = {
     "cellpose": "Stringer C, Wang T, Michaelos M, Pachitariu M. Cellpose: a generalist algorithm for cellular "
                 "segmentation. Nat Methods 18:100-106 (2021).",
@@ -84,6 +86,26 @@ def _context(entries):
     return {"names": names, "removed": removed}
 
 
+def _cellpose_name(model, refs):
+    """'Cellpose 3' for its built-in models, which the built-in copy runs next to Cellpose 4 (the
+    software versions then list Cellpose 4), else 'Cellpose'; adds the references to cite."""
+    model = str(model or "")
+    refs.add("cellpose")
+    if model.startswith("cpsam"):
+        refs.add("cellpose4")
+    if model == "cyto3":
+        refs.add("cellpose3")
+    return "Cellpose 3" if model in CELLPOSE3_MODELS else "Cellpose"
+
+
+def _finder_name(settings, model, refs):
+    """What found the objects of a Secondary objects step: StarDist, or Cellpose (3)."""
+    if settings.get("finder") == "stardist":
+        refs.add("stardist")
+        return "StarDist"
+    return _cellpose_name(model, refs)
+
+
 def _sentence(entry, refs, ctx=None):
     step, s = entry["step"], entry.get("settings") or {}
     made = _made(entry, ctx)
@@ -105,16 +127,12 @@ def _sentence(entry, refs, ctx=None):
         return (f"{made or 'A summed image'} was made by adding the channels {src} pixel by pixel"
                 f"{f' (in {kind} floating point, so no sum overflowed)' if kind else ''}.")
     if step == "segment.cellpose":
-        refs.add("cellpose")
-        if str(s.get("model", "")).startswith("cpsam"):
-            refs.add("cellpose4")
-        if s.get("model") == "cyto3":
-            refs.add("cellpose3")
+        name = _cellpose_name(s.get("model"), refs)
         mode = "in 3D" if s.get("do_3D") else ("in 2D per plane, stitched (threshold "
                                                f"{_fmt(s.get('stitch_threshold'))})" if s.get("stitch_threshold")
                                                else "in 2D")
         diam = "an automatic diameter" if not s.get("diameter") else f"a diameter of {_fmt(s['diameter'])} px"
-        return (f"{made or 'Objects'} were segmented in {src} with Cellpose (model {s.get('model') or 'default'}) "
+        return (f"{made or 'Objects'} were segmented in {src} with {name} (model {s.get('model') or 'default'}) "
                 f"{mode}, with {diam}, flow threshold {_fmt(s.get('flow_threshold'))}, cell probability "
                 f"threshold {_fmt(s.get('cellprob_threshold'))} and a minimum size of {_fmt(s.get('min_size'))} px.")
     if step == "segment.stardist":
@@ -175,16 +193,16 @@ def _sentence(entry, refs, ctx=None):
         return (f"Whole cells ({made}) were grown from {src} by a seeded watershed ({s.get('kind')} stain, "
                 f"{s.get('threshold')} foreground{limit}).")
     if step == "secondary.cells_deep":
-        name = "StarDist" if s.get("finder") == "stardist" else "Cellpose"
-        refs.add("stardist" if s.get("finder") == "stardist" else "cellpose")
         model = (s.get("engine") or {}).get("model")
+        name = _finder_name(s, model, refs)
         return (f"Whole cells ({made}) were segmented by {name}{f' (model {model})' if model else ''} and each "
                 f"was given the number of the seed in {src} that it covers most.")
     if step in ("secondary.structures", "secondary.structures_deep"):
-        how = ("by " + ("StarDist" if s.get("finder") == "stardist" else "Cellpose")) if step.endswith("deep") \
-            else f"by a {s.get('threshold')} threshold of the {s.get('structure')} response, split by {s.get('split')}"
         if step.endswith("deep"):
-            refs.add("stardist" if s.get("finder") == "stardist" else "cellpose")
+            model = (s.get("engine") or {}).get("model")
+            how = f"by {_finder_name(s, model, refs)}{f' (model {model})' if model else ''}"
+        else:
+            how = f"by a {s.get('threshold')} threshold of the {s.get('structure')} response, split by {s.get('split')}"
         return f"Structures inside each object of {src} were found {how}, giving {made}."
     if step == "secondary.logic":
         op = {"and": "AND", "or": "OR", "not": "NOT", "xor": "XOR"}.get(s.get("operator"), s.get("operator"))
