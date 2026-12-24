@@ -167,9 +167,24 @@ def run_checks(ctx, only=None):
             res.notes.append(traceback.format_exc())
         res.seconds = time.perf_counter() - t0
         res.finish()
-        ctx.log(f"  -> {res.status}")
+        ctx.log(f"  -> {res.status} ({res.seconds:.0f} s)")
+        if res.status in (FAIL, ERROR):  # why, also where only the log can be read
+            for line in explain(res):
+                ctx.log(f"     {line}")
         results.append(res)
     return results
+
+
+def explain(res):
+    """The lines that say why a check failed: criteria not met, evidence, notes and tables."""
+    lines = [f"{c['name']}: {c['shown']}, wanted {c['want']}" for c in res.criteria if not c["passed"]]
+    lines += res.evidence
+    for text in res.notes:
+        lines += str(text).splitlines()
+    for name, table in res.tables.items():
+        if hasattr(table, "to_string") and len(table) <= 200:
+            lines += [f"{name}:"] + table.to_string(index=False).splitlines()
+    return lines
 
 
 def _missing(ctx, req):
@@ -2195,6 +2210,39 @@ def _cp3_restoration(ctx, res):
         res.metrics[case["id"]] = {"largest difference": largest, "range": float(np.ptp(b))}
 
 
+def _cp3_restoration_repeats(seeds=range(101, 107)):
+    """The nuclei model on several scenes per noise level, raw and restored, with the automatic
+    diameter and the right one (16 px): objects found, missed and false, summed over scenes."""
+    from dataclasses import replace
+
+    from .. import _cellpose, _processing
+
+    base = next(s for s in synth.standard_scenes() if s.name == "snr_4")
+    ways = {"raw": None, "denoise (nuclei)": ("denoise", "nuclei"), "denoise (cyto3)": ("denoise", "cells (cyto3)"),
+            "one-click (nuclei)": ("one-click (denoise, deblur, upsample)", "nuclei")}
+    rows = []
+    for snr in (2.0, 4.0, 8.0):
+        scenes = [synth.generate(replace(base, name=f"snr_{snr:g}_{seed}", snr=snr, seed=seed)) for seed in seeds]
+        for way, step in ways.items():
+            images = []
+            for sc in scenes:
+                image = sc.acquired["nuclei"]
+                if step:
+                    pipe = _processing.Pipeline()
+                    pipe.add("cp3_restoration", {"task": step[0], "trained_on": step[1], "diameter": 16.0, "gpu": False})
+                    stack = _processing.Stack({"n": image}, "YX", dict(zip("YX", sc.spec.spacing)))
+                    image = pipe.run(stack).stack.channels["n"]
+                images.append(image)
+            for diameter in (None, 16.0):
+                found = [metrics.match(sc.nuclei, _cellpose.segment(im, model="nuclei", diameter=diameter, gpu=False),
+                                       thresholds=(0.5,)) for sc, im in zip(scenes, images)]
+                tp, fp, fn = (sum(f[k][0] for f in found) for k in ("tp", "fp", "fn"))
+                rows.append({"SNR": snr, "image": way, "diameter": diameter or "auto", "nuclei": tp + fn,
+                             "found": tp, "missed": fn, "false": fp, "F1": 2 * tp / max(2 * tp + fp + fn, 1),
+                             "mean IoU": float(np.mean([f["mean_iou"] for f in found]))})
+    return pd.DataFrame(rows)
+
+
 @check("VV-CP3-04")
 def _cp3_restoration_effect(ctx, res):
     from .. import _cellpose, _processing
@@ -2216,6 +2264,7 @@ def _cp3_restoration_effect(ctx, res):
                 res.check(f"{name}, nuclei model: F1 lost", f1["raw"] - f1["restored"], "<=",
                           ctx.limits["cp3_restore_f1_drop"])
     res.tables["F1"] = pd.DataFrame(rows)
+    res.tables["more nuclei"] = _cp3_restoration_repeats()
     res.metrics = {f"{r['scene']} {r['model']}": {k: r[k] for k in ("F1, raw", "F1, restored")} for r in rows}
     res.evidence.append("F1 at IoU 0.5, raw to restored: " + "; ".join(
         f"{r['scene']} {r['model']} {r['F1, raw']:.3f} to {r['F1, restored']:.3f}" for r in rows) + ".")

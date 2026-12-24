@@ -10,6 +10,10 @@ on:
         description: "Smaller scenes (faster)"
         type: boolean
         default: false
+      only:
+        description: "Run only these requirements, e.g. VV-CP3-04 VV-SEG-05 (default: all)"
+        type: string
+        default: ""
   pull_request:
     paths:
       - "src/ibif_napari/vv/**"
@@ -68,7 +72,9 @@ jobs:
           path: ~/.keras/models
           key: stardist-models-v1
       - name: Generate truth, run the checks, write the report
-        run: ibif-napari-vv all vv-out --strict ${{ inputs.quick && '--quick' || '' }}
+        env:
+          ONLY: ${{ inputs.only }}
+        run: ibif-napari-vv all vv-out --strict ${{ inputs.quick && '--quick' || '' }} ${ONLY:+--only $ONLY}
       - name: Report summary
         if: always()
         run: test -f vv-out/results/report.md && cat vv-out/results/report.md >> "$GITHUB_STEP_SUMMARY" || true
