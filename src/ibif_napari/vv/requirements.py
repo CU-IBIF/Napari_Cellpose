@@ -338,7 +338,8 @@ REQUIREMENTS = [
         "VV-CP3-05", "Cellpose 3 built in", "Cellpose 3's models run as fast as in real Cellpose 3",
         "Segmentation with the built-in Cellpose 3 shall not take longer than with Cellpose 3.1.1.3.",
         "Segmentation section, Cellpose tab: Model (nuclei)",
-        "Test on nuclei_2d on the CPU: the fastest of 7 runs here and in an environment with Cellpose 3.1.1.3.",
+        "Test on nuclei_2d on the CPU: the fastest of 7 runs here and in an environment with Cellpose "
+        "3.1.1.3, the median of 11 rounds, the two taking turns in new processes.",
         ["time / real Cellpose 3's time <= {cp3_time}"],
         kind="verification", needs=["cellpose3_copy", "cellpose3_reference"], scenes=["nuclei_2d"]),
     # ---- secondary objects ------------------------------------------------------------------
