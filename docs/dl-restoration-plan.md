@@ -2,7 +2,7 @@
 
 Status: **D0 done; D1 done (0.40.0, 2026-12-01)** except the measured-PSF field in the panel (§4, *D1 outcome*); **D2 done (0.41.0, 2026-12-07)** (§4, *D2 outcome*); D3 next. Builds on the Processing framework (M4–M7 of
 `processing-and-inclusions-plan.md`) and replaces the *Deconvolution (Richardson–Lucy)*
-stub in `src/ibif_napari/_processing/stubs.py`.
+stub that was in `src/ibif_napari/_processing/stubs.py`.
 
 ## Decisions (from review, 2026-12-01)
 

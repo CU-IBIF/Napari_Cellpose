@@ -180,7 +180,9 @@ def test_records_reapply_to_labels():
 
 def test_registration_is_in_the_library():
     spec = _processing.get("registration")
-    assert spec.available and spec.needs_reference and _processing.library()[0] is spec
+    assert spec.available and spec.needs_reference
+    # In the order they are best run: even out the field, then move the frames.
+    assert [s.key for s in _processing.library()][:2] == ["illumination", "registration"]
 
 
 def test_affine_undoes_a_change_of_scale():

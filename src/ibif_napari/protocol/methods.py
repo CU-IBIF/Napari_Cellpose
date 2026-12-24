@@ -23,6 +23,8 @@ REFERENCES = {
                  "simulations. IEEE Trans Pattern Anal Mach Intell 13:583-598 (1991).",
     "cellprofiler": "Stirling DR, Swain-Bowden MJ, Lucas AM, Carpenter AE, Cimini BA, Goodman A. CellProfiler 4: "
                     "improvements in speed, utility and usability. BMC Bioinformatics 22:433 (2021).",
+    "basic": "Peng T, Thorn K, Schroeder T, Wang L, Theis FJ, Marr C, Navab N. A BaSiC tool for background and "
+             "shading correction of optical microscopy images. Nat Commun 8:14836 (2017).",
     "napari": "napari contributors. napari: a multi-dimensional image viewer for Python. "
               "doi:10.5281/zenodo.3555620.",
 }
@@ -85,6 +87,8 @@ def _sentence(entry, refs, ctx=None):
     if step == "processing":
         if any(x.get("key") == "cp3_restoration" for x in s.get("steps", [])):
             refs.add("cellpose3")
+        if any(x.get("key") == "illumination" for x in s.get("steps", [])):
+            refs.add("basic")
         steps = ", then ".join(x.get("title") or x.get("key", "?") for x in s.get("steps", []))
         return f"{src or 'The images'} were processed ({steps or 'pipeline'}), giving {made}."
     if step == "channels.summed":

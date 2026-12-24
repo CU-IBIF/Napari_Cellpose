@@ -70,6 +70,9 @@ LIMITS = {
     # of drift); seeds 0-2 measure affine 0.11 px (rigid 0.96), non-rigid 0.33 px (rigid 1.3)
     "reg_rms_affine": 0.25, "reg_rms_nonrigid": 0.50,
     "reg_nonrigid_share": 0.40,  # non-rigid residual / rigid-only residual
+    # Illumination correction (synthetic cells under one 15 % shading pattern). Packed cells
+    # are taken for shading in part: seeds 0-2 leave 4.4 % (10 images), 3.1 % (30), 2.0 % (80).
+    "ill_sparse": 0.01, "ill_dense": 0.05, "ill_even": 0.01, "ill_cells": 0.03, "ill_decay": 0.005,
     # Deconvolution (synthetic bead lattices, 60x/1.4 oil and 20x/0.75 air, confocal and spinning
     # disk, SNR 10 and 30; seed 0 measures lateral 0.44-0.63, axial 0.45-0.80 of the raw FWHM,
     # median bead intensity within 2 %; Wiener-Butterworth's 2 iterations match ~5 of classic)
@@ -498,6 +501,27 @@ REQUIREMENTS = [
         ["largest difference between the images == 0", "records identical", "positions sent "
          "separately and put back in place"],
         kind="verification"),
+    Requirement(
+        "VV-ILL-01", "Processing", "Illumination correction recovers the shading",
+        "Illumination correction shall find the uneven brightness of the field from the images "
+        "themselves, for sparse and for packed cells.",
+        "Processing section: Illumination correction (Flat-field, Estimate from)",
+        "Test: 10 and 30 synthetic fields of sparse and of packed cells (512 × 512 px, three seeds) "
+        "under one off-centre shading pattern (about 15 % RMS), with noise and a camera offset; RMS "
+        "difference between the field found and the true one.",
+        ["sparse cells: shading left <= {ill_sparse:.1%}", "packed cells: shading left <= {ill_dense:.1%}"],
+        kind="validation"),
+    Requirement(
+        "VV-ILL-02", "Processing", "Illumination correction keeps intensities comparable",
+        "Illumination correction shall leave evenly lit images as they are, make cells of the same "
+        "brightness read the same wherever they lie, and undo a known loss of light with depth.",
+        "Processing section: Illumination correction (Camera offset, Z intensity decay)",
+        "Test: 20 evenly lit fields; 20 shaded fields, each cell's mean over 7 × 7 px relative to "
+        "the truth; a 20-plane stack dimmed by exp(-0.05 z).",
+        ["evenly lit images: RMS change <= {ill_even:.1%}",
+         "spread of the cells' brightness / truth <= {ill_cells:.1%}",
+         "decay found within {ill_decay} per µm"],
+        kind="validation"),
     Requirement(
         "VV-DEC-01", "Processing", "The computed PSF is the diffraction model",
         "The PSF model shall reproduce the closed forms of scalar diffraction (the Airy pattern in "

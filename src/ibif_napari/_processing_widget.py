@@ -1,5 +1,5 @@
 """Processing section: an ordered pipeline of corrections (registration, deconvolution,
-and later illumination correction) run on the image before segmentation.
+and illumination correction) run on the image before segmentation.
 
 The library lists the routines; add one to the pipeline, order the pipeline (drag, or
 Up / Down), and select a step to see its settings below. Steps that are coming soon are
@@ -170,6 +170,25 @@ class ProcessingWidget(QWidget):
         row.addWidget(self.apply_btn)
         results.addRow("Apply to", row)
         layout.addWidget(self.results_box)
+
+        self.fields_box = QGroupBox("Illumination results")
+        fields = QFormLayout(self.fields_box)
+        self.corrected = QComboBox()
+        self.corrected.setToolTip("A layer made by a pipeline with Illumination correction")
+        fields.addRow("Corrected layer", self.corrected)
+        self.show_field_btn = QPushButton("Show the field")
+        self.show_field_btn.setToolTip("Add the estimated flat-field as an image layer: it should be smooth, "
+                                       "with no cells in it")
+        self.show_field_btn.clicked.connect(lambda: self.show_field())
+        self.reuse_field_btn = QPushButton("Use it in the pipeline")
+        self.reuse_field_btn.setToolTip("Correct other images with this layer's fields (all its channels) "
+                                        "instead of estimating new ones, e.g. single images")
+        self.reuse_field_btn.clicked.connect(lambda: self.reuse_field())
+        row = QHBoxLayout()
+        row.addWidget(self.show_field_btn)
+        row.addWidget(self.reuse_field_btn)
+        fields.addRow("", row)
+        layout.addWidget(self.fields_box)
         layout.addStretch(1)
 
         self._remote = None  # the server process while a remote run goes on
@@ -374,12 +393,16 @@ class ProcessingWidget(QWidget):
     # ---- channels ------------------------------------------------------------------------
 
     def _refresh_layers(self, event=None):
+        from ._processing.illumination import fields_of
         from ._processing.registration import records_of
 
         registered = [layer.name for layer in self.viewer.layers
                       if isinstance(layer, Image) and records_of(layer.metadata)[0]]
         targets = [layer.name for layer in self.viewer.layers if isinstance(layer, (Image, Labels))]
-        for combo, names in ((self.registered, registered), (self.apply_target, targets)):
+        corrected = [layer.name for layer in self.viewer.layers
+                     if isinstance(layer, Image) and fields_of(layer.metadata)]
+        for combo, names in ((self.registered, registered), (self.apply_target, targets),
+                             (self.corrected, corrected)):
             current = combo.currentText()
             combo.blockSignals(True)
             combo.clear()
@@ -388,6 +411,7 @@ class ProcessingWidget(QWidget):
                 combo.setCurrentText(current)
             combo.blockSignals(False)
         self.results_box.setVisible(bool(registered))
+        self.fields_box.setVisible(bool(corrected))
         checked = set(self.checked_channels(names=True))
         self.channels.blockSignals(True)
         self.channels.clear()
@@ -522,6 +546,58 @@ class ProcessingWidget(QWidget):
             except ValueError as e:
                 self.status.setText(str(e))
 
+    # ---- illumination results ------------------------------------------------------------
+
+    def _fields(self, name=None):
+        from ._processing.illumination import fields_of
+
+        name = name or self.corrected.currentText()
+        fields = fields_of(self.viewer.layers[name].metadata) if name in self.viewer.layers else {}
+        if not fields:
+            raise ValueError("choose a layer made with Illumination correction")
+        return self.viewer.layers[name], fields
+
+    def show_field(self, name=None):
+        """Add the flat-field a layer was corrected with as an image layer; returns it."""
+        from ._processing.illumination import expand
+
+        try:
+            layer, fields = self._fields(name)
+        except ValueError as e:
+            self.status.setText(str(e))
+            return None
+        entry = fields.get(layer.metadata.get("ibif_processed_from")) or next(iter(fields.values()))
+        added = self.viewer.add_image(
+            expand(entry["flat"], layer.data.shape[-2:]), name=f"{layer.name} flat-field",
+            scale=layer.scale[-2:], translate=layer.translate[-2:], colormap="viridis",
+            metadata={"ibif_axes": "YX"})
+        self.status.setText(f"Added {added.name}: 1 is the average brightness. It should be smooth; if it shows "
+                            f"cells, use more images, or try a Smoothness of 2.")
+        return added
+
+    def reuse_field(self, name=None):
+        """Give the pipeline's illumination step a layer's fields (adding the step, first, if
+        there is none); returns the step."""
+        from ._processing.illumination import KEY
+
+        try:
+            layer, fields = self._fields(name)
+        except ValueError as e:
+            self.status.setText(str(e))
+            return None
+        index = next((i for i, s in enumerate(self.pipeline) if s.key == KEY), None)
+        if index is None:
+            self.pipeline.add(KEY, index=0)
+            index = 0
+        source = next(s for s in layer.metadata["ibif_processing"] if s.get("key") == KEY)["params"]
+        keep = {k: source[k] for k in ("flatfield", "darkfield", "offset") if k in source}
+        step = self.pipeline.set_params(index, field=fields, **keep)
+        self._show_pipeline()
+        self.pipeline_list.setCurrentRow(index)
+        self._show_step(step.spec, index)
+        self.status.setText(f"The pipeline corrects illumination with the field(s) of {layer.name}.")
+        return step
+
     # ---- running -------------------------------------------------------------------------
 
     def run(self):
@@ -634,8 +710,37 @@ def _bold(text):
     return label
 
 
+class _MappingEditor(QWidget):
+    """Shows whether a setting that holds data (e.g. a saved field per channel) is given, and
+    clears it; the data itself is put there by the panel or a pipeline file."""
+
+    cleared = Signal(object)
+
+    def __init__(self, value):
+        super().__init__()
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.label = QLabel()
+        self.label.setWordWrap(True)
+        self.clear_btn = QPushButton("Clear")
+        self.clear_btn.clicked.connect(self.clear)
+        row.addWidget(self.label, 1)
+        row.addWidget(self.clear_btn)
+        self._show(value)
+
+    def _show(self, value):
+        self.label.setText(f"Given for {', '.join(value)}" if value else "Estimated from these images")
+        self.clear_btn.setVisible(bool(value))
+
+    def clear(self):
+        self._show({})
+        self.cleared.emit({})
+
+
 def _editor(p, value):
-    if p.kind == "bool":
+    if p.kind == "mapping":
+        w = _MappingEditor(value or {})
+    elif p.kind == "bool":
         w = QCheckBox()
         w.setChecked(bool(value))
     elif p.kind == "choice":
@@ -661,7 +766,9 @@ def _editor(p, value):
 
 
 def _connect(w, p, setter):
-    if p.kind == "bool":
+    if p.kind == "mapping":
+        w.cleared.connect(setter)
+    elif p.kind == "bool":
         w.toggled.connect(setter)
     elif p.kind == "choice":
         w.currentTextChanged.connect(setter)
