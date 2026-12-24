@@ -464,6 +464,15 @@ voxel size of the image, so check the voxel size is right first (Configuration s
 - **Sample refractive index** and **Depth below coverslip**: when the sample (water 1.33,
   glycerol 1.47, mountants 1.45–1.52) does not match the immersion oil, the PSF stretches
   along Z and becomes asymmetric with depth. Give the depth of the stack's middle.
+- **Measured PSF**: uses an image of beads instead of the computed PSF; the settings above are
+  then not used. Image fluorescent beads smaller than the resolution (0.1–0.2 µm) with the same
+  objective, pinhole and filters, as a Z stack with fine steps, and open the stack like any image.
+  With the step selected in the pipeline, choose it under **Measured PSF** below the settings,
+  choose the channel it was taken in (or **Every channel**), and click **Use these beads**. Beads
+  that lie apart are centred and averaged; pairs and beads at the edge are left out. The status
+  line gives the number of beads and the PSF's width. The PSF is adapted to the voxel size of the
+  image, saved with the pipeline, and sent along in a server run. Channels without a measured PSF
+  use the computed one. The channel is matched by name, or by the last word of the name.
 - **Method**: **Richardson–Lucy** (Richardson 1972; Lucy 1974), the standard, with 20
   iterations by default; or **Wiener–Butterworth (fast)** (Guo et al. 2020), which reaches in 2
   iterations the sharpness Richardson–Lucy reaches in about 5. **Iterations**: 0 uses those

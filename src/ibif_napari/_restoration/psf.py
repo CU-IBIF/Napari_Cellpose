@@ -348,13 +348,30 @@ def measured(stack, spacing, target_spacing=None, shape=None):
     a = ndi.shift(a, centre - com, order=3, mode="constant")
     a = np.clip(a, 0, None)
     if target_spacing is not None and tuple(target_spacing) != tuple(spacing):
-        zoom = np.asarray(spacing, float) / np.asarray(target_spacing, float)
-        a = np.clip(ndi.zoom(a, zoom, order=3), 0, None)
+        a = _to_voxels(a, spacing, target_spacing)
     out_shape = tuple(shape) if shape is not None else tuple(n if n % 2 else n - 1 for n in a.shape)
     if any(n % 2 == 0 for n in out_shape):
         raise ValueError("the PSF size must be odd along every axis")
     a = _crop_or_pad(a, out_shape)
     return (a / a.sum()).astype(np.float32)
+
+
+def _to_voxels(a, spacing, target):
+    """`a` on voxels of another size, its centre kept in the centre of an odd-sized array.
+    Larger pixels are averaged over, as a camera's are, not just sampled; planes are
+    sampled, as the microscope focuses on one plane at a time."""
+    lines, steps = [], []
+    for axis, (n, s, t) in enumerate(zip(a.shape, spacing, target)):
+        half = max(1, int((n - 1) / 2 * s / t))
+        k = int(np.ceil(t / s)) | 1 if axis >= a.ndim - 2 else 1  # samples per voxel, odd
+        at = (np.arange(-half, half + 1)[:, None] + (np.arange(k) - k // 2) / k).ravel() * t / s
+        lines.append(at + (n - 1) / 2)
+        steps.append(k)
+    fine = ndi.map_coordinates(a, np.meshgrid(*lines, indexing="ij"), order=3, mode="constant")
+    for axis, k in enumerate(steps):
+        fine = np.moveaxis(fine, axis, -1)
+        fine = np.moveaxis(fine.reshape(*fine.shape[:-1], -1, k).mean(-1), -1, axis)
+    return np.clip(fine, 0, None)
 
 
 def _crop_or_pad(a, shape):

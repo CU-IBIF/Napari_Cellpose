@@ -82,6 +82,7 @@ LIMITS = {
     "dec_flux": 0.03,  # |median bead intensity / true - 1|
     "dec_wb_iterations": 4,  # classic iterations needed to match Wiener-Butterworth's 2
     "dec_tile_rl": 1e-4, "dec_tile_wb": 1e-3,  # tiled vs whole, relative to the range
+    "dec_beads_ncc": 0.99, "dec_beads_width": 0.10,  # PSF from beads vs the true one
     "dec_backend": 1e-4,  # PyTorch vs NumPy, relative to the brightest voxel
     # Noise2Void (synthetic cells and fibres): dB over the raw image, over the best Gaussian blur
     # of six, and the spread left in images of noise alone, relative to the noise
@@ -576,6 +577,18 @@ REQUIREMENTS = [
          "PyTorch vs NumPy: largest difference <= {dec_backend:g} of the brightest voxel (when "
          "PyTorch is installed)"],
         kind="verification"),
+    Requirement(
+        "VV-DEC-05", "Processing", "A PSF measured from beads is the microscope's",
+        "Averaging the beads of an image shall give the PSF they were imaged with, and deconvolving "
+        "with it shall sharpen as the true PSF does, also when the computed PSF would be wrong.",
+        "Processing section: Deconvolution: Measured PSF (Use these beads)",
+        "Test: 16 beads at random sub-voxel places, blurred with a widefield PSF (NA 1.4) aberrated by "
+        "10 µm of depth, with noise; correlation and FWHM of the averaged PSF vs the true one; a second "
+        "bead image on other voxels, deconvolved with the measured, the true and the unaberrated "
+        "computed PSF.",
+        ["correlation with the true PSF >= {dec_beads_ncc}", "FWHM within {dec_beads_width:.0%}",
+         "FWHM after deconvolution within {dec_beads_width:.0%} of that with the true PSF"],
+        kind="validation"),
     Requirement(
         "VV-DL-01", "Processing", "The bundled networks restore structures they never saw",
         "Each bundled deep-learning deconvolution model (RLN, trained on synthetic points, spheres, "

@@ -1913,6 +1913,55 @@ def _dl_models():
     return [(name, have[name], bundled.generator(spec)) for name, spec in bundled.SPECS.items() if name in have]
 
 
+def _scattered_beads(h, seed, pitch=(1, 56, 56), n=4):
+    """`n` x `n` beads at random sub-voxel places, blurred with `h`, with noise."""
+    from scipy import ndimage as ndi
+
+    rng = np.random.default_rng(seed)
+    half = [s // 2 for s in h.shape]
+    out = np.zeros((h.shape[0] + 8, n * pitch[1], n * pitch[2]))
+    cz, unit = out.shape[0] // 2, h.astype(np.float64) / h.max()
+    for i in range(n):
+        for j in range(n):
+            y, x = i * pitch[1] + pitch[1] // 2, j * pitch[2] + pitch[2] // 2
+            out[cz - half[0]:cz + half[0] + 1, y - half[1]:y + half[1] + 1, x - half[2]:x + half[2] + 1] += \
+                ndi.shift(unit, rng.uniform(-0.5, 0.5, 3), order=3) * rng.uniform(800, 1200)
+    return (rng.poisson(np.clip(out, 0, None) + 20) + 100).astype(np.float32)
+
+
+@check("VV-DEC-05")
+def _dec_measured(ctx, res):
+    from .. import _restoration as R
+
+    P = R.psf
+    optics = dict(na=1.4, immersion=1.515, sample=1.38, emission=520, modality="widefield")
+    fine, coarse = (0.2, 0.08, 0.08), (0.3, 0.11, 0.11)
+    truth = P.compute(fine, P.Optics(depth=10.0, **optics), shape=(31, 45, 45))
+    psf, info = R.beads.average_beads(_scattered_beads(truth, 0), fine)
+    shape = tuple(min(a, b) for a, b in zip(psf.shape, truth.shape))
+    # Both as the step uses them (`measured` puts the centre of the light in the centre).
+    a, b = P.measured(psf, fine, shape=shape).ravel(), P.measured(truth, fine, shape=shape).ravel()
+    ncc = float(np.corrcoef(a, b)[0, 1])
+    want = P.fwhm(P.measured(truth, fine), fine)
+    width = max(abs(g / w - 1) for g, w in zip(info["fwhm"], want))
+    other = P.compute(coarse, P.Optics(depth=10.0, **optics), shape=(21, 33, 33))
+    image = _scattered_beads(other, 1, pitch=(1, 44, 44))
+    be, got = R.backend(gpu=False), {}
+    for name, h in (("true", other), ("measured", P.measured(psf, fine, target_spacing=coarse)),
+                    ("computed", P.compute(coarse, P.Optics(depth=0.0, **optics), shape=(21, 33, 33)))):
+        out = R.deconvolve(image, h, "richardson-lucy", 20, background=120, spacing=coarse, be=be)
+        got[name] = R.beads.average_beads(out, coarse)[1]["fwhm"]
+    after = max(abs(g / w - 1) for g, w in zip(got["measured"], got["true"]))
+    res.check("correlation with the true PSF", ncc, ">=", ctx.limits["dec_beads_ncc"])
+    res.check("FWHM vs the true PSF's", width, "<=", ctx.limits["dec_beads_width"])
+    res.check("FWHM after deconvolution vs with the true PSF", after, "<=", ctx.limits["dec_beads_width"])
+    res.metrics = {"correlation": ncc, "FWHM error": width, "after deconvolution": after}
+    res.evidence.append(
+        f"{info['beads used']} beads averaged: correlation {ncc:.4f} with the true PSF, FWHM within {width:.1%}. "
+        "Axial and lateral FWHM of beads after deconvolution (µm): " + "; ".join(
+            f"{k} PSF {v[0]:.2f} and {(v[1] + v[2]) / 2:.3f}" for k, v in got.items()) + ".")
+
+
 @check("VV-DL-01")
 def _dl_generalise(ctx, res):
     from .._restoration import bundled, synthetic
