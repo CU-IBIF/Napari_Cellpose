@@ -302,9 +302,9 @@ def cellpose3_missing(names=None):
 
 def download_cellpose3(names=None):
     """Generator: download Cellpose 3's models (cyto3, nuclei, cyto2, cyto; about 100 MB) into
-    Cellpose's model folder, yielding progress messages. They do not need Cellpose 3 here:
-    an environment with Cellpose 3 on this computer then finds them, also offline (Cellpose 4
-    cannot run them). Models already there are skipped; returns the names downloaded."""
+    Cellpose's model folder, yielding progress messages. IBIF napari's
+    copy of Cellpose 3, and any environment with Cellpose 3 on this computer, then find them,
+    also offline. Models already there are skipped; returns the names downloaded."""
     folder = models_dir()
     done = []
     for name in cellpose3_missing(names):

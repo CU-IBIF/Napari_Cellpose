@@ -60,7 +60,10 @@ Then:
 2. **Install / update on cluster** creates a Python environment in the work folder,
    installs the Cellpose server (without napari), and downloads the Cellpose weights. It
    runs on the login node, because compute nodes often have no internet. The log shows
-   each step; the last lines report the PyTorch version and its CUDA build.
+   each step; the last lines report the PyTorch version and its CUDA build. Cellpose 3's models
+   (`cyto3`, `nuclei`…) are downloaded too. The models of the **Cellpose 3 restoration** step in Processing are
+   not: if you will use it on the cluster, run `ibif-napari --download-models --restoration` once on
+   the login node, in that Python environment.
 3. **Job script** shows exactly what will be submitted.
 
 ## 3. Use it

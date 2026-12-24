@@ -294,7 +294,7 @@ def test_download_models_command_fetches_cellpose3(cellpose_org, monkeypatch, ca
     assert not models.exists() or not any(models.iterdir())
     assert launcher.main(["--download-models"]) == 0
     out = capsys.readouterr().out
-    assert "Cellpose 3's models (cyto3, nuclei, cyto2, cyto)" in out and str(models) in out
+    assert "Cellpose 3's models (cyto3, nuclei, cyto2, cyto;" in out and str(models) in out
     assert _cellpose.cellpose3_missing() == []
     assert launcher.main(["--download-models"]) == 0  # already there: not mentioned again
     assert "Cellpose 3's models" not in capsys.readouterr().out
@@ -328,3 +328,20 @@ def test_methods_cite_cellpose3_for_cyto3():
     refs = set()
     _sentence({"step": "segment.cellpose", "settings": {"model": "cpsam_v2"}}, refs)
     assert refs == {"cellpose", "cellpose4"}
+
+
+def test_methods_say_when_a_model_ran_on_cellpose3():
+    """Next to Cellpose 4, the software versions list Cellpose 4: the sentence must say 3."""
+    from ibif_napari.protocol.methods import _sentence
+
+    def text(step, **settings):
+        refs = set()
+        return _sentence({"step": step, "settings": settings}, refs), refs
+
+    assert "with Cellpose 3 (model nuclei)" in text("segment.cellpose", model="nuclei")[0]
+    assert "with Cellpose (model cpsam_v2)" in text("segment.cellpose", model="cpsam_v2")[0]
+    for step in ("secondary.cells_deep", "secondary.structures_deep"):
+        said, refs = text(step, finder="cellpose", engine={"model": "cyto3"})
+        assert "by Cellpose 3 (model cyto3)" in said and refs == {"cellpose", "cellpose3"}
+        said, refs = text(step, finder="stardist", engine={"model": "2D_versatile_fluo"})
+        assert "by StarDist (model 2D_versatile_fluo)" in said and refs == {"stardist"}

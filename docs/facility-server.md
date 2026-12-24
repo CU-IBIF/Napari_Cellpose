@@ -21,8 +21,12 @@ conda install -y git                   # pip needs git to install from GitHub
 # CUDA build of PyTorch: pick the command for your system at https://pytorch.org/get-started/locally/
 pip install "git+https://github.com/CU-IBIF/Napari_Cellpose"
 python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
-ibif-napari --download-models          # fetch the Cellpose weights once
+ibif-napari --download-models --restoration   # fetch the Cellpose weights once
 ```
+
+This fetches Cellpose 4's default model, Cellpose 3's models (`cyto3`, `nuclei`, `cyto2`, `cyto`), which IBIF
+napari runs next to Cellpose 4, and with `--restoration` the models of the **Cellpose 3
+restoration** step in Processing. A model that is missing downloads when a user first asks for it.
 
 The Python check must print `True` and the GPU's name. If it prints `False`, PyTorch was
 installed without CUDA support: reinstall it with the command from pytorch.org.
@@ -135,7 +139,8 @@ pip install --upgrade "git+https://github.com/CU-IBIF/Napari_Cellpose"
 ```
 
 Then restart the scheduled task or the systemd service. Ask users to update too, so
-both sides use the same Cellpose version.
+both sides use the same Cellpose version. Cellpose 3's models and the **Cellpose 3 restoration**
+step need version 0.52.0 or later on the server.
 
 ## Server options
 
