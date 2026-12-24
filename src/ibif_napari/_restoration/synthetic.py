@@ -150,7 +150,8 @@ class Generator:
 
     def __post_init__(self):
         self.spacing = tuple(float(s) for s in self.spacing)
-        self._psf = P.compute(self.spacing, self.optics).astype(np.float32)
+        if self._psf is None:  # else one measured from beads, on voxels of `spacing`
+            self._psf = P.compute(self.spacing, self.optics).astype(np.float32)
         widths = P.fwhm(self._psf, self.spacing)
         self._sigma = tuple(max(0.35, self.sharpen * w / d / 2.355) for w, d in zip(widths, self.spacing))
 
