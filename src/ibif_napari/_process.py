@@ -45,6 +45,10 @@ def _serve(conn, backend):
                 from ._processing.remote import run_payload
 
                 result = run_payload(*args, **kwargs)
+            elif op == "train_rln":  # a deconvolution network
+                from ._processing.rln_training import run_payload
+
+                result = run_payload(*args, **kwargs)
             else:
                 raise ValueError(f"unknown request {op!r}")
             conn.send(("ok", result))

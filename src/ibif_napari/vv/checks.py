@@ -2333,6 +2333,31 @@ def _camera(truth, snr, rng):
     return ((rng.poisson(truth * peak + 2) + rng.normal(0, 1, truth.shape)) - 2).astype(np.float32) / peak
 
 
+@check("VV-DL-03")
+def _dl_training(ctx, res):
+    from .._processing import rln_training as T
+    from .._restoration import rln
+    from .._restoration import training
+
+    recipe = T.check_recipe({
+        "name": "check", "voxel_z": 0.4, "voxel_xy": 0.12, "objective": "Custom (NA and immersion below)",
+        "na": 1.15, "immersion": 1.333, "sample_index": 1.38, "wavelength": 610.0, "steps": 60})
+    runs = []
+    for seed in (1, 1, 2):
+        data = training.pool(T.generator(recipe), 8, (16, 48, 48), seed=seed)
+        model, history = training.train(data, steps=60, crop=(16, 32, 32), seed=seed, log_every=10)
+        runs.append((rln.state_arrays(model), history))
+    (a, ha), (b, _), (c, _) = runs
+    same = max(float(np.abs(a[k] - b[k]).max()) for k in a)
+    other = max(float(np.abs(a[k] - c[k]).max()) for k in a)
+    res.check("same seed: largest difference between the weights", same, "==", 0)
+    res.check("another seed gives other weights", other > 0, "is", True)
+    res.check("the loss fell", ha[-1][1] < ha[0][1], "is", True)
+    res.metrics = {"same seed": same, "first loss": ha[0][1], "last loss": ha[-1][1]}
+    res.evidence.append(f"Two runs with one seed gave identical weights; the loss fell from {ha[0][1]:.3f} to "
+                        f"{ha[-1][1]:.3f} in 60 steps.")
+
+
 @check("VV-DL-07")
 def _n2v(ctx, res):
     from scipy.ndimage import gaussian_filter
