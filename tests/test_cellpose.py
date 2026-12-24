@@ -123,9 +123,18 @@ def fake_cp4(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "cellpose", pkg)
     monkeypatch.setitem(sys.modules, "cellpose.models", mod)
     monkeypatch.setattr(_cellpose, "cellpose_major", lambda: 4)
+    monkeypatch.setattr(_cellpose, "cellpose3_copy_available", lambda: False)
     monkeypatch.setattr(_cellpose, "_models", {})
     mod.created = created
     return mod
+
+
+def test_cellpose3_models_are_listed_after_cellpose4s_when_the_copy_can_run(fake_cp4, monkeypatch):
+    monkeypatch.setattr(_cellpose, "cellpose3_copy_available", lambda: True)
+    assert _cellpose.builtin_models() == ["cpsam_v2", "cpsam", "cyto3", "nuclei", "cyto2", "cyto"]
+    assert _cellpose.default_model() == "cpsam_v2"
+    assert all(_cellpose.uses_cellpose3(n) for n in ("cyto3", "nuclei", "tissuenet_cp3"))
+    assert not _cellpose.uses_cellpose3("cpsam_v2")
 
 
 def test_load_model_downloads_then_loads_on_cpu_in_float32(fake_cp4):
@@ -185,6 +194,7 @@ def test_a_model_of_the_other_cellpose_version_is_refused(monkeypatch, tmp_path)
     know (Cellpose 4 'cyto3' -> cpsam_v2): such a name is refused with the reason."""
     monkeypatch.setattr(_cellpose, "_user_models", lambda: ["my_cells"])
     monkeypatch.setattr(_cellpose, "cellpose_major", lambda: 4)
+    monkeypatch.setattr(_cellpose, "cellpose3_copy_available", lambda: False)  # e.g. numba missing
     monkeypatch.setattr(_cellpose, "builtin_models", lambda: ["cpsam_v2", "cpsam"])
     with pytest.raises(ValueError, match="'cyto3' is a Cellpose 3 model; this computer has Cellpose 4"):
         _cellpose.check_model("cyto3")
@@ -201,6 +211,19 @@ def test_a_model_of_the_other_cellpose_version_is_refused(monkeypatch, tmp_path)
     _cellpose.check_model("cyto3")
     monkeypatch.setattr(_cellpose, "cellpose_major", lambda: None)
     _cellpose.check_model("anything")  # no Cellpose here: a server decides
+
+
+def test_cellpose3_models_are_accepted_next_to_cellpose4_by_the_copy(monkeypatch):
+    monkeypatch.setattr(_cellpose, "_user_models", lambda: [])
+    monkeypatch.setattr(_cellpose, "cellpose_major", lambda: 4)
+    monkeypatch.setattr(_cellpose, "cellpose3_copy_available", lambda: True)
+    monkeypatch.setattr(_cellpose, "builtin_models", lambda: ["cpsam_v2", "cpsam", "cyto3", "nuclei", "cyto2", "cyto"])
+    for ok in ("cyto3", "nuclei", "tissuenet_cp3", "bact_phase_cp3"):  # listed, and typed in
+        _cellpose.check_model(ok)
+    with pytest.raises(ValueError, match="'cyto2_omni' is a Cellpose 3 model that IBIF napari's built-in"):
+        _cellpose.check_model("cyto2_omni")
+    with pytest.raises(ValueError, match="not a Cellpose 4 model"):
+        _cellpose.check_model("cyto9")
 
 
 # ---- Cellpose 3's models, downloaded for an environment with Cellpose 3 ----------------------
@@ -248,6 +271,18 @@ def test_cellpose3_models_download_into_cellposes_folder(cellpose_org):
     assert not (models / "cytotorch_0").exists() and not list(models.glob("*.part"))  # nothing half-written
 
 
+def test_cellpose3_model_weights_download_when_first_loaded_next_to_cellpose4(cellpose_org, monkeypatch):
+    """With Cellpose 4, the copy of Cellpose 3 gets cyto3/nuclei/... through IBIF napari's
+    downloader (a timeout and progress messages), not Cellpose 3's own (no timeout)."""
+    site, folder = cellpose_org
+    monkeypatch.setattr(_cellpose, "cellpose_major", lambda: 4)
+    monkeypatch.setattr(_cellpose, "cellpose3_copy_available", lambda: True)
+    messages = list(_cellpose.ensure_weights("nuclei"))
+    assert any("Downloading Cellpose model 'nuclei'" in m or "Connecting" in m for m in messages)
+    assert sorted(p.name for p in folder.iterdir()) == ["nucleitorch_0", "size_nucleitorch_0.npy"]
+    assert list(_cellpose.ensure_weights("nuclei")) == []  # already there
+
+
 def test_download_models_command_fetches_cellpose3(cellpose_org, monkeypatch, capsys):
     from ibif_napari import _stardist, launcher
 
@@ -282,3 +317,14 @@ def test_cellpose3_environment_fetches_its_models_at_start(cellpose_org, qtbot, 
     w = _cellpose_widget.CellposeWidget(ViewerModel())
     qtbot.addWidget(w)
     qtbot.waitUntil(lambda: not _cellpose.cellpose3_missing(), timeout=20000)
+
+
+def test_methods_cite_cellpose3_for_cyto3():
+    from ibif_napari.protocol.methods import REFERENCES, _sentence
+
+    refs = set()
+    _sentence({"step": "segment.cellpose", "settings": {"model": "cyto3"}}, refs)
+    assert refs == {"cellpose", "cellpose3"} and "Cellpose3: one-click image restoration" in REFERENCES["cellpose3"]
+    refs = set()
+    _sentence({"step": "segment.cellpose", "settings": {"model": "cpsam_v2"}}, refs)
+    assert refs == {"cellpose", "cellpose4"}

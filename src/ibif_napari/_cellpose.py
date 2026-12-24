@@ -1,6 +1,8 @@
 """Cellpose model loading (cached, so it can be preloaded) and 3D segmentation.
 
 Works with Cellpose 3 (cyto3, nuclei, ... models) and Cellpose 4 (cpsam_v2, cpsam, ...).
+With Cellpose 4 installed, Cellpose 3's models run too, by IBIF napari's own copy of
+Cellpose 3.1.1.3 (`_cellpose3`): Cellpose 3 or 4 is chosen per model (`uses_cellpose3`).
 """
 from __future__ import annotations
 
@@ -8,7 +10,9 @@ import inspect
 import os
 import threading
 import time
+from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, version
+import importlib.util
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -46,12 +50,12 @@ def builtin_models():
         except (ImportError, AttributeError):
             return ["cpsam"]
         # cpdino models need the separate dinov3 package; hide them without it.
-        from importlib.util import find_spec
-
-        if find_spec("dinov3") is None:
+        if importlib.util.find_spec("dinov3") is None:
             names = [n for n in names if not n.startswith("cpdino")]
+        if cellpose3_copy_available():
+            names += [n for n in CELLPOSE3_LISTED if n not in names]
         return names
-    return ["cyto3", "nuclei", "cyto2", "cyto"]
+    return list(CELLPOSE3_LISTED)
 
 
 # Built-in model names of each Cellpose version, to say why a name typed for the other
@@ -61,6 +65,89 @@ CELLPOSE3_MODELS = ("cyto3", "nuclei", "cyto2", "cyto", "cyto2_cp3", "tissuenet_
                     "yeast_PhC_cp3", "yeast_BF_cp3", "bact_phase_cp3", "bact_fluor_cp3", "deepbacs_cp3",
                     "cyto2_omni", "tissuenet", "livecell")
 CELLPOSE4_MODELS = ("cpsam_v2", "cpsam", "cpdino", "cpdino-vitb")
+# Cellpose 3's models listed under Model (those with a size model, so with an automatic
+# diameter), and the others its copy can also run when typed in.
+CELLPOSE3_LISTED = ("cyto3", "nuclei", "cyto2", "cyto")
+CELLPOSE3_BUILTIN = CELLPOSE3_LISTED + ("cyto2_cp3", "tissuenet_cp3", "livecell_cp3", "yeast_PhC_cp3",
+                                        "yeast_BF_cp3", "bact_phase_cp3", "bact_fluor_cp3", "deepbacs_cp3")
+CELLPOSE3_COPY_VERSION = "3.1.1.3"
+
+
+def cellpose3_copy_available():
+    """True when Cellpose 3's models run by IBIF napari's copy of Cellpose 3 (`_cellpose3`):
+    Cellpose 4 is installed (it brings PyTorch and the rest), and numba. With Cellpose 3
+    installed, Cellpose 3 itself runs them."""
+    if (cellpose_major() or 0) < 4:
+        return False
+    return all(importlib.util.find_spec(m) is not None for m in ("torch", "numba"))
+
+
+def _model_file(name):
+    """The file of a model given by path, or by a name in Cellpose's own model list."""
+    if not name:
+        return None
+    if os.path.isfile(str(name)):
+        return str(name)
+    if name in _user_models():
+        path = models_dir() / str(name)
+        return str(path) if path.is_file() else None
+    return None
+
+
+@lru_cache(maxsize=64)
+def _holds_cellpose3_weights(path, mtime, size):
+    """Whether a model file holds a Cellpose 3 network (a residual U-Net: 'downsample.' keys)
+    rather than a Cellpose 4 one (which has a 'W2' key; Cellpose 4 checks the same)."""
+    import torch
+
+    try:
+        state = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+    except Exception:
+        try:
+            state = torch.load(path, map_location="cpu", weights_only=True)
+        except Exception:
+            return False
+    keys = list(state.keys()) if hasattr(state, "keys") else []
+    return "W2" not in keys and any(str(k).startswith("downsample.") for k in keys)
+
+
+def uses_cellpose3(name):
+    """True when model `name` runs on Cellpose 3's code: always with Cellpose 3 installed;
+    with Cellpose 4, for Cellpose 3's built-in models and Cellpose 3 model files, through the
+    copy of Cellpose 3 (when it can run here)."""
+    major = cellpose_major()
+    if major is None:
+        return False
+    if major < 4:
+        return True
+    if not cellpose3_copy_available():
+        return False
+    if name in CELLPOSE3_BUILTIN:
+        return True
+    path = _model_file(name)
+    if path is None:
+        return False
+    st = os.stat(path)
+    return _holds_cellpose3_weights(path, st.st_mtime, st.st_size)
+
+
+def _cellpose3_models():
+    """Cellpose 3's `models` module: the installed Cellpose 3, else IBIF napari's copy."""
+    if (cellpose_major() or 0) >= 4:
+        from ._cellpose3 import models
+    else:
+        from cellpose import models
+    return models
+
+
+def engine(name):
+    """'Cellpose 3.1.1.3 (built into IBIF napari)', 'Cellpose 4.3', ... : what runs `name`."""
+    major = cellpose_major()
+    if major is None:
+        return None
+    if major >= 4 and uses_cellpose3(name):
+        return f"Cellpose {CELLPOSE3_COPY_VERSION} (built into IBIF napari)"
+    return f"Cellpose {version('cellpose')}"
 
 
 def _user_models():
@@ -85,6 +172,13 @@ def check_model(name):
         return
     if name in builtin_models() or name in _user_models():
         return
+    if name in CELLPOSE3_BUILTIN and (major < 4 or cellpose3_copy_available()):
+        return  # Cellpose 3's other built-in models, typed in
+    if major >= 4 and name in CELLPOSE3_MODELS and cellpose3_copy_available():
+        raise ValueError(
+            f"'{name}' is a Cellpose 3 model that IBIF napari's built-in Cellpose 3 does not include. "
+            f"Use it from an environment with Cellpose 3 (pip install \"cellpose<4\"), or from a server "
+            f"that has it: see the user guide, 7.1.")
     if major >= 4 and name in CELLPOSE3_MODELS:
         raise ValueError(
             f"'{name}' is a Cellpose 3 model; this computer has Cellpose {major}, which cannot run it "
@@ -120,8 +214,19 @@ def ensure_weights(name):
     """Download a Cellpose 4 built-in model's weights if missing, yielding status messages.
 
     A stalled connection raises an error after DOWNLOAD_TIMEOUT_S instead of hanging.
-    Cellpose 3 models and model files on disk are left to Cellpose.
+    Cellpose 3's models with a size model (cyto3, nuclei, cyto2, cyto) come from cellpose.org
+    the same way; its other models and model files on disk are left to Cellpose.
     """
+    if name in CP3_FILES and uses_cellpose3(name):
+        if not cellpose3_missing([name]):
+            return
+        while not _download_lock.acquire(timeout=0.5):
+            yield f"Waiting for the '{name}' download that is already running…"
+        try:
+            yield from download_cellpose3([name])
+        finally:
+            _download_lock.release()
+        return
     if (cellpose_major() or 0) < 4 or os.path.exists(name) or name not in builtin_models():
         return
     from cellpose import models
@@ -231,18 +336,24 @@ def get_model(name, gpu=False):
     with _lock:
         if key not in _models:
             check_model(name)  # Cellpose would load its default model instead of an unknown one
-            from cellpose import models
+            if uses_cellpose3(name):
+                models = _cellpose3_models()
+                if name in CP3_FILES:
+                    # Cellpose 3's wrapper adds the size model, so diameter=0 estimates it.
+                    _models[key] = models.Cellpose(gpu=gpu, model_type=name)
+                elif name in CELLPOSE3_BUILTIN:
+                    _models[key] = models.CellposeModel(gpu=gpu, model_type=name)
+                else:
+                    _models[key] = models.CellposeModel(gpu=gpu, pretrained_model=_model_file(name) or name)
+            else:
+                from cellpose import models
 
-            if cellpose_major() >= 4 or name not in builtin_models():
                 kwargs = {}
                 params = inspect.signature(models.CellposeModel).parameters
                 if "use_bfloat16" in params:
                     # bfloat16 is fast on GPUs but very slow on most CPUs.
                     kwargs["use_bfloat16"] = bool(gpu)
                 _models[key] = models.CellposeModel(gpu=gpu, pretrained_model=name, **kwargs)
-            else:
-                # Cellpose 3's wrapper adds the size model, so diameter=0 estimates it.
-                _models[key] = models.Cellpose(gpu=gpu, model_type=name)
         return _models[key]
 
 
@@ -306,8 +417,9 @@ def segment(
         stitch_threshold=stitch_threshold if (is_3d and not do_3D) else 0.0,
         min_size=min_size,
     )
-    m = get_model(model or default_model(), gpu)
-    if cellpose_major() < 4:
+    name = model or default_model()
+    m = get_model(name, gpu)
+    if uses_cellpose3(name):
         # Cellpose 3 picks channels by 1-based index; 0 means grayscale / none.
         kwargs["channels"] = [1, 2] if nuclei is not None else [0, 0]
         if kwargs["diameter"] is None:

@@ -357,6 +357,14 @@ class CellposeServer:
                     self._device = "GPU"
         return self._device
 
+    @staticmethod
+    def _cellpose3_builtin():
+        """The version of IBIF napari's copy of Cellpose 3 when it runs Cellpose 3's models
+        here (next to Cellpose 4), else None."""
+        from . import _cellpose
+
+        return _cellpose.CELLPOSE3_COPY_VERSION if _cellpose.cellpose3_copy_available() else None
+
     def status(self):
         from importlib.metadata import PackageNotFoundError, version
 
@@ -370,6 +378,7 @@ class CellposeServer:
             "server": "ibif-napari-server",
             "version": __version__,
             "cellpose": v("cellpose"),
+            "cellpose3_builtin": self._cellpose3_builtin(),
             "torch": v("torch"),
             "device": self.device_name(),
             "models": self.models(),

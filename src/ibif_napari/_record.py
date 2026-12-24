@@ -302,14 +302,13 @@ class Tracker:
         def work():
             from pathlib import Path
 
+            from . import _cellpose
+
             path = Path(str(model))
             if not path.is_file():
-                try:
-                    from cellpose import models
-
-                    path = Path(models.MODEL_DIR) / str(model)
-                except Exception:
-                    return
+                # Cellpose 3's built-in models are stored under other file names (nuclei:
+                # nucleitorch_0), in the folder Cellpose 3 and 4 share.
+                path = _cellpose.models_dir() / _cellpose.CP3_FILES.get(str(model), (str(model),))[0]
             if path.is_file():
                 try:
                     self.record.fill(entry["id"], ["model_file"], {"path": str(path), "sha256": sha256(path)})

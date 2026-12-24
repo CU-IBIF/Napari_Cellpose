@@ -162,8 +162,8 @@ class CellposeWidget(QWidget):
         run_on_row = QHBoxLayout()
         self.run_on = QComboBox()
         self.run_on.setToolTip("Where Cellpose runs: here, on a facility GPU server or cluster, or in "
-                               "another Python environment on this computer (e.g. Cellpose 3 next to "
-                               "Cellpose 4: Environments…)")
+                               "another Python environment on this computer (another Cellpose version: "
+                               "Environments…)")
         self.connect_btn = QPushButton("Connect")
         self.connect_btn.setToolTip("Start (or end) a GPU job on the cluster")
         self.connect_btn.clicked.connect(self.toggle_cluster)
@@ -174,7 +174,8 @@ class CellposeWidget(QWidget):
         clusters_btn.clicked.connect(self.edit_clusters)
         envs_btn = QPushButton("Environments…")
         envs_btn.setToolTip("Use Cellpose from another Python environment on this computer, e.g. "
-                            "Cellpose 3 (cyto3, nuclei…) next to Cellpose 4")
+                            "another Cellpose version. With Cellpose 4, Cellpose 3's models (cyto3, "
+                            "nuclei…) run here too, built into IBIF napari")
         envs_btn.clicked.connect(self.edit_environments)
         run_on_row.addWidget(self.run_on, 1)
         run_on_row.addWidget(self.connect_btn)
@@ -187,6 +188,9 @@ class CellposeWidget(QWidget):
         self.model = QComboBox()
         self.model.setEditable(True)
         self.model.addItems(_cellpose.builtin_models())
+        self.model.setToolTip("The Cellpose model. With Cellpose 4, Cellpose 4's models (cpsam_v2…) come "
+                              "first, then Cellpose 3's (cyto3, nuclei, cyto2, cyto), which run on IBIF "
+                              "napari's built-in Cellpose 3. A Cellpose 3 or 4 model file works too (…)")
         browse = QPushButton("…")
         browse.setToolTip("Use a custom (trained) Cellpose model file")
         browse.clicked.connect(self._browse_model)
