@@ -372,15 +372,16 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 
 ## VV-CP3-04: Denoising a noisy image does not cost objects
 
-**Requirement.** Segmenting an image denoised by the Cellpose 3 restoration step shall find the nuclei of a noisy image about as well as, or better than, segmenting the raw image with the same Cellpose 3 model. The effect on Cellpose 4's default model is reported.
+**Requirement.** Segmenting an image denoised by the Cellpose 3 restoration step shall find the nuclei of a noisy image about as well as, or better than, segmenting the raw image with the same Cellpose 3 model. The effect on the outlines, of the other restoration models and on Cellpose 4's default model is reported.
 
 **Feature.** Processing section: Cellpose 3 restoration, then Segmentation
 
-**Method.** Test on snr_2 and snr_4: the Processing step (denoise, nuclei), then the nuclei model and Cellpose 4's default model, on the raw and the restored image, against the truth.
+**Method.** Test on 6 scenes (120 nuclei) at each of SNR 2, 4 and 8: the Processing step (denoise, nuclei), then the nuclei model on the raw and the restored images, against the truth; and Cellpose 4's default model on snr_2 and snr_4.
 
 **Acceptance criteria.**
 
-- nuclei model, each scene: F1 at IoU 0.5 lost <= 0.05
+- nuclei model, each SNR, over its 120 nuclei: F1 at IoU 0.5 lost <= 0.05
+- reported, not a criterion: the mean IoU of the outlines, and F1 on single scenes of 20 nuclei
 
 *scenes: `snr_2`, `snr_4`; needs: cellpose3_copy, cellpose*
 

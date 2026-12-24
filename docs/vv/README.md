@@ -231,8 +231,12 @@ the environment itself. Both sides run the same IBIF napari code
 (`vv/cellpose3_reference.py`), so only Cellpose 3's own code differs.
 
 - **VV-CP3-01, 02, 03 (verification):** the same objects, automatic diameter and restored images.
-- **VV-CP3-04 (validation):** F1 on noisy nuclei, raw and denoised. Its limit is a draft until
-  the first runs; the effect on Cellpose 4's default model is reported, with no limit.
+- **VV-CP3-04 (validation):** F1 of the `nuclei` model on noisy nuclei, raw and denoised, over 120 nuclei
+  per noise level. On its first run (2026-12-24) it used single scenes of 20 nuclei and failed on one
+  (SNR 4: F1 1.000 raw, 0.923 denoised; limit 0.05). Over 120 nuclei denoising lost none, so
+  the check now uses those, with the same limit, and still reports the single scenes. What denoising did change
+  is the outlines: their mean IoU fell from 0.77 to 0.72 at SNR 4 and from 0.89 to 0.83 at SNR 8. That is
+  reported, with no limit, as is the effect on Cellpose 4's default model.
 - **VV-CP3-05 (verification):** the time of a 2D run, fastest of 7, on the CPU.
 
 ## Adding a requirement

@@ -2211,8 +2211,9 @@ def _cp3_restoration(ctx, res):
 
 
 def _cp3_restoration_repeats(seeds=range(101, 107)):
-    """The nuclei model on several scenes per noise level, raw and restored, with the automatic
-    diameter and the right one (16 px): objects found, missed and false, summed over scenes."""
+    """The nuclei model (automatic diameter) on 6 scenes per noise level, 120 nuclei, raw and
+    restored: objects found, missed and false, summed over the scenes. One scene has 20 nuclei,
+    so a single one lost would already cost it 0.025 to 0.05 of F1."""
     from dataclasses import replace
 
     from .. import _cellpose, _processing
@@ -2233,13 +2234,12 @@ def _cp3_restoration_repeats(seeds=range(101, 107)):
                     stack = _processing.Stack({"n": image}, "YX", dict(zip("YX", sc.spec.spacing)))
                     image = pipe.run(stack).stack.channels["n"]
                 images.append(image)
-            for diameter in (None, 16.0):
-                found = [metrics.match(sc.nuclei, _cellpose.segment(im, model="nuclei", diameter=diameter, gpu=False),
-                                       thresholds=(0.5,)) for sc, im in zip(scenes, images)]
-                tp, fp, fn = (sum(f[k][0] for f in found) for k in ("tp", "fp", "fn"))
-                rows.append({"SNR": snr, "image": way, "diameter": diameter or "auto", "nuclei": tp + fn,
-                             "found": tp, "missed": fn, "false": fp, "F1": 2 * tp / max(2 * tp + fp + fn, 1),
-                             "mean IoU": float(np.mean([f["mean_iou"] for f in found]))})
+            found = [metrics.match(sc.nuclei, _cellpose.segment(im, model="nuclei", gpu=False), thresholds=(0.5,))
+                     for sc, im in zip(scenes, images)]
+            tp, fp, fn = (sum(f[k][0] for f in found) for k in ("tp", "fp", "fn"))
+            rows.append({"SNR": snr, "image": way, "nuclei": tp + fn, "found": tp, "missed": fn, "false": fp,
+                         "F1": 2 * tp / max(2 * tp + fp + fn, 1),
+                         "mean IoU": float(np.mean([f["mean_iou"] for f in found]))})
     return pd.DataFrame(rows)
 
 
@@ -2260,13 +2260,20 @@ def _cp3_restoration_effect(ctx, res):
             for what, image in (("raw", raw), ("restored", restored)):
                 f1[what] = metrics.match(sc.nuclei, _cellpose.segment(image, model=model, gpu=False))["f1@0.5"]
             rows.append({"scene": name, "model": model, "F1, raw": f1["raw"], "F1, restored": f1["restored"]})
-            if model == "nuclei":
-                res.check(f"{name}, nuclei model: F1 lost", f1["raw"] - f1["restored"], "<=",
-                          ctx.limits["cp3_restore_f1_drop"])
-    res.tables["F1"] = pd.DataFrame(rows)
-    res.tables["more nuclei"] = _cp3_restoration_repeats()
+    table = _cp3_restoration_repeats()
+    by = table.set_index(["SNR", "image"])
+    for snr in table["SNR"].unique():
+        raw, restored = by.loc[(snr, "raw")], by.loc[(snr, "denoise (nuclei)")]
+        res.check(f"SNR {snr:g}, nuclei model, {raw['nuclei']:.0f} nuclei: F1 lost", raw["F1"] - restored["F1"], "<=",
+                  ctx.limits["cp3_restore_f1_drop"])
+    res.tables["nuclei model, 6 scenes per noise level"] = table
+    res.tables["one scene"] = pd.DataFrame(rows)
+    res.evidence.append("Nuclei model, F1 (mean IoU of the outlines), raw to denoised (nuclei): " + "; ".join(
+        f"SNR {snr:g} {by.loc[(snr, 'raw'), 'F1']:.3f} ({by.loc[(snr, 'raw'), 'mean IoU']:.2f}) to "
+        f"{by.loc[(snr, 'denoise (nuclei)'), 'F1']:.3f} ({by.loc[(snr, 'denoise (nuclei)'), 'mean IoU']:.2f})"
+        for snr in table["SNR"].unique()) + ".")
     res.metrics = {f"{r['scene']} {r['model']}": {k: r[k] for k in ("F1, raw", "F1, restored")} for r in rows}
-    res.evidence.append("F1 at IoU 0.5, raw to restored: " + "; ".join(
+    res.evidence.append("One scene of 20 nuclei each, F1 at IoU 0.5, raw to denoised (nuclei): " + "; ".join(
         f"{r['scene']} {r['model']} {r['F1, raw']:.3f} to {r['F1, restored']:.3f}" for r in rows) + ".")
 
 

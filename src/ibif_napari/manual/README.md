@@ -533,6 +533,12 @@ Each model (about 26 MB) downloads the first time it is used, or beforehand with
 > Restoration is meant for images that segment poorly: Cellpose 4's `cpsam_v2` was
 > itself trained to handle noise and blur, so try it on the raw image first, and keep the
 > restoration only if it finds your objects better.
+>
+> In tests on synthetic nuclei (V&V VV-CP3-04), `cpsam_v2` found every nucleus without it, even in
+> very noisy images. The `nuclei` model gained a little in very noisy images (signal-to-noise ratio 2) and
+> nothing at 4 or 8, where denoising with the model trained on **nuclei** made its outlines less accurate.
+> **cells (cyto3)** and **one-click** kept the outlines as good as on the raw image or better, also for
+> nuclei, so try those too, and check sizes if you measure them.
 
 The pipeline is saved with the workspace. **Export…** saves it as a JSON file, and
 **Import…** opens one, so the same corrections can be applied to other images. A processed
