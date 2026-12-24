@@ -946,7 +946,7 @@ under the Apache 2.0 licence.
 **Z stacks.** InstanSeg is 2D: planes are segmented one by one and stitched. That works well for
 nuclei. Whole cells are split between planes more often: for cells in 3D, find the nuclei here, then
 use **Secondary objects → Whole cells from these seeds** ([section 8](#8-secondary-objects-cells-cytoplasm-rings-rims-and-inclusions)),
-which works in 3D.
+which works in 3D, or use Cellpose.
 
 **In protocols and batches.** InstanSeg is a protocol step like the others: copy it from the record or
 add it in the editor, with its channels, nuclear channel and settings. It runs on this computer; a
@@ -955,8 +955,22 @@ facility server does not run it, and a cluster needs it installed there first
 seeds of any Secondary objects step, but InstanSeg is not one of the methods inside that section.
 
 **Noise.** On very noisy images (signal-to-noise ratio about 2) single_channel_nuclei found nothing in our
-tests; fluorescence_nuclei_and_cells with **Find: Nuclei**, or Threshold + watershed, did. The V&V suite checks
-InstanSeg on synthetic nuclei and cells, and lists it side by side with Cellpose (VV-SEG-14).
+tests; fluorescence_nuclei_and_cells with **Find: Nuclei**, Cellpose, or Threshold + watershed, did.
+
+**InstanSeg or Cellpose?** The V&V suite runs both on the same synthetic images (VV-SEG-14). On
+GitHub's CPU, with Cellpose's default model (*F1* scores how many objects were found correctly; 1 is
+perfect):
+
+| Images | InstanSeg | Cellpose |
+|---|---|---|
+| Nuclei, 2D | F1 1.00, 0.4 s | F1 1.00, 16 s |
+| Nuclei, Z stack | F1 1.00, 0.8 s | F1 1.00, 18 min |
+| Nuclei, very noisy (signal-to-noise ratio 2) | F1 0.00 | F1 1.00 |
+| Whole cells, 2D | F1 1.00, 0.7 s | F1 1.00, 16 s |
+| Whole cells, Z stack | F1 0.70, 2 s | F1 1.00, 18 min |
+
+InstanSeg is far faster without a GPU; Cellpose is the safer choice for noisy images and for
+whole cells in 3D. These are simple synthetic images: try both on a small region of your own.
 
 ---
 
