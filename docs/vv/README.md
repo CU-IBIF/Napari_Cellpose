@@ -222,7 +222,7 @@ VV-SEG-11 to VV-SEG-13 cover segmenting the sum of several channels (the Segment
   (Cellpose by default) on the same sum of cells_2d, with no separate nuclear channel. Its
   limits (F1 0.80, mean IoU 0.70, as VV-SEG-04) are a draft until the first Cellpose runs.
 
-## Illumination correction and Noise2Void
+## Illumination correction, Noise2Void and measured PSFs
 
 These run on every V&V run; neither needs a download. VV-DL-07 needs PyTorch.
 
@@ -234,6 +234,10 @@ These run on every V&V run; neither needs a download. VV-DL-07 needs PyTorch.
 - **VV-DL-07 (validation):** Noise2Void against the best Gaussian blur, on images with known
   noise-free truth at two noise levels; also the mean intensity, an image of only noise, and the
   same result in tiles as in one piece. It trains networks, so it takes about 4 minutes on a CPU.
+
+VV-DEC-05 checks a PSF measured from beads the same way: beads at random places under a PSF that
+depth has aberrated, averaged and compared with the true PSF, and then used to deconvolve a second
+bead image next to the true PSF and the computed one.
 
 The scenes are synthetic and the noise is independent from pixel to pixel. Real cameras also have
 patterns that Noise2Void keeps, so look at the results on real images as well.

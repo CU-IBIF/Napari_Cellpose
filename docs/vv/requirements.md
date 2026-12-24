@@ -48,6 +48,7 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-DEC-02 | Processing | Deconvolution sharpens beads and keeps their intensities | Processing section: Deconvolution (Richardson–Lucy) | validation |
 | VV-DEC-03 | Processing | Wiener–Butterworth needs fewer iterations | Processing section: Deconvolution, Method: Wiener–Butterworth (fast) | verification |
 | VV-DEC-04 | Processing | Tiles and the GPU give the same deconvolution | Processing section: Deconvolution, Tile size, Use the GPU | verification |
+| VV-DEC-05 | Processing | A PSF measured from beads is the microscope's | Processing section: Deconvolution: Measured PSF (Use these beads) | validation |
 | VV-DL-01 | Processing | The bundled networks restore structures they never saw | Processing section: Deep-learning deconvolution (RLN) | validation |
 | VV-DL-02 | Processing | The networks do not invent objects | Processing section: Deep-learning deconvolution (RLN) | validation |
 | VV-DL-04 | Processing | A model used outside its training is reported | Processing section: Deep-learning deconvolution (RLN): Match the model's voxel size; the step's summary and records | verification |
@@ -716,6 +717,20 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - tiled vs whole, Richardson–Lucy: largest difference <= 0.0001 of the range
 - tiled vs whole, Wiener–Butterworth: largest difference <= 0.001 of the range
 - PyTorch vs NumPy: largest difference <= 0.0001 of the brightest voxel (when PyTorch is installed)
+
+## VV-DEC-05: A PSF measured from beads is the microscope's
+
+**Requirement.** Averaging the beads of an image shall give the PSF they were imaged with, and deconvolving with it shall sharpen as the true PSF does, also when the computed PSF would be wrong.
+
+**Feature.** Processing section: Deconvolution: Measured PSF (Use these beads)
+
+**Method.** Test: 16 beads at random sub-voxel places, blurred with a widefield PSF (NA 1.4) aberrated by 10 µm of depth, with noise; correlation and FWHM of the averaged PSF vs the true one; a second bead image on other voxels, deconvolved with the measured, the true and the unaberrated computed PSF.
+
+**Acceptance criteria.**
+
+- correlation with the true PSF >= 0.99
+- FWHM within 10%
+- FWHM after deconvolution within 10% of that with the true PSF
 
 ## VV-DL-01: The bundled networks restore structures they never saw
 

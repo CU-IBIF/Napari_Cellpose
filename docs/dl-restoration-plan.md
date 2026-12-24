@@ -1,6 +1,6 @@
 # Plan: deep-learning deconvolution and restoration in Processing
 
-Status: **D0 done; D1 done (0.40.0, 2026-12-01)** except the measured-PSF field in the panel (§4, *D1 outcome*); **D2 done (0.41.0, 2026-12-07)** (§4, *D2 outcome*); D3 next. Builds on the Processing framework (M4–M7 of
+Status: **D0 done; D1 done (0.40.0, 2026-12-01)** ; the measured-PSF field in the panel followed in 0.52.0 (`_restoration/beads.py`); **D2 done (0.41.0, 2026-12-07)** (§4, *D2 outcome*); D3 next. Builds on the Processing framework (M4–M7 of
 `processing-and-inclusions-plan.md`) and replaces the *Deconvolution (Richardson–Lucy)*
 stub that was in `src/ibif_napari/_processing/stubs.py`.
 
