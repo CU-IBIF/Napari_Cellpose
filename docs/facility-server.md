@@ -78,6 +78,12 @@ are cancelled the same way. Images are sent one position at a time, each within 
 - **Deconvolution** with a PSF measured from beads sends the averaged PSF along with the settings
   (some tens of kilobytes), so the server needs no bead image.
 
+From version 0.52 the server also **trains deconvolution models** (RLN) for users who choose it
+under **Run on** in *Train a model for your microscope…*. A training is one job in the queue: the
+default 2,400 steps can hold a GPU for several minutes, and a CPU-only server for half an hour or
+more. The trained model is sent back and saved on the user's computer; the server keeps nothing. It
+needs PyTorch, which Cellpose already installs.
+
 Protocol batches use it too (from version 0.47): in **Run batch…**, *Run on: This
 computer, GPU steps on the server …* sends the protocol's steps marked **Send to the GPU**
 (Cellpose and Processing) to the server while everything else runs on the user's computer;

@@ -229,6 +229,10 @@ VV-DEC-05 checks a PSF measured from beads the same way: beads at random places 
 depth has aberrated, averaged and compared with the true PSF, and then used to deconvolve a second
 bead image next to the true PSF and the computed one.
 
+VV-DL-03 trains a small deconvolution model twice from one recipe on the CPU and expects identical
+weights. It checks that training is reproducible, not that a model is good: every trained model is
+scored next to Richardson–Lucy when it is made.
+
 The scenes are synthetic and the noise is independent from pixel to pixel. Real cameras also have
 patterns that Noise2Void keeps, so look at the results on real images as well.
 

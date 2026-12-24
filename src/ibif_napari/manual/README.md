@@ -535,6 +535,8 @@ objective, voxel size or wavelength:
    default 2,400 steps take about 25 minutes on four CPU cores and much less on a GPU.
 4. Click **Train**. The model is saved in your models folder and chosen in the step.
 
+![The window that trains a deconvolution model for a microscope](images/25_train_model.png)
+
 The training images are synthetic, so no images of yours are needed. **Also learn from** adds pieces
 of an image layer, with their Richardson–Lucy deconvolution as the target: the network then learns
 what your samples look like, but it learns to copy Richardson–Lucy on them. At the end the model is
@@ -2156,7 +2158,8 @@ and reproducible (Senft et al. 2023; Aaron & Chew 2021; Schmied et al. 2024):
   Z decay was corrected. For Noise2Void: 2D or 3D, the training steps, and whether each image
   trained its own network or a saved one was used. For deconvolution: the method and
   iterations, and the PSF: computed (from which optics) or measured (bead size, and how many
-  beads were averaged).
+  beads were averaged). For a deconvolution model you trained: its recipe (**Save recipe…**) and
+  its score next to Richardson–Lucy.
 - Segmentation settings: mode (3D or 2D stitched), diameter, flow and cell-probability
   thresholds, minimum size, and any manual corrections. The labels layer's `ibif_step`
   record (section 12) lists them all, and **Export methods…** in the Protocol section
@@ -2208,7 +2211,8 @@ same result on a server). Illumination correction is checked on scenes with a kn
 (VV-ILL-01 and 02): sparse cells come out even to within 1%, while in packed cells 3 to 4% of
 the shading is left from 30 images, because cells everywhere look like shading. Noise2Void
 (VV-DL-07) is compared with the best Gaussian blur on images whose noise-free truth is known.
-A PSF measured from beads (VV-DEC-05) is compared with the true one, also where a wrong
+Training a deconvolution model twice from one recipe gives the same model on a CPU
+(VV-DL-03). A PSF measured from beads (VV-DEC-05) is compared with the true one, also where a wrong
 refractive index makes the computed PSF wrong. None of this replaces a check on your own images.
 
 The Threshold + watershed tab needs no model, so its requirements (VV-SEG-07 to 09) run on
@@ -2283,6 +2287,9 @@ datasets to check by eye. The whole procedure, with a sign-off form, is in
 | **Use these beads**: *none of the beads found is isolated* | The beads are too dense or too near the edges of the image. Dilute them until they lie several µm apart, and image a larger field or deeper stack. |
 | Deconvolution with a measured PSF leaves halos or rings | The beads were not imaged like the sample: use the same objective, immersion, pinhole and filters, and mount the beads in the same medium at a similar depth. Beads larger than about 0.2 µm make the PSF too wide. |
 | A channel was deconvolved with the computed PSF although one was measured | The channel names do not match. Choose **Every channel**, or the channel's own name, before **Use these beads**. |
+| A trained deconvolution model does not do better than Richardson–Lucy | Train it longer (4,000 steps or more), check the voxel size and optics, and set **Dimmest** and **Brightest objects** closer to your images. If it still does not, use Richardson–Lucy. |
+| Training says the images are too small, or needs Z stacks | **Also learn from** needs a Z stack of at least 8 planes of 32 × 32 px. Leave it empty to train on synthetic images alone. |
+| Training on a server: *cannot train models: update it* | The server needs version 0.52 or later. Train on this computer, or save the recipe and run `ibif-napari-train-restoration` where there is a GPU. |
 | Processing on a server reports it cannot run pipelines, or the image is too large | Update the server to 0.37 or later; for size, process fewer channels or the **Current position**, or run on this computer. |
 | A CZI or LIF file reports a missing package | `pip install bioio-czi bioio-lif` |
 | Something else | Start `ibif-napari` from a terminal and read the messages there; report problems at [github.com/CU-IBIF/Napari_Cellpose/issues](https://github.com/CU-IBIF/Napari_Cellpose/issues). |
@@ -2312,6 +2319,7 @@ datasets to check by eye. The whole procedure, with a sign-off form, is in
 | **Point spread function (PSF)** | The blurred image the microscope makes of a single point; computed from the optics or measured on beads |
 | **Pseudotime** | Position along an inferred lineage, from its start (Trajectories) |
 | **Primary / secondary objects** | Objects found directly (e.g. nuclei) / built from them (e.g. cells) |
+| **Recipe (training)** | The settings that define a trained deconvolution model: optics, voxel size, light level, steps and seed |
 | **Registration** | Aligning frames (time points or Z planes) so the same structure is in the same place; rigid moves and turns, affine also scales, non-rigid warps locally |
 | **Seeded watershed** | Region growing from seeds over an image "landscape"; regions meet at ridges |
 | **Segmentation** | Assigning every pixel to an object or background |

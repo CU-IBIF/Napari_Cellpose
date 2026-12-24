@@ -77,6 +77,26 @@ Then:
 Allocation credits are charged while the job runs, including the idle minutes, so
 disconnect when you are finished and keep the idle time short.
 
+**Processing** pipelines and the training of deconvolution models (*Train a model for your
+microscope…* in the RLN step) use the same connected job: choose the cluster under **Run on** there.
+
+A training can also be a batch job of its own. Save the recipe in the training window (**Save
+recipe…**), copy it to the cluster, and submit a script like this one (use your account, partition
+and environment):
+
+```bash
+#!/bin/bash
+#SBATCH --job-name=train-rln
+#SBATCH --gpus=1
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=16G
+#SBATCH --time=01:00:00
+ibif-napari-train-restoration recipe.json --out "$HOME/rln-models"
+```
+
+Copy the `.npz` file it saves to `~/.ibif-napari/restoration-models` on your computer; it is then
+listed under **Model** in the RLN step.
+
 ## Batch jobs: a whole series, napari closed
 
 For long time lapses or many positions, send the whole series as one **batch job** instead
