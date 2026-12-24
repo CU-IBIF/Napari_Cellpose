@@ -43,6 +43,7 @@ NM_TOLERANCE = 3.0  # nm: bands of a lambda stack further from the matrix's are 
 HARD, SAME = 15.0, 0.98  # condition number that is hard to invert; spectra too alike to separate
 SATURATED_SHARE = 0.001
 DIM_SNR = 3.0
+MIN_STAINED = 20  # pixels that a control must show its dye in
 MISSING_SHARE = 0.10  # of the signal of a channel that the matrix does not explain
 
 
@@ -217,6 +218,21 @@ def _ceiling(a):
     return top if top in (255, 1023, 4095, 16383, 65535) else None
 
 
+def _stained(signal, ok):
+    """(brightness, mask) of the stained parts of a control, whatever share of the field they
+    cover: cells that fill it, or a few beads. Those are the pixels at least half as bright as
+    the brightest ones that stand out from the noise."""
+    size = [1] * (signal.ndim - 2) + [3] * min(signal.ndim, 2)
+    smooth = ndi.uniform_filter(signal, size, mode="nearest")
+    there = ok & (smooth > 6 * _noise(signal) / np.sqrt(np.prod(size)))
+    n = int(there.sum())
+    if n < MIN_STAINED:
+        raise ValueError("the control is no brighter than its background")
+    bright = np.sort(smooth[there])[-max(MIN_STAINED, n // 1000):]
+    high = float(np.median(bright))
+    return high, there & (smooth >= 0.5 * high)
+
+
 def reference(channels, mask=None, background=None):
     """(spectrum, info): how bright a dye is in each of `channels` (arrays of one shape),
     1 in its brightest, from an image where it is the only dye, or from the pixels in `mask`.
@@ -254,11 +270,7 @@ def reference(channels, mask=None, background=None):
         raise ValueError("every pixel of the control is saturated: take it again with less light")
     signal = total[inside] - level.sum()
     if mask is None:
-        # Half way from the background to the brightest: the stained parts, whatever share of
-        # the field they cover.
-        high = np.percentile(signal, 99.5)
-        use = np.zeros(shape, bool)
-        use[inside] = signal >= 0.5 * high
+        high, use = _stained(total - level.sum(), inside)
     else:
         high, use = float(signal.mean()), inside
     if high <= 0 or not use.any():

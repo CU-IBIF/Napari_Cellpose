@@ -530,6 +530,12 @@ in the step's settings, then choose where the spectra come from:
   saturated ones. **Background** is the darkest tenth of the control; choose *Camera offset
   only* for an unstained control, or when the sample fills the whole image. The control's
   channels are matched to yours by name.
+  **Beads** work in the same way, one image per dye, even if only a few are in the field. Use beads
+  that carry the dye itself, such as antibody-capture beads stained with your conjugate: beads
+  dyed by their maker have their own spectrum. Beads say nothing about the sample's
+  autofluorescence, so add an unstained sample as one more dye. If beads of several dyes share
+  one image, mark one bead or more of each with labels and use *Marked regions* on that image:
+  the matrix stays when you then tick your sample's channels.
 - **With marked regions**: add a labels layer in napari, paint label 1 where only the first dye
   is, label 2 for the second, and so on, then click **Measure the regions**. Regions painted on
   one plane are enough; you can add them to dyes from controls.

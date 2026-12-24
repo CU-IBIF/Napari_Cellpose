@@ -195,8 +195,8 @@ class UnmixingBox(QGroupBox):
         self.labels.setToolTip("A labels layer with one label per dye, painted where only that dye is")
         form.addRow("Regions", self.labels)
         self.control = QComboBox()
-        self.control.setToolTip("An open image of a sample with only one dye, taken with the same settings as "
-                                "yours; for autofluorescence, an unstained sample")
+        self.control.setToolTip("An open image of a sample, or beads, with only one dye, taken with the same "
+                                "settings as yours; for autofluorescence, an unstained sample")
         form.addRow("Control image", self.control)
         self.dye = QLineEdit()
         self.dye.setPlaceholderText("e.g. Alexa 488")

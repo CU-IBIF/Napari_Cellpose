@@ -172,6 +172,30 @@ def test_a_control_gives_the_dyes_spectrum():
         U.reference([np.full((8, 8), 5, np.uint8)] * 2)
 
 
+@pytest.mark.parametrize("n, radius, level, planes", [(60, 15, 1500, 1), (3, 8, 1500, 1), (5, 3, 1500, 1),
+                                                      (5, 6, 150, 1), (8, 8, 1500, 8), (20, 12, 9000, 1)])
+def test_beads_give_the_dyes_spectrum(n, radius, level, planes):
+    """Beads that cover most of the field or 0.05 % of it, dim, saturated, or in one plane of a stack."""
+    from scipy.ndimage import gaussian_filter
+
+    rng = np.random.default_rng(0)
+    yy, xx = np.ogrid[:512, :512]
+    x = np.zeros((512, 512))
+    for cy, cx in rng.uniform(20, 492, (n, 2)):
+        x[np.hypot(yy - cy, xx - cx) < radius] = level * rng.uniform(0.6, 1)
+    y = rng.poisson(100, (3, planes, 512, 512)).astype(np.uint16)
+    y[:, planes // 2] = np.minimum(rng.poisson(M3[:, 1][:, None, None] * gaussian_filter(x, 1) + 100), 4095)
+    spectrum, _ = U.reference(list(y))
+    assert np.allclose(spectrum, M3[:, 1], atol=0.03 if level == 150 else 0.01)
+
+
+def test_an_empty_control_is_refused():
+    noise = np.random.default_rng(0).poisson(100, (3, 512, 512)).astype(np.uint16)
+    for background in (None, 100):
+        with pytest.raises(ValueError, match="no brighter"):
+            U.reference(list(noise), background=background)
+
+
 def test_the_image_itself_gives_the_spectra():
     x = dyes_scene()
     got = U.estimate(list(mix(M3, x)), 3)
@@ -351,6 +375,27 @@ def test_panel_with_controls_and_regions(qtbot):
     box.get_btn.click()
     assert box.matrix["dyes"] == ["label 1", "label 2", "label 5"], w.status.text()
     assert np.allclose(box.matrix["values"], M3, atol=0.03)
+
+
+def test_a_matrix_measured_on_beads_is_used_on_the_sample(qtbot):
+    """Beads of three dyes in one image, marked with labels; then the sample is ticked."""
+    x = dyes_scene()
+    only = np.zeros_like(x)
+    marks = np.zeros((96, 96), int)
+    for k in range(3):
+        only[k, 10 + 25 * k:20 + 25 * k, 40:50] = 800
+        marks[12 + 25 * k:18 + 25 * k, 42:48] = k + 1
+    v = viewer_with(mix(M3, only), "beads")
+    add(v, mix(M3, x), "sample")
+    v.add_labels(marks, name="marks")
+    w, box = panel(v, qtbot, ["beads DAPI", "beads GFP", "beads RFP"])
+    box.source.setCurrentText("Marked regions (labels layer)")
+    box.get_btn.click()
+    assert np.allclose(box.matrix["values"], M3, atol=0.03)
+    w.check_channels(["sample DAPI", "sample GFP", "sample RFP"])
+    finish(w, qtbot)
+    got = v.layers["label 2 [unmixed]"].data
+    assert np.corrcoef(got.ravel(), x[1].ravel())[0, 1] > 0.98
 
 
 def lambda_layer(v, name, x, m, seed=0):
