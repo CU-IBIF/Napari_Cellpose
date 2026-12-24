@@ -83,6 +83,8 @@ def _sentence(entry, refs, ctx=None):
         what = ", ".join(f"*{n}*" for n in [_name(o, ctx or {}) for o in entry.get("outputs") or []] if n)
         return f"{what or 'Images'} were read from {s.get('file') or 'the microscope file'}."
     if step == "processing":
+        if any(x.get("key") == "cp3_restoration" for x in s.get("steps", [])):
+            refs.add("cellpose3")
         steps = ", then ".join(x.get("title") or x.get("key", "?") for x in s.get("steps", []))
         return f"{src or 'The images'} were processed ({steps or 'pipeline'}), giving {made}."
     if step == "channels.summed":

@@ -55,6 +55,7 @@ def _load_builtin():
     from . import registration  # noqa: F401
     from . import deconvolution  # noqa: F401
     from . import dl_deconvolution  # noqa: F401
+    from . import cp3_restoration  # noqa: F401
     from . import stubs  # noqa: F401
 
 

@@ -316,6 +316,66 @@ def download_cellpose3(names=None):
     return done
 
 
+# ---- Cellpose 3's image restoration models ----------------------------------------------------
+
+# Cellpose 3 (Stringer & Pachitariu 2025) restores 2D images before segmentation: each model
+# is trained for one task on one kind of image, file name "<task>_<type>" on cellpose.org.
+RESTORATION_TASKS = ("denoise", "deblur", "upsample", "oneclick")
+RESTORATION_TYPES = ("cyto3", "nuclei", "cyto2")
+_restorers = {}
+
+
+def cellpose3_available():
+    """True when Cellpose 3's code runs here: Cellpose 3 itself, or IBIF napari's copy next
+    to Cellpose 4."""
+    return cellpose_major() == 3 or cellpose3_copy_available()
+
+
+def restoration_model(task, trained_on):
+    """The name of Cellpose 3's restoration model for `task` on images like `trained_on`."""
+    if task not in RESTORATION_TASKS or trained_on not in RESTORATION_TYPES:
+        raise ValueError(f"no Cellpose 3 restoration model for {task!r} on {trained_on!r}")
+    return f"{task}_{trained_on}"
+
+
+def ensure_restoration_weights(name):
+    """Download a Cellpose 3 restoration model (about 26 MB) into Cellpose's model folder if it
+    is missing, yielding progress messages; a stalled connection raises an error."""
+    dst = models_dir() / name
+    if dst.exists():
+        return
+    while not _download_lock.acquire(timeout=0.5):
+        yield f"Waiting for the '{name}' download that is already running…"
+    try:
+        if not dst.exists():
+            yield from _download(CP3_URL + name, dst, name)
+    finally:
+        _download_lock.release()
+
+
+def get_restorer(name, gpu=False):
+    """A cached Cellpose 3 `DenoiseModel` for restoration model `name` (its weights must be
+    downloaded first: `ensure_restoration_weights`)."""
+    key = (name, bool(gpu))
+    with _lock:
+        if key not in _restorers:
+            if not cellpose3_available():
+                raise ValueError("Cellpose 3's restoration models need Cellpose (pip install cellpose), "
+                                 "with PyTorch and numba")
+            if (cellpose_major() or 0) >= 4:
+                from ._cellpose3 import denoise
+            else:
+                from cellpose import denoise
+            path = models_dir() / name
+            if not path.exists():
+                raise FileNotFoundError(f"Cellpose 3's restoration model '{name}' is not downloaded ({path})")
+            # Given as a file, so the model folder is the one IBIF napari downloads to; its
+            # training size is then given too (17 px for nuclei, as Cellpose 3 sets it).
+            _restorers[key] = denoise.DenoiseModel(gpu=gpu, pretrained_model=str(path), nchan=1,
+                                                   diam_mean=17.0 if "nuclei" in name else 30.0)
+        return _restorers[key]
+
+
 def load_model(name, gpu=False):
     """Download (if needed) and load a model, yielding status messages; returns the model."""
     yield from ensure_weights(name)
