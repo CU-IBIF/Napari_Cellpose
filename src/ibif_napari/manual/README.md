@@ -70,7 +70,7 @@ flowchart LR
 | Section | What it is for | Main method |
 |---|---|---|
 | Configuration | Move through time points, stage positions and Z; turn channels on and off; 2D/3D view | — |
-| Processing | Correct the image before segmenting it: an ordered pipeline of steps | Stack registration (translation, rigid, affine, non-rigid; after IMART); deconvolution (Richardson–Lucy, or Wiener–Butterworth after Guo et al. 2020) with a computed PSF; deep-learning deconvolution (RLN, Li et al. 2022); illumination correction (BaSiC, Peng et al. 2017) |
+| Processing | Correct the image before segmenting it: an ordered pipeline of steps | Stack registration (translation, rigid, affine, non-rigid; after IMART); deconvolution (Richardson–Lucy, or Wiener–Butterworth after Guo et al. 2020) with a computed PSF; deep-learning deconvolution (RLN, Li et al. 2022); illumination correction (BaSiC, Peng et al. 2017); spectral unmixing (Poisson / Richardson–Lucy or least squares), with or without single-stained controls |
 | Segmentation | Find each nucleus or cell and give it a number | [Cellpose](https://www.cellpose.org) or StarDist deep-learning segmentation, or a classical threshold + watershed (no GPU needed) |
 | Secondary objects | Build whole cells, cytoplasm, rings or rims from the first objects, find inclusions (vesicles, puncta, nucleoli) inside them, and combine two segmentations with AND, OR, NOT or XOR | Distance transforms, seeded watershed; inclusions by intensity + watershed, Cellpose or StarDist; logic operators on labels |
 | Measurements | Measure every object: size, position and intensity in every channel | Per-object statistics |
@@ -224,6 +224,10 @@ When a file opens:
 - every **channel** becomes its own image layer, named after the file and the channel
   (for example *sample DAPI* for the DAPI channel of `sample.nd2`) and coloured from its
   emission wavelength;
+- a **lambda stack** (one image per wavelength band, from a spectral detector) becomes **one**
+  layer with a *wavelength* slider, to be separated into its dyes by
+  [spectral unmixing](#spectral-unmixing). A file counts as one when it has a wavelength axis, or
+  8 or more channels whose wavelengths are evenly spaced;
 - the **voxel size** (µm) and **time interval** are read from the file, so sliders show µm
   and seconds, and measurements are in physical units;
 - for **CZI** files, scenes of the same size become a "position" slider; tiled (mosaic)
@@ -331,7 +335,8 @@ after the other, top to bottom.
    connected in Segmentation (see section 13), then click **Run pipeline** (it becomes
    **Cancel** while it runs). Each channel gets a new
    layer, `<channel> [processed]`; the original layers are not changed, so you can compare
-   them. Segment the processed layers as usual.
+   them. Segment the processed layers as usual. (Spectral unmixing makes one layer per dye
+   instead, `<dye> [unmixed]`.)
 
 The library has:
 
@@ -344,6 +349,9 @@ The library has:
   microscope and voxel size (see below).
 - **Illumination correction (BaSiC)** (Peng et al. 2017): evens out a field that is brighter
   in the middle than at the edges, and optionally the dimming with depth (see below).
+- **Spectral unmixing**: separates dyes that show up in each other's channels (bleed-through),
+  or the dyes in a lambda stack, with or without single-stained controls (see
+  [below](#spectral-unmixing)).
 
 **Illumination correction** settings:
 
@@ -496,6 +504,77 @@ wavelength (more than 40 nm) far from the model's. Warnings also appear in the s
 > **Measurements** warns when an image measured was made by this step: measure intensities
 > on the raw (or Richardson–Lucy) image, and use the network's output for segmentation and
 > display.
+
+#### Spectral unmixing
+
+Dyes emit over a wide range of wavelengths, so each one is also seen in its neighbours' channels.
+**Spectral unmixing** works out how much of each dye is in every pixel, from the **mixing matrix**:
+how bright each dye is in each channel. It makes one new layer per dye, `<dye> [unmixed]`.
+
+Use it on **filter channels** (tick at least two; there must be at least as many channels as
+dyes) or on a **lambda stack** (tick only that layer). Put it after illumination correction and
+registration, and before deconvolution or deep-learning restoration, which change intensities in
+ways the matrix cannot describe.
+
+Adding the step to the pipeline opens the **Mixing matrix** box. First set the **Camera offset**
+in the step's settings, then choose where the spectra come from:
+
+| Get spectra from | What you need | How sure it is |
+|---|---|---|
+| **A single-stained control** | For every dye, an image of a sample with only that dye, taken with the same laser, filters, gain and offset as your sample; for autofluorescence, an unstained sample | Best |
+| **Marked regions** | A labels layer, with one label per dye painted where only that dye is | Good, if the regions are pure |
+| **This image (no controls)** | The number of dyes, and for each dye some places where it is the main one | Check the result |
+
+- **With controls**: open the control images, pick one as **Control image**, type the **Dye**'s
+  name and click **Add this dye**; repeat for each dye. The brightest pixels are used, without
+  saturated ones. **Background** is the darkest tenth of the control; choose *Camera offset
+  only* for an unstained control, or when the sample fills the whole image. The control's
+  channels are matched to yours by name.
+- **With marked regions**: add a labels layer in napari, paint label 1 where only the first dye
+  is, label 2 for the second, and so on, then click **Measure the regions**. Regions painted on
+  one plane are enough; you can add them to dyes from controls.
+- **Without controls**: set the **Number of dyes**, counting autofluorescence as one if your
+  sample has it, and click **Estimate the spectra**. The program looks for the pixels whose colours
+  differ the most from each other, and refines the spectra on many pixels. It cannot separate two
+  dyes that are always in the same places, and it finds nothing out about a dye you did not count.
+
+The table shows the matrix, one row per dye, 1 in the dye's brightest channel. Double-click to
+rename a dye or change a value; **Add by hand** adds one to type in. Below it, the **condition number**
+says how strongly the dyes overlap: 1 is not at all, and above 15 noise is strongly amplified.
+
+> **Check estimated spectra before you measure.** On a public 32-band stack, six of eight dyes found
+> without controls matched the images its authors had unmixed with their own spectra, and two did
+> not. Rename the dyes, compare each unmixed image with where that dye should be, and tick **Show
+> what is unexplained**. For intensities that go into a publication, use controls.
+
+Settings:
+
+- **Method**: *Poisson (Richardson–Lucy)* finds the most likely amounts for photon noise, which are
+  never negative. *Least squares* is instant, but noise gives some negative amounts; they are
+  kept, so that averages stay right. Poisson had the lower error in every test (V&V VV-UNM-01).
+- **Iterations**: the most the Poisson method does; it stops when the amounts no longer change.
+- **Camera offset**: the camera's reading with no light, often about 100 on sCMOS cameras and 0 on
+  confocals. A wrong offset gives wrong amounts.
+- **Show what is unexplained**: also makes `unexplained [unmixed]`, the signal the matrix does not
+  account for. It should look like noise. Structures in it mean that a dye or autofluorescence is
+  missing from the matrix.
+
+The summary warns when dyes have nearly the same spectrum or overlap strongly, when pixels are
+saturated (their amounts are wrong), when part of a channel's signal is not explained, and when a
+dye is hardly above the noise: in very dim images the original channels can be more use than the
+unmixed ones.
+
+The matrix is saved with the pipeline, so **Export…** and **Import…** carry it to other images
+taken with the same settings, and a protocol made from the session repeats it on every file.
+Filter channels are matched by name, or by the last words of the name; the bands of a lambda
+stack by their order, and their wavelengths must agree within 3 nm. Intensities may be measured
+on the unmixed layers: they are in the units of the dye's brightest channel.
+
+Other steps treat a lambda stack as one image: registration, for example, moves every band
+the same way and gives one processed lambda stack.
+
+> Lambda stacks from Zeiss were tested on a real file; those from Nikon and Leica only on files
+> made for testing. If yours opens as separate channels or with wrong wavelengths, please report it.
 
 The pipeline is saved with the workspace. **Export…** saves it as a JSON file, and
 **Import…** opens one, so the same corrections can be applied to other images. A processed
@@ -2273,6 +2352,16 @@ datasets to check by eye. The whole procedure, with a sign-off form, is in
 - Peng T, Thorn K, Schroeder T, et al. A BaSiC tool for background and shading correction of
   optical microscopy images. *Nat Commun* 8:14836 (2017).
   [doi:10.1038/ncomms14836](https://doi.org/10.1038/ncomms14836)
+- Kumar A, McNally KE, Zhang Y, et al. Multispectral live-cell imaging with uncompromised
+  spatiotemporal resolution. *Nat Photonics* 19:1146–1156 (2025).
+  [doi:10.1038/s41566-025-01745-7](https://doi.org/10.1038/s41566-025-01745-7)
+- Shepp LA, Vardi Y. Maximum likelihood reconstruction for emission tomography. *IEEE Trans Med
+  Imaging* 1:113–122 (1982). [doi:10.1109/TMI.1982.4307558](https://doi.org/10.1109/TMI.1982.4307558)
+- Lee DD, Seung HS. Learning the parts of objects by non-negative matrix factorization. *Nature*
+  401:788–791 (1999). [doi:10.1038/44565](https://doi.org/10.1038/44565)
+- Araújo MCU, Saldanha TCB, Galvão RKH, et al. The successive projections algorithm for variable
+  selection in spectroscopic multicomponent analysis. *Chemom Intell Lab Syst* 57:65–73 (2001).
+  [doi:10.1016/S0169-7439(01)00119-8](https://doi.org/10.1016/S0169-7439(01)00119-8)
 - Richardson WH. Bayesian-based iterative method of image restoration. *J Opt Soc Am*
   62:55–59 (1972). [doi:10.1364/JOSA.62.000055](https://doi.org/10.1364/JOSA.62.000055)
 - Lucy LB. An iterative technique for the rectification of observed distributions. *Astron J*

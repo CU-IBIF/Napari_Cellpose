@@ -188,6 +188,8 @@ Stubs appear in the library only; they cannot be added to the pipeline until bui
 | Illumination correction (BaSiC) | **Built in 0.52.0** (`_processing/illumination.py`; BaSiCPy's fit ported to NumPy, since BaSiCPy 2.0 needs SciPy < 1.13 and napari 0.7 needs ≥ 1.14) | Flat-field / dark-field on/off, smoothness, Z-illumination (per-plane intensity decay) correction, estimate from current or all positions | BaSiCPy integration, Z decay model |
 | Deconvolution (R–L, model PSF) | **Built in 0.40.0** (docs/dl-restoration-plan.md, D1) | — | — |
 
+Added since: **spectral unmixing** (0.52.0, docs/spectral-unmixing-plan.md).
+
 Also deferred (not in the library yet): **channel-to-channel (chromatic) alignment**,
 and processing in cluster batch jobs (`_batch.py`).
 

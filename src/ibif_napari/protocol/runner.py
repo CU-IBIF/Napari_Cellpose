@@ -33,7 +33,7 @@ from pathlib import Path
 import numpy as np
 
 from .datasets import check_dataset, find_datasets, match_inputs, open_datasets
-from .format import Protocol, is_step_ref, split_ref
+from .format import Protocol, _ref_name, is_step_ref, split_ref
 from .record import ExperimentRecord, environment, file_info, now
 
 CHECKPOINT = ".checkpoint"
@@ -46,8 +46,9 @@ class Cancelled(Exception):
 class Value:
     """A step's output (or a dataset input) inside the runner: an array with its axes, or a table."""
 
-    def __init__(self, data, axes=None, kind="image", name=""):
+    def __init__(self, data, axes=None, kind="image", name="", nm=None):
         self.data, self.axes, self.kind, self.name = data, axes, kind, name
+        self.nm = nm  # the wavelengths along a lambda stack's "L" axis
 
 
 def _safe(name):
@@ -111,7 +112,8 @@ def run_protocol(protocol, dataset, out, *, backends=None, progress=None, cancel
     for key, (channel, how) in matches.items():
         if channel is None:
             continue
-        values[key] = Value(_scoped(channel.data, channel.axes, scope), channel.axes, "image", key)
+        values[key] = Value(_scoped(channel.data, channel.axes, scope), channel.axes, "image", key,
+                            nm=(channel.metadata or {}).get("ibif_lambda_nm"))
         ids[key] = "L" + uuid.uuid4().hex[:8]
         opened.append({"id": ids[key], "name": channel.layer_name, "kind": "image", "channel": channel.name,
                        "input": key})
@@ -425,18 +427,26 @@ def where_ran(step, backends):
 
 
 def _run_processing(protocol, step, values, axis_scale, say, backends=None):
+    from .._processing import bands
     from .._processing.base import Stack
     from .._processing.pipeline import Pipeline
 
     params = step.get("params") or {}
     refs = step["inputs"]["images"]
-    ports = protocol.output_ports(step)
+    names = [_ref_name(r) for r in refs]
     srcs = [_resolve(r, values) for r in refs]
-    axes = srcs[0].axes
-    channels = {port: np.asarray(v.data) for port, v in zip(ports, srcs)}
+    axes = srcs[0].axes.replace("L", "")
+    channels, emission = {}, {}
+    for name, v in zip(names, srcs):
+        if "L" in v.axes:  # a lambda stack: a channel per band
+            each, _, nms = bands.split(name, np.asarray(v.data), v.axes, v.nm)
+            channels.update(each)
+            emission.update(nms)
+        else:
+            channels[name] = np.asarray(v.data)
     spacing = {a: axis_scale.get(a, 1.0) for a in axes if a in "ZYX"}
-    reference = params.get("reference") if params.get("reference") in channels else ports[0]
-    stack = Stack(channels, axes, spacing, reference)
+    reference = params.get("reference") if params.get("reference") in channels else next(iter(channels))
+    stack = Stack(channels, axes, spacing, reference, emission)
     pipeline = Pipeline.from_dict(params["pipeline"])
     server = (backends or {}).get("server")
     if server is not None and step.get("run_on") == "gpu":  # on the facility server, a position at a time
@@ -451,7 +461,16 @@ def _run_processing(protocol, step, values, axis_scale, say, backends=None):
     else:
         out_stack = pipeline.run(
             stack, progress=lambda fraction, message="": say(f"processing: {message}") if message else None).stack
-    return {port: Value(out_stack.channels[port], axes, "image", protocol.output_name(step, port)) for port in ports}
+    out = {}
+    for port in protocol.output_ports(step):
+        name = protocol.output_name(step, port)
+        if port in out_stack.channels:
+            out[port] = Value(out_stack.channels[port], axes, "image", name)
+        else:  # a lambda stack that was not unmixed: its bands together again
+            v = srcs[names.index(port)]
+            data = bands.join(out_stack.channels, port, v.nm, v.data.shape[v.axes.index("L")])
+            out[port] = Value(data, "L" + axes, "image", name, nm=v.nm)
+    return out
 
 
 def _named_inputs(step, values, ids):
@@ -475,7 +494,8 @@ def _save_checkpoint(ck, protocol, step, outputs):
             meta[port] = {"file": f"{base}.csv", "kind": "table", "name": v.name}
         else:
             np.save(ck / f"{base}.npy", np.asarray(v.data), allow_pickle=False)
-            meta[port] = {"file": f"{base}.npy", "kind": v.kind, "axes": v.axes, "name": v.name}
+            meta[port] = {"file": f"{base}.npy", "kind": v.kind, "axes": v.axes, "name": v.name,
+                          "nm": v.nm}
     _write_json(ck / f"{step['id']}.json", meta)
 
 
@@ -489,7 +509,8 @@ def _load_checkpoint(ck, protocol, step):
 
                 out[port] = Value(pd.read_csv(ck / m["file"]), None, "table", m["name"])
             else:
-                out[port] = Value(np.load(ck / m["file"], allow_pickle=False), m["axes"], m["kind"], m["name"])
+                out[port] = Value(np.load(ck / m["file"], allow_pickle=False), m["axes"], m["kind"], m["name"],
+                                  m.get("nm"))
         return out
     except (OSError, ValueError, KeyError):
         return None
@@ -609,6 +630,8 @@ def _write_workspace(out, dataset, matches, protocol, values, ids, record):
             _workspace.write_tiff(folder / rel, np.asarray(v.data))
             meta = {"ibif_axes": v.axes, "ibif_voxel_um": {a: scale_of.get(a) for a in "ZYX" if a in v.axes},
                     "ibif_output": {"id": ids.get(ref)}}
+            if v.nm:
+                meta["ibif_lambda_nm"] = v.nm
             if getattr(v, "_run", None):
                 meta["ibif_step"] = {**v._run, "ibif_napari": record.entries[0]["settings"]["packages"].get(
                     "ibif-napari")}

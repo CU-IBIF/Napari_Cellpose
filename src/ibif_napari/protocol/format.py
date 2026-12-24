@@ -59,6 +59,17 @@ def split_ref(ref):
     return sid, (port or None)
 
 
+def processing_outputs(step, names):
+    """The channels a processing step makes of those called `names`: the same ones, unless a
+    step of its pipeline (Spectral unmixing) replaces them."""
+    from .._processing.pipeline import Pipeline
+
+    pipeline = (step.get("params") or {}).get("pipeline") or {}
+    if not pipeline.get("steps") or not names:
+        return list(names)
+    return list(Pipeline.from_dict(pipeline).outputs(names))
+
+
 class Protocol:
     def __init__(self, name="", steps=(), inputs=None, keep=None, description="", author="",
                  created=None, made_with=None, allow_position=False, scope=None, manual=None, notes=None):
@@ -90,7 +101,11 @@ class Protocol:
         """The names of a step's outputs, in order."""
         key = step["key"]
         if key == "processing":
-            return [_ref_name(r) for r in step["inputs"].get("images") or []]
+            names = [_ref_name(r) for r in step["inputs"].get("images") or []]
+            try:
+                return processing_outputs(step, names)
+            except ValueError:  # shown while it is edited; `check` reports what is wrong
+                return names
         if key == "extract":
             return ["image"]
         from .. import steps as _steps
@@ -121,7 +136,10 @@ class Protocol:
             return names[port]
         ports = self.output_ports(step)
         if step["key"] == "processing":
-            return f"{port} [processed]"
+            from .._processing.unmixing import made_by
+
+            made = made_by(((step.get("params") or {}).get("pipeline") or {}).get("steps"))
+            return f"{port} [unmixed]" if port in made else f"{port} [processed]"
         if port == (ports[0] if ports else None) and step.get("name"):
             return step["name"]
         return f"{step.get('name') or step['id']} {port}".strip()
@@ -441,6 +459,11 @@ def check_dict(data):
             if extra:
                 raise ValueError(f"{where}: unknown setting(s) {', '.join(sorted(extra))}")
             ports = ["images"]
+            try:
+                names = [_ref_name(r) for r in (s.get("inputs") or {}).get("images") or [] if isinstance(r, str)]
+                processing_outputs(s, names)
+            except ValueError as e:
+                raise ValueError(f"{where}: {e}") from None
         elif key == "extract":
             if params.get("what") not in EXTRACT_WHAT or set(params) - {"what"}:
                 raise ValueError(f"{where}: 'what' must be one of {', '.join(EXTRACT_WHAT)}")

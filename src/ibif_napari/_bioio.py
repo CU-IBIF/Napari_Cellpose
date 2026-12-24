@@ -29,12 +29,13 @@ class Scene:
     time_interval_s: float | None
     emissions: list = field(default_factory=list)
     colormaps: list = field(default_factory=list)
+    bands_nm: list | None = None  # wavelengths along an "L" axis (a lambda stack)
 
     @property
     def summary(self):
         """e.g. 'T 3 · C 2 · Z 12 · 512×512'"""
         sizes = dict(zip(self.axes, self.data.shape))
-        parts = [f"{a} {sizes[a]}" for a in "TCZ" if sizes.get(a, 1) > 1]
+        parts = [f"{a} {sizes[a]}" for a in "TCLZ" if sizes.get(a, 1) > 1]
         parts.append(f"{sizes.get('Y', '?')}×{sizes.get('X', '?')}")
         if "S" in sizes:
             parts.append("RGB")
@@ -111,6 +112,7 @@ def _layers(scene, data, axes, name, path):
         scene.time_interval_s,
         name,
         path,
+        bands_nm=scene.bands_nm,
     )
     if scene.colormaps:
         for _, kwargs, _ in out:

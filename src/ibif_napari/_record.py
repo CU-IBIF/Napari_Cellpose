@@ -149,6 +149,10 @@ class Tracker:
                 out["channel"] = str(meta["ibif_channel"])
             if meta.get("ibif_emission_nm"):
                 out["emission_nm"] = float(meta["ibif_emission_nm"])
+            if meta.get("ibif_processing_port"):  # a channel a pipeline made, e.g. a dye
+                out["port"] = str(meta["ibif_processing_port"])
+            elif meta.get("ibif_processed_from"):
+                out["processed_from"] = str(meta["ibif_processed_from"])
             if meta.get("ibif_axes"):
                 out["axes"] = str(meta["ibif_axes"])
         return out
@@ -214,7 +218,8 @@ class Tracker:
         run = meta.get(PROCESSING_RUN_KEY)
         if meta.get("ibif_processing") is not None and self._fresh(run, last):
             return self._grouped(layer, "processing", run, last,
-                                 inputs={"images": [self._resolve(meta.get("ibif_processed_from"))]},
+                                 inputs={"images": [self._resolve(n) for n in meta.get("ibif_processing_inputs")
+                                                    or [meta.get("ibif_processed_from")]]},
                                  settings={"steps": meta.get("ibif_processing"),
                                            "reference": meta.get("ibif_processing_reference"),
                                            "scope": meta.get("ibif_processing_scope", "all")},
@@ -264,8 +269,9 @@ class Tracker:
             if input_list:
                 have = last["inputs"].get(input_list) or []
                 more = inputs.get(input_list) or []
-                if more and more[0] not in have:
-                    self.record.fill(last["id"], ["inputs", input_list], have + more)
+                new = [m for m in more if m not in have]
+                if new:
+                    self.record.fill(last["id"], ["inputs", input_list], have + new)
             return entry
         return self._new(layer, step, settings=settings, inputs=inputs, run=run)
 
