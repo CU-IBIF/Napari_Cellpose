@@ -4,7 +4,7 @@ A model is one `.npz` file (read with allow_pickle=False, so opening it runs no 
 needs no PyTorch) holding the network's weights as float32 arrays and a JSON *card*
 under the key `__card__`. The card says what the model is for and how it was made:
 
-    name, architecture ("RLN") and its settings, version, created,
+    name, architecture ("RLN", or "N2V" for denoising) and its settings, version, created,
     microscope: objective, NA, immersion, sample index, modality, pinhole (AU),
                 emission (nm), voxel size (µm, ZYX),
     noise: photons, background, read noise of the training data,
@@ -59,6 +59,10 @@ class Model:
         return self.card["name"]
 
     @property
+    def architecture(self):
+        return (self.card.get("architecture") or {}).get("name")
+
+    @property
     def spacing(self):
         return tuple(float(s) for s in self.card["microscope"]["voxel_size_um"])
 
@@ -80,6 +84,9 @@ class Model:
     def network(self):
         """The PyTorch network with its weights (imports torch)."""
         arch = self.card.get("architecture", {})
+        if arch.get("name") == "N2V":
+            from . import n2v
+            return n2v.from_arrays(self.weights(), arch.get("config", {}), self.card["normalisation"]["mean_sd"])
         if arch.get("name") != "RLN":
             raise ValueError(f"{self.name}: unknown architecture {arch.get('name')!r}")
         from . import rln
@@ -140,13 +147,13 @@ def _signature():
     return tuple(sig)
 
 
-def available():
-    """{name: Model} from every folder (later folders win). Cached until a folder or a
-    model file changes."""
+def available(architecture=None):
+    """{name: Model} from every folder (later folders win), all or of one architecture.
+    Cached until a folder or a model file changes."""
     sig = _signature()
     if _CACHE.get("sig") != sig:
         _CACHE["sig"], _CACHE["models"] = sig, _scan()
-    return dict(_CACHE["models"])
+    return {k: m for k, m in _CACHE["models"].items() if architecture in (None, m.architecture)}
 
 
 def _scan():

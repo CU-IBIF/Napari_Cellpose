@@ -97,7 +97,7 @@ def upgrade_names(data):
     return upgrade_name(data)
 
 
-NETWORK_STEPS = ("dl_deconvolution", "cp3_restoration")  # Processing steps whose output is a network's estimate
+NETWORK_STEPS = ("dl_deconvolution", "cp3_restoration", "n2v_denoising")  # Processing steps whose output is a network's estimate
 
 
 def restored_by_network(layer):

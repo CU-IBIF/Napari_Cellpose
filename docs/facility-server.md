@@ -63,12 +63,18 @@ On a user's computer, in the napari Cellpose panel:
 
 Users do not need Cellpose or a GPU on their own computers to use the server.
 
-The same server also runs **Processing** pipelines (stack registration, from version
-0.37): users choose it under **Run on** in the Processing section. Only the steps in the
+The same server also runs **Processing** pipelines (from version 0.37; each step needs a
+server at least as new as the version that added it, so keep the server up to date): users choose it under **Run on** in the Processing section. Only the steps in the
 server's own library can run: the server checks every step and setting before queueing
 the job, and refuses anything else. Pipeline jobs share the queue with Cellpose jobs and
 are cancelled the same way. Images are sent one position at a time, each within the
-`--max-mb` upload limit.
+`--max-mb` upload limit. Two steps behave differently there:
+
+- **Illumination correction** always runs on the user's computer before the images are sent,
+  because it needs every position and the server gets one at a time.
+- **Noise2Void** trains on the server, on its GPU, once for each channel of each position.
+  That can hold the queue for minutes per image. Networks are neither saved on the server nor read
+  from it: users who want to reuse one run the step on their own computer.
 
 Protocol batches use it too (from version 0.47): in **Run batch…**, *Run on: This
 computer, GPU steps on the server …* sends the protocol's steps marked **Send to the GPU**

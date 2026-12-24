@@ -90,6 +90,9 @@ LIMITS = {
     "dec_wb_iterations": 4,  # classic iterations needed to match Wiener-Butterworth's 2
     "dec_tile_rl": 1e-4, "dec_tile_wb": 1e-3,  # tiled vs whole, relative to the range
     "dec_backend": 1e-4,  # PyTorch vs NumPy, relative to the brightest voxel
+    # Noise2Void (synthetic cells and fibres): dB over the raw image, over the best Gaussian blur
+    # of six, and the spread left in images of noise alone, relative to the noise
+    "n2v_gain": 6.0, "n2v_vs_blur": 1.0, "n2v_ghost": 0.25, "n2v_mean": 0.02,
     "dl_ssim_vs_rl": 0.0,  # bundled RLN SSIM minus Richardson-Lucy's, on unseen structures (at least)
     "dl_psnr_vs_rl": 0.0,  # bundled RLN PSNR minus Richardson-Lucy's, dB (at least)
     "dl_ghost": 0.15,  # light left where an object was removed, relative to where it was
@@ -649,6 +652,19 @@ REQUIREMENTS = [
         ["voxel size and emission mismatches named in the summary",
          "SSIM lost with resampling <= {dl_resample}"],
         kind="verification", needs=["torch", "rln_models"]),
+    Requirement(
+        "VV-DL-07", "Processing", "Noise2Void removes noise and invents nothing",
+        "Noise2Void denoising, trained on the noisy images alone, shall bring them closer to the "
+        "truth than a blur can, keep the objects' brightness, and leave images of noise alone empty.",
+        "Processing section: Denoising (Noise2Void): Network: train on these images, 2D",
+        "Test: 12 synthetic images (256 × 256 px, cells and fibres, Poisson and Gaussian noise) at "
+        "SNR 4 and 8, the default settings; PSNR against the truth, compared with the best of six "
+        "Gaussian blurs; mean of the bright pixels vs the truth; the trained network on 4 images with "
+        "background and noise only; tiled vs whole.",
+        ["PSNR gain at SNR 4 >= {n2v_gain} dB", "PSNR minus the best Gaussian's >= {n2v_vs_blur} dB",
+         "mean of the bright pixels within {n2v_mean:.0%} of the raw image's",
+         "noise only: spread left <= {n2v_ghost:.0%} of the noise", "tiled = whole within 1e-3 of the SD"],
+        kind="validation", needs=["torch"]),
     Requirement(
         "VV-SEC-08", "Secondary objects", "Spots found by StarDist",
         "Structures inside each object shall find spots with StarDist and give each to the object "
