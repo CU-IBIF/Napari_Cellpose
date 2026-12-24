@@ -70,7 +70,7 @@ flowchart LR
 | Section | What it is for | Main method |
 |---|---|---|
 | Configuration | Move through time points, stage positions and Z; turn channels on and off; 2D/3D view | — |
-| Processing | Correct the image before segmenting it: an ordered pipeline of steps | Stack registration (translation, rigid, affine, non-rigid; after IMART); deconvolution (Richardson–Lucy, or Wiener–Butterworth after Guo et al. 2020) with a computed PSF; deep-learning deconvolution (RLN, Li et al. 2022); illumination correction coming soon |
+| Processing | Correct the image before segmenting it: an ordered pipeline of steps | Stack registration (translation, rigid, affine, non-rigid; after IMART); deconvolution (Richardson–Lucy, or Wiener–Butterworth after Guo et al. 2020) with a computed PSF; deep-learning deconvolution (RLN, Li et al. 2022); denoising, deblurring and upsampling with Cellpose 3's networks (Stringer & Pachitariu 2025); illumination correction coming soon |
 | Segmentation | Find each nucleus or cell and give it a number | [Cellpose](https://www.cellpose.org) or StarDist deep-learning segmentation, or a classical threshold + watershed (no GPU needed) |
 | Secondary objects | Build whole cells, cytoplasm, rings or rims from the first objects, find inclusions (vesicles, puncta, nucleoli) inside them, and combine two segmentations with AND, OR, NOT or XOR | Distance transforms, seeded watershed; inclusions by intensity + watershed, Cellpose or StarDist; logic operators on labels |
 | Measurements | Measure every object: size, position and intensity in every channel | Per-object statistics |
@@ -138,11 +138,13 @@ pip install "git+https://github.com/CU-IBIF/Napari_Cellpose"
 ibif-napari --download-models     # fetch the models once (Cellpose about 1.2 GB, Cellpose 3's 100 MB)
 ```
 
-`--download-models` fetches the installed Cellpose's default model, and also Cellpose 3's models
-(`cyto3`, `nuclei`, `cyto2`, `cyto`, about 100 MB): Cellpose 4 cannot run them, but every
-Cellpose version keeps its models in one folder (`~/.cellpose/models`), so an environment with
-Cellpose 3 on the same computer finds them ready, also offline ([section 7.1](#71-what-cellpose-is)).
-Add `--no-cellpose3` to leave them out.
+`--download-models` fetches Cellpose 4's default model and Cellpose 3's models (`cyto3`, `nuclei`,
+`cyto2`, `cyto`, about 100 MB), which IBIF napari runs next to Cellpose 4
+([section 7.1](#71-what-cellpose-is)). Add `--no-cellpose3` to leave Cellpose 3's out, or
+`--restoration` to also fetch the models of the **Cellpose 3 restoration** step in Processing
+for cells (`cyto3`) and nuclei (about 210 MB, [section 6.1](#61-processing-correcting-the-image-before-segmenting)).
+Any model left out downloads the first time it is used, so fetch what you need beforehand on
+a computer that will work offline. All are kept in one folder, `~/.cellpose/models`.
 
 For the optional **StarDist** tab, also run `pip install "ibif-napari[stardist]"` before
 `ibif-napari --download-models`, which then fetches StarDist's default model too
@@ -342,6 +344,9 @@ The library has:
 - **Deep-learning deconvolution (RLN)**: the same aim in one pass of a small neural network
   that learned Richardson–Lucy's steps (Li et al. 2022); less noise, but made for one
   microscope and voxel size (see below).
+- **Cellpose 3 restoration**: denoises, deblurs or upsamples noisy, blurred or coarsely sampled
+  images with Cellpose 3's networks (Stringer & Pachitariu 2025), so that cells and nuclei are
+  easier to segment (see below).
 - **Illumination correction (BaSiC)** (Peng et al. 2017): marked *coming soon*. It is listed
   with its planned settings, but cannot be added yet.
 
@@ -465,6 +470,38 @@ wavelength (more than 40 nm) far from the model's. Warnings also appear in the s
 > on the raw (or Richardson–Lucy) image, and use the network's output for segmentation and
 > display.
 
+**Cellpose 3 restoration** runs the image restoration networks of Cellpose 3 (Stringer &
+Pachitariu 2025). They were trained to make images easier for Cellpose to segment, not to
+recover true intensities. They work plane by plane, on 2D images and on every plane of a Z stack,
+on the GPU when there is one, and need Cellpose (3 or 4) installed where the step runs. Settings:
+
+- **Task**: **denoise** removes noise, for dim or fast acquisitions; **deblur** sharpens;
+  **upsample** restores detail of small, coarsely sampled cells; **one-click (denoise, deblur,
+  upsample)** does all three. The result always has the size of your image: upsampled planes
+  are brought back to it.
+- **Trained on**: **cells (cyto3)** for cytoplasm or membrane, **nuclei** for nuclear stains, or
+  **cells (cyto2)**, the older model for cells. The step treats every ticked channel the same, so
+  for a nuclear and a cell channel, run it once for each.
+- **Object diameter**: the typical diameter of your cells or nuclei, in pixels. **0** uses the size
+  the model was trained on (30 px for cells, 17 px for nuclei); give yours when it is
+  clearly different.
+- **Keep the image's intensity range** (on by default): the networks work on each plane scaled
+  from 0 to 1, and this scales the result back to the plane's own range (1st to 99th percentile).
+  Turned off, the result stays in the 0 to 1 units.
+- **Use the GPU**: as for Deconvolution.
+
+Each model (about 26 MB) downloads the first time it is used, or beforehand with
+`ibif-napari --download-models --restoration` (the models for cells (cyto3) and nuclei).
+
+> **Segment the restored image, measure the raw one.** The result is a network's estimate: it
+> can smooth away faint structures or sharpen noise into something that looks real, and each
+> plane is scaled on its own, so its intensities are not comparable between planes, images
+> or conditions. Compare it with the original before relying on it. **Measurements**
+> warns when an image measured was made by this step: choose the raw channel there.
+> Restoration is meant for images that segment poorly: Cellpose 4's `cpsam_v2` was
+> itself trained to handle noise and blur, so try it on the raw image first, and keep the
+> restoration only if it finds your objects better.
+
 The pipeline is saved with the workspace. **Export…** saves it as a JSON file, and
 **Import…** opens one, so the same corrections can be applied to other images. A processed
 layer records the steps and settings that made it (in its metadata, saved with the
@@ -500,81 +537,76 @@ is inside a cell and a *flow* pointing towards the cell's centre. Pixels whose f
 the same centre become one object. This lets Cellpose separate touching cells of irregular
 shape, which classical thresholding cannot do well.
 
-Which models you get depends on the Cellpose version installed:
+The **Model** list has the models of both Cellpose versions:
 
-| Cellpose version | Models | Notes |
+| Cellpose | Models | Notes |
 |---|---|---|
 | 4 (installed by default) | `cpsam_v2` (default), `cpsam` | **Cellpose-SAM**, a generalist model built on the Segment Anything image encoder (Pachitariu et al. 2025). Handles most stains, sizes and noise levels without choosing a model. |
-| 3 | `cyto3`, `nuclei`, `cyto2`, `cyto` | `cyto3` for cells, `nuclei` for nuclear stains (Stringer & Pachitariu 2025). |
-| any | your own model file | Trained in the Cellpose GUI on your own annotated images (Pachitariu & Stringer 2022). Type its path in **Model** or click **…**. |
+| 3 (built into IBIF napari, next to Cellpose 4) | `cyto3`, `nuclei`, `cyto2`, `cyto` | Smaller and faster than Cellpose-SAM, mainly on a CPU. `cyto3` for cells (Stringer & Pachitariu 2025), `nuclei` for nuclear stains. |
+| any | your own model file | Trained with Cellpose 3 or 4 on your own annotated images (Pachitariu & Stringer 2022). Type its path in **Model** or click **…**. |
 
 For most data, start with the default model. If it misses or merges objects in your images,
 a model fine-tuned on a few of your own annotated images usually fixes it; see the Cellpose
 [training documentation](https://cellpose.readthedocs.io/en/latest/train.html).
 
-**Cellpose 3 models (`cyto3`, `nuclei`…) and Cellpose 4 together.** IBIF napari works with
-Cellpose 3 and Cellpose 4, but a Python environment holds **one** Cellpose version, and the
-**Model** list shows that version's models. Cellpose 4 cannot run Cellpose 3's models or
-custom models trained with Cellpose 3 (its networks are new), and Cellpose 3 cannot run
-Cellpose 4's. Typing the other version's model name is refused with the reason (Cellpose
-itself would quietly use its default model instead). To use Cellpose 3 models:
+**Cellpose 3's models next to Cellpose 4.** Cellpose 4 itself cannot run Cellpose 3's models: its
+networks are new. IBIF napari therefore includes a copy of Cellpose 3.1.1.3 (from 0.52.0), and
+picks Cellpose 3 or 4 for you from the model you choose. There is nothing to install or
+switch:
 
-- **A second environment with Cellpose 3**, next to your usual one. Install IBIF napari as in
-  [section 3](#3-installing-and-starting), then replace Cellpose with version 3:
+- **Built-in models**: `cyto3`, `nuclei`, `cyto2` and `cyto` are in the **Model** list after Cellpose 4's.
+  Cellpose 3's specialised models `cyto2_cp3`, `tissuenet_cp3`, `livecell_cp3`, `yeast_PhC_cp3`, `yeast_BF_cp3`,
+  `bact_phase_cp3`, `bact_fluor_cp3` and `deepbacs_cp3` work too: type the name in **Model**.
+- **Custom models** (**…** next to **Model**): IBIF napari reads from the file whether it was trained
+  with Cellpose 3 or 4, and runs it with that version.
+- **Diameter**: with `cyto3`, `nuclei`, `cyto2` and `cyto`, *auto* estimates the diameter from your image. The
+  other Cellpose 3 models and custom models use the size they were trained on, so give the
+  diameter if your objects differ from it.
+- **Everywhere Cellpose runs**: Secondary objects, protocols, batches, and servers and clusters
+  that have IBIF napari 0.52.0 or later. **Run on** lists the models of the computer Cellpose
+  runs on, so an older server with Cellpose 4 shows only Cellpose 4's.
+- **Downloads**: `ibif-napari --download-models` fetches the four listed models
+  ([section 3](#3-installing-and-starting)); otherwise each downloads the first time it is
+  chosen.
 
-  ```bash
-  conda create -n ibif-napari-cp3 python=3.11 -y
-  conda activate ibif-napari-cp3
-  conda install -y git
-  ```
+The Cellpose authors note that all their models were trained on data licensed CC-BY-NC
+(non-commercial); see the [Cellpose page](https://github.com/MouseLand/cellpose) before commercial use.
 
-  With an NVIDIA GPU, first install the CUDA build of PyTorch in it, as for your usual
-  environment (the command for your system from
-  [pytorch.org/get-started/locally](https://pytorch.org/get-started/locally/), e.g.
-  `pip install torch --index-url https://download.pytorch.org/whl/cu126`); otherwise `pip`
-  installs a PyTorch that runs Cellpose 3 on the CPU only. Then:
+Typing the name of a model that cannot run is refused with the reason (Cellpose itself would
+quietly use its default model instead). Cellpose 3's image restoration is a step in Processing
+([section 6.1](#61-processing-correcting-the-image-before-segmenting)).
 
-  ```bash
-  pip install "git+https://github.com/CU-IBIF/Napari_Cellpose"
-  pip install "cellpose>=3,<4"
-  ibif-napari --download-models
-  python -c "import torch; print(torch.cuda.is_available())"
-  ```
+**A second environment with another Cellpose version.** You no longer need this for Cellpose 3's
+models. It is still useful for a Cellpose version other than those here, for example to repeat an
+older analysis exactly. If you already have a Cellpose 3 environment, it keeps working. To add
+one:
 
-  The last line should print `True` on a computer with an NVIDIA GPU. If it prints `False`,
-  run `pip uninstall -y torch` in that environment and install the CUDA build as above.
+```bash
+conda create -n ibif-napari-cp3 python=3.11 -y
+conda activate ibif-napari-cp3
+conda install -y git
+pip install "git+https://github.com/CU-IBIF/Napari_Cellpose"
+pip install "cellpose>=3,<4"      # or the version you need, from 3.0 on
+python -c "import torch; print(torch.cuda.is_available())"
+```
 
-  Then, in your usual IBIF napari, add it once under **Segmentation → Cellpose → Environments…**:
-  give it a name (e.g. *Cellpose 3*) and choose the environment's folder (your conda
-  environments are listed; or **Browse…** to it), and click **Check and add**, which checks
-  that IBIF napari and Cellpose are installed there and whether its PyTorch can use the GPU.
-  It is then listed under **Run on** as
-  *Cellpose 3 (environment)*: choosing it starts that environment's Cellpose on this computer
-  (a few seconds; nothing to start by hand), and the **Model** list changes to its models
-  (`cyto3`, `nuclei`, `cyto2`, `cyto`, and Cellpose 3 custom models), with `cyto3` loaded. **This computer** gives
-  your usual Cellpose 4 models again: switch between them under **Run on** in one session.
-  Secondary objects (Cellpose spots, regions and whole cells) and Processing use whichever is chosen. It runs only
-  for this computer (127.0.0.1, with a one-off password) and stops on **Disconnect** (**Connect** starts it
-  again) or when napari quits. When you update IBIF napari, update it in that environment too: its
-  Cellpose runs with that environment's own copy. You can also simply start `ibif-napari` from
-  that environment instead. Their weights
-  are fetched by `ibif-napari --download-models` from either environment (both use
-  `~/.cellpose/models`), and, if any are missing, in the background when IBIF napari starts
-  with Cellpose 3; otherwise each downloads the first time it is chosen. Both environments
-  open the same files and workspaces, so you can segment in one and continue in the other.
-- **A facility server or cluster with the other version.** **Run on** lists the models of the
-  computer Cellpose runs on: with Cellpose 4 on your computer and a server running Cellpose 3
-  (or the other way round), choosing the server under **Run on** gives its models, in the same
-  session. A facility can run one server of each version ([section 13](#13-using-a-gpu-server-or-cluster)).
+With an NVIDIA GPU the last line should print `True`. If it prints `False`, run
+`pip uninstall -y torch` in that environment and install the CUDA build from
+[pytorch.org/get-started/locally](https://pytorch.org/get-started/locally/), as for your usual
+environment.
 
-- **Custom models** (**…** next to **Model**): a model file trained with Cellpose 3 needs
-  Cellpose 3, one trained with Cellpose 4 needs Cellpose 4.
+Then, in your usual IBIF napari, add it once under **Segmentation → Cellpose → Environments…**:
+give it a name (e.g. *Cellpose 3*), choose the environment's folder (your conda environments are
+listed; or **Browse…** to it), and click **Check and add**, which checks that IBIF napari and
+Cellpose are installed there and whether its PyTorch can use the GPU. It is then listed under
+**Run on** as *Cellpose 3 (environment)*: choosing it starts that environment's Cellpose on this
+computer in a few seconds, and the **Model** list changes to its models. Secondary objects and
+Processing use whichever is chosen, and **This computer** switches back. It runs only for this
+computer (127.0.0.1, with a one-off password) and stops on **Disconnect** (**Connect** starts it
+again) or when napari quits. Both environments share the GPU and its memory when both are in use.
+When you update IBIF napari, update it in that environment too.
 
-Both environments share the GPU (and its memory) when both are in use. A future release may run
-Cellpose 3's models inside Cellpose 4's environment, with no second environment
-(see [docs/cellpose3-port-plan.md](https://github.com/CU-IBIF/Napari_Cellpose/blob/main/docs/cellpose3-port-plan.md)).
-
-To see which version an environment has, run `pip show cellpose`; the Cellpose tab's status line
+To see which Cellpose an environment has installed, run `pip show cellpose` (the built-in Cellpose 3 is always 3.1.1.3); the Cellpose tab's status line
 also gives it when connected to a server.
 
 ### 7.2 Running it
@@ -2049,10 +2081,15 @@ and reproducible (Senft et al. 2023; Aaron & Chew 2021; Schmied et al. 2024):
 **What to report in your methods section**
 
 - Software and version: *IBIF napari* (version shown by `pip show ibif-napari`), napari,
-  Cellpose and the model name (e.g. `cpsam_v2`), with citations.
+  Cellpose and the model name (e.g. `cpsam_v2`), with citations. For Cellpose 3's models
+  (`cyto3`, `nuclei`…) run next to Cellpose 4, say Cellpose 3.1.1.3, not the version
+  `pip show cellpose` gives. The Cellpose authors ask you to cite
+  Pachitariu et al. 2025 for `cpsam` and `cpsam_v2`, Stringer et al. 2021 for Cellpose 3's models, and also
+  Stringer & Pachitariu 2025 for `cyto3` and the restoration step.
 - Processing: each step in order with its settings; for registration, the axis, transform,
   reference, and the correlation with the reference before and after (from the exported
-  transforms). Say which layers were processed and which were measured.
+  transforms); for Cellpose 3 restoration, the task, what the model was trained on and the
+  diameter. Say which layers were processed and which were measured.
 - Segmentation settings: mode (3D or 2D stitched), diameter, flow and cell-probability
   thresholds, minimum size, and any manual corrections. The labels layer's `ibif_step`
   record (section 12) lists them all, and **Export methods…** in the Protocol section
@@ -2101,6 +2138,10 @@ by the watershed and linked to their object, spots found by Cellpose) and Proces
 (VV-PROC: the pipeline, and stack registration on moving samples with a known movement:
 shifts, rotations, scaling, smooth warps, several channels, a drifting time-lapse, and the
 same result on a server).
+
+The built-in Cellpose 3 is compared with real Cellpose 3.1.1.3, installed in its own
+environment: the same objects, automatic diameter, restored images and speed (VV-CP3-01 to 03 and
+05), and VV-CP3-04 measures whether denoising helps or harms the segmentation of noisy nuclei.
 
 The Threshold + watershed tab needs no model, so its requirements (VV-SEG-07 to 09) run on
 every V&V run, as do the checks of **Sum channels** (VV-SEG-11: the sum is exact and never
@@ -2152,7 +2193,14 @@ datasets to check by eye. The whole procedure, with a sign-off form, is in
 | The **StarDist** tab or Method is greyed out | StarDist is not installed: `pip install "ibif-napari[stardist]"`, then restart. |
 | StarDist fails on Windows with *WinError 1314: A required privilege is not held by the client* | Fixed in 0.38.3: update IBIF napari. (StarDist's downloader links the model folder, which Windows allows only with administrator rights or Developer Mode; the model is used from its unpacked folder instead.) With an older version, choose the folder `…\.keras\models\StarDist2D\2D_versatile_fluo\2D_versatile_fluo_extracted` with **Browse…**. |
 | Saving a workspace on another drive than the data fails on Windows (*path is on mount 'C:', start on mount 'D:'*) | Fixed in 0.39.1: update. With an older version, save the workspace on the same drive as the microscope files, or tick **Include copies of the images**. |
-| *'cyto3' is a Cellpose 3 model; this computer has Cellpose 4* (or the other way round) | One environment holds one Cellpose version. Add an environment with Cellpose 3 under **Environments…** and choose it under **Run on**, or use a server that has it ([section 7.1](#71-what-cellpose-is)). |
+| *'cyto3' is a Cellpose 3 model; this computer has Cellpose 4* | From 0.52.0 Cellpose 3's models run next to Cellpose 4: update IBIF napari. If it is up to date, the package *numba* is missing: `pip install numba`, then restart ([section 7.1](#71-what-cellpose-is)). |
+| *'cpsam_v2' is a Cellpose 4 model; this computer has Cellpose 3* | Install Cellpose 4: `pip install --upgrade "cellpose>=4,<5"`. Cellpose 3's models stay available. |
+| *'…' is a Cellpose 3 model that IBIF napari's built-in Cellpose 3 does not include* | `tissuenet`, `livecell` and `cyto2_omni` need an environment with an older Cellpose ([section 7.1](#71-what-cellpose-is)). |
+| `cyto3` or `nuclei` is not in the **Model** list of a server, cluster or environment | The list is that computer's. Update IBIF napari there to 0.52.0 or later. |
+| A Cellpose 3 model or a restoration model cannot be downloaded (no internet, proxy, firewall) | They come from www.cellpose.org. Run `ibif-napari --download-models --restoration` on a computer with internet access, then copy its `.cellpose/models` folder (in your home folder) to the same place on the other one. |
+| **Cellpose 3 restoration** says it needs Cellpose with PyTorch and numba | Install what is missing where the step runs: `pip install "cellpose>=4,<5" numba`. |
+| A server refuses a pipeline: *unknown processing step 'cp3_restoration'* | The server is older than 0.52.0: update it, or run the pipeline on this computer. |
+| Measurements warns that an image was restored by a network | Intensities of a network's output are estimates. Choose the raw channel for measuring, and use the restored one for segmentation ([section 6.1](#61-processing-correcting-the-image-before-segmenting)). |
 | Under an environment, **Model** still lists Cellpose 4's models | Fixed in 0.48.5: update IBIF napari in both environments, then choose the environment under **Run on** again. |
 | An environment says *runs on the CPU* (or **Check and add** says *CPU only*) | That environment's PyTorch was installed from PyPI without GPU support. In it, run `pip uninstall -y torch`, then install the CUDA build from [pytorch.org](https://pytorch.org/get-started/locally/); check with `python -c "import torch; print(torch.cuda.is_available())"`. Then **Disconnect** and **Connect** it. |
 | Cellpose 3 on a Z stack fails with *The truth value of an array with more than one element is ambiguous* | Fixed in 0.48.5 (automatic diameter for Cellpose 3 on Z stacks): update IBIF napari in the Cellpose 3 environment. Until then, set **Diameter (px)**. |
