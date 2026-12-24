@@ -10,7 +10,7 @@ RQ-DL-07). The Processing step that uses it is `_processing/deconvolution.py`.
     sharp = R.deconvolve(volume, psf, method="wiener-butterworth")
 
 `psf` computes model PSFs (widefield, confocal, spinning disk, two-photon) and prepares
-measured ones; `richardson_lucy.deconvolve` (also `deconvolve` here) runs Richardson-Lucy with the classic or the
+measured ones (`beads` averages the beads of an image into one); `richardson_lucy.deconvolve` (also `deconvolve` here) runs Richardson-Lucy with the classic or the
 Wiener-Butterworth back projector (Guo et al. 2020), optionally with total variation
 regularisation, on the CPU (NumPy) or the GPU (PyTorch), in tiles when the volume is
 large.
@@ -23,7 +23,7 @@ imported only when used.
 """
 from __future__ import annotations
 
-from . import models, psf, synthetic  # noqa: F401
+from . import beads, models, psf, synthetic  # noqa: F401
 from .richardson_lucy import (  # noqa: F401
     Backend,
     backend,

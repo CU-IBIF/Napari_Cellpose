@@ -554,6 +554,6 @@ STEP = register(StepSpec(
               "autofluorescence is missing"),
         Param("gpu", "Use the GPU", "bool", True, "Runs the Poisson method on the graphics card when there is one"),
         Param("matrix", "Mixing matrix", "mapping", {}, "How bright each dye is in each channel (see Mixing matrix "
-              "below)"),
+              "below)", unset="Not given yet: see Mixing matrix below"),
     ),
 ))

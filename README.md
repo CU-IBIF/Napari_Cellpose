@@ -26,7 +26,7 @@ Cellpose from a [facility GPU server](docs/facility-server.md) or a
   volume out as new layers.
 - **Processing**: an ordered pipeline of corrections run before segmentation, built
   from a library of steps (stack registration over time or Z; deconvolution with a
-  computed PSF for confocal, spinning-disk, widefield and two-photon microscopes, on the
+  computed PSF, or one measured from beads, for confocal, spinning-disk, widefield and two-photon microscopes, on the
   GPU when there is one; deep-learning deconvolution with a Richardson–Lucy Network and
   bundled models for 60× oil and 20× air confocal and spinning-disk microscopes;
   illumination correction with BaSiC; denoising with Noise2Void, trained on the images

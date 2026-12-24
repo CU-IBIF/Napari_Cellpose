@@ -11,6 +11,7 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 
+import numpy as np
 from napari.layers import Image, Labels
 from napari.qt.threading import thread_worker
 from qtpy.QtCore import QObject, Qt, Signal
@@ -42,6 +43,8 @@ from ._util import on_rename
 
 THIS_COMPUTER = "This computer"
 COMING_SOON_TAG = "coming soon"
+ALL_CHANNELS = "Every channel"
+EVERY_CHANNEL = "*"  # a measured PSF used for every channel
 
 
 class _Progress(QObject):
@@ -134,6 +137,24 @@ class ProcessingWidget(QWidget):
         layout.addWidget(self.settings_box)
         self.unmixing_box = None  # made below, once there is a pipeline list and a status line
         self._unmixing_at = layout.count()
+
+        self.psf_box = QGroupBox("Measured PSF")
+        psf = QFormLayout(self.psf_box)
+        note = QLabel("Use an image of beads instead of the computed PSF: open it like any image, taken with "
+                      "the same objective and settings. Beads that lie apart are averaged.")
+        note.setWordWrap(True)
+        psf.addRow(note)
+        self.bead_layer = QComboBox()
+        self.bead_layer.setToolTip("An image of beads smaller than the resolution (0.1-0.2 µm), with its voxel size")
+        psf.addRow("Bead image", self.bead_layer)
+        self.psf_channel = QComboBox()
+        self.psf_channel.setToolTip("The channel these beads were imaged in: the PSF depends on the wavelength")
+        psf.addRow("Use for", self.psf_channel)
+        self.use_psf_btn = QPushButton("Use these beads")
+        self.use_psf_btn.clicked.connect(lambda: self.use_beads())
+        psf.addRow("", self.use_psf_btn)
+        self.psf_box.setVisible(False)
+        layout.addWidget(self.psf_box)
 
         run_form = QFormLayout()
         layout.addLayout(run_form)
@@ -365,6 +386,7 @@ class ProcessingWidget(QWidget):
         while self.settings_form.rowCount():
             self.settings_form.removeRow(0)
         self._editors = {}
+        self.psf_box.setVisible(spec is not None and spec.key == "deconvolution" and index is not None)
         if spec is None:
             self.step_title.setText("")
             self.step_description.setText("Select a step in the library or the pipeline to see its settings.")
@@ -402,6 +424,17 @@ class ProcessingWidget(QWidget):
 
     # ---- channels ------------------------------------------------------------------------
 
+    @staticmethod
+    def _fill(combo, names):
+        """The names, keeping the choice if it is still there."""
+        current = combo.currentText()
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItems(names)
+        if current in names:
+            combo.setCurrentText(current)
+        combo.blockSignals(False)
+
     def _refresh_layers(self, event=None):
         from ._processing.illumination import fields_of
         from ._processing.registration import records_of
@@ -411,15 +444,11 @@ class ProcessingWidget(QWidget):
         targets = [layer.name for layer in self.viewer.layers if isinstance(layer, (Image, Labels))]
         corrected = [layer.name for layer in self.viewer.layers
                      if isinstance(layer, Image) and fields_of(layer.metadata)]
-        for combo, names in ((self.registered, registered), (self.apply_target, targets),
+        images = [layer.name for layer in self.viewer.layers if isinstance(layer, Image) and not layer.rgb]
+        self._fill(self.psf_channel, [ALL_CHANNELS, *images])
+        for combo, names in ((self.registered, registered), (self.apply_target, targets), (self.bead_layer, images),
                              (self.corrected, corrected)):
-            current = combo.currentText()
-            combo.blockSignals(True)
-            combo.clear()
-            combo.addItems(names)
-            if current in names:
-                combo.setCurrentText(current)
-            combo.blockSignals(False)
+            self._fill(combo, names)
         self.results_box.setVisible(bool(registered))
         self.fields_box.setVisible(bool(corrected))
         checked = set(self.checked_channels(names=True))
@@ -556,6 +585,49 @@ class ProcessingWidget(QWidget):
                 self.export_transforms(path)
             except ValueError as e:
                 self.status.setText(str(e))
+
+    # ---- measured PSF --------------------------------------------------------------------
+
+    def use_beads(self, name=None, channel=None):
+        """Average the beads of an image layer and give the PSF to the deconvolution step
+        that is selected (for one channel, or every one); returns the step."""
+        from . import _restoration as R
+        from ._util import current_data_index, layer_axes
+
+        name = name or self.bead_layer.currentText()
+        channel = channel or self.psf_channel.currentText()
+        index = self.selected_index()
+        if index is None or self.pipeline.steps[index].key != "deconvolution":
+            self.status.setText("Select the deconvolution step in the pipeline first.")
+            return None
+        if name not in self.viewer.layers:
+            self.status.setText("Open an image of beads and choose it.")
+            return None
+        layer = self.viewer.layers[name]
+        try:
+            axes = layer_axes(layer)
+            data = layer.data[0] if isinstance(layer.data, list) else layer.data
+            now = current_data_index(self.viewer, layer)  # the time point and position shown
+            data = np.asarray(data[tuple(slice(None) if a in "ZYX" else now[i] for i, a in enumerate(axes))])
+            spacing = [float(s) for a, s in zip(axes, layer.scale) if a in "ZYX"]
+            if data.ndim == 3 and data.shape[0] == 1:
+                data, spacing = data[0], spacing[1:]
+            psf, info = R.beads.average_beads(data, spacing)
+        except ValueError as e:
+            self.status.setText(f"{name}: {e}")
+            return None
+        given = dict(self.pipeline.steps[index].params["measured_psf"])
+        key = EVERY_CHANNEL if channel == ALL_CHANNELS else channel
+        given[key] = R.beads.pack(psf, spacing, beads=info["beads used"], source=name)
+        step = self.pipeline.set_params(index, measured_psf=given)
+        self._show_step(step.spec, index)
+        wide = info["fwhm"]
+        self.status.setText(
+            f"PSF from {info['beads used']} of {info['beads found']} beads in {name}: "
+            f"{(wide[-1] + wide[-2]) / 2:.3f} µm wide" + (f", {wide[0]:.3f} µm along Z" if len(wide) == 3 else "")
+            + " (FWHM)." + (" The pixel size is 1 µm: check it is the real one."
+                            if all(abs(s - 1) < 1e-9 for s in spacing[-2:]) else ""))
+        return step
 
     # ---- illumination results ------------------------------------------------------------
 
@@ -730,9 +802,9 @@ class _MappingEditor(QWidget):
 
     cleared = Signal(object)
 
-    def __init__(self, value, given=lambda v: f"Given for {', '.join(v)}", empty="Estimated from these images"):
+    def __init__(self, value, unset="Not set"):
         super().__init__()
-        self._given, self._empty = given, empty
+        self.unset = unset
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         self.label = QLabel()
@@ -744,7 +816,13 @@ class _MappingEditor(QWidget):
         self._show(value)
 
     def _show(self, value):
-        self.label.setText(self._given(value) if value else self._empty)
+        if value and "dyes" in value:  # a mixing matrix
+            text = f"Dyes: {', '.join(value['dyes'])}"
+        elif value:
+            text = f"Given for {', '.join('every channel' if v == EVERY_CHANNEL else v for v in value)}"
+        else:
+            text = self.unset
+        self.label.setText(text)
         self.clear_btn.setVisible(bool(value))
 
     def clear(self):
@@ -753,10 +831,8 @@ class _MappingEditor(QWidget):
 
 
 def _editor(p, value):
-    if p.kind == "mapping" and p.name == "matrix":
-        w = _MappingEditor(value or {}, lambda v: f"Dyes: {', '.join(v['dyes'])}", "Not given yet: see Mixing matrix")
-    elif p.kind == "mapping":
-        w = _MappingEditor(value or {})
+    if p.kind == "mapping":
+        w = _MappingEditor(value or {}, p.unset)
     elif p.kind == "text":
         w = QLineEdit(str(value or ""))
     elif p.kind == "bool":

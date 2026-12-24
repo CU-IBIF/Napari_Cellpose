@@ -884,7 +884,8 @@ def _param_editor(p, value, setter):
         w = QLineEdit(str(value or ""))
         w.textEdited.connect(setter)
     elif p.kind == "mapping":
-        w = QLineEdit(json.dumps(value))
+        text = json.dumps(value)  # may hold images (a measured PSF, a shading field)
+        w = QLineEdit(text if len(text) <= 500 else text[:500] + "…")
         w.setReadOnly(True)
     else:
         if p.kind == "int":

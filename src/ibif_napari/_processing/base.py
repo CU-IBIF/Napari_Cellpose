@@ -36,6 +36,7 @@ class Param:
     unit: str = ""
     options: tuple = ()
     optional: bool = False
+    unset: str = "Not set"  # what a mapping's editor says while it is empty
 
     def __post_init__(self):
         if self.kind not in KINDS:
