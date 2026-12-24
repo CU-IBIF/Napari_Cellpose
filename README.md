@@ -28,7 +28,8 @@ Cellpose from a [facility GPU server](docs/facility-server.md) or a
   from a library of steps (stack registration over time or Z; deconvolution with a
   computed PSF, or one measured from beads, for confocal, spinning-disk, widefield and two-photon microscopes, on the
   GPU when there is one; deep-learning deconvolution with a Richardson–Lucy Network and
-  bundled models for 60× oil and 20× air confocal and spinning-disk microscopes;
+  bundled models for 60× oil and 20× air confocal and spinning-disk microscopes, and
+  training of models for others;
   illumination correction with BaSiC; denoising with Noise2Void, trained on the images
   themselves), each with its settings. It makes new
   `<channel> [processed]` layers, and is saved with the workspace or as JSON.

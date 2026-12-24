@@ -59,6 +59,7 @@ vv = ["matplotlib", "tifffile"]
 ibif-napari = "ibif_napari.launcher:main"
 ibif-napari-server = "ibif_napari._server:main"
 ibif-napari-cluster = "ibif_napari._cluster:main"
+ibif-napari-train-restoration = "ibif_napari._processing.rln_training:main"
 ibif-napari-vv = "ibif_napari.vv.cli:main"
 ibif-napari-run = "ibif_napari.protocol.runner:main"
 

@@ -522,6 +522,29 @@ Settings:
   back. Turn it off only to see what the model does on the image as it is.
 - **Tile size** and **Use the GPU**: as for Deconvolution.
 
+**Train a model for your microscope…** (shown when the step is selected) makes a model for another
+objective, voxel size or wavelength:
+
+1. Give it a **Model name**, the **Z step** and **Pixel size** of the images it is for, the emission
+   wavelength, and the optics, as for Deconvolution. Choosing an image under **Also learn from**
+   fills in the voxel size and wavelength. A PSF you measured from beads for the Deconvolution step
+   is used if there is one.
+2. **Dimmest** and **Brightest objects** say how many photons the images have at their peaks. The
+   defaults cover most confocal images.
+3. Choose where to train under **Run on**: this computer, a server, or a connected cluster job. The
+   default 2,400 steps take about 25 minutes on four CPU cores and much less on a GPU.
+4. Click **Train**. The model is saved in your models folder and chosen in the step.
+
+The training images are synthetic, so no images of yours are needed. **Also learn from** adds pieces
+of an image layer, with their Richardson–Lucy deconvolution as the target: the network then learns
+what your samples look like, but it learns to copy Richardson–Lucy on them. At the end the model is
+scored on synthetic structures it never saw, next to Richardson–Lucy. If it does not do better,
+train it longer or use Richardson–Lucy.
+
+**Save recipe…** writes the settings to a file, to train from a terminal or a batch job:
+`ibif-napari-train-restoration recipe.json` (`--template` prints a recipe to start from,
+`--images stack.tif` adds images of your own, `--out` sets the folder).
+
 The step's record lists, per channel, the model, a fingerprint of its file (sha256), the
 voxel sizes, whether the stack was resampled, and any **warnings**: a voxel size or emission
 wavelength (more than 40 nm) far from the model's. Warnings also appear in the summary.
