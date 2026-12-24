@@ -120,7 +120,7 @@ def test_suite_with_a_perfect_segmentation_passes_everything(quick_truth, tmp_pa
     allowed = {"PASS"}
     for e in summary["results"]:
         if e["status"] == "NOT RUN":  # e.g. pylibCZIrw or Cellpose (spots) not installed here
-            assert e["id"] in ("VV-IO-01", "VV-IO-02", "VV-SEC-07", "VV-SEG-10", "VV-SEG-14", "VV-SEC-08", "VV-DL-01",
+            assert e["id"] in ("VV-IO-01", "VV-IO-02", "VV-SEC-07", "VV-SEG-10", "VV-SEG-14", "VV-SEG-16", "VV-SEC-08", "VV-DL-01",
                                "VV-DL-02", "VV-DL-04", "VV-DL-07"), e
             allowed.add("NOT RUN")
     assert set(statuses.values()) <= allowed, {k: v for k, v in statuses.items() if v != "PASS"}
@@ -256,6 +256,38 @@ def test_instanseg_check_runs_with_a_stand_in(monkeypatch, quick_truth):
         assert res.status == status and len(res.criteria) == 8
         assert [c["passed"] for c in res.criteria[:7]] == [True] * 7  # only the numbers differ
     assert "Not compared with Cellpose" in res.evidence[-1]
+
+
+@pytest.fixture(autouse=True)
+def no_hair_cell_download(monkeypatch):
+    """VV-SEG-16 downloads 520 MB: only the V&V workflow does that."""
+    from ibif_napari import _detect
+
+    monkeypatch.setattr(_detect, "download", lambda names=None, report=print: list(names))
+
+
+def test_hair_cell_check_runs_with_a_stand_in(monkeypatch):
+    """VV-SEG-16 needs the real model and images (V&V workflow); here its code runs on the drawn scene,
+    once found as it is and once with the two kinds of cell swapped."""
+    pytest.importorskip("torch")
+    from types import SimpleNamespace
+
+    from ibif_napari import _detect
+    from ibif_napari.vv import checks, hair_cells
+    from ibif_napari.vv.requirements import BY_ID, LIMITS
+
+    scene, network = hair_cells.draw_scene((400, 500)), hair_cells.stand_in_network()
+    channels = np.stack([scene.bundle, scene.body])
+    swap = [False]
+    monkeypatch.setattr(_detect, "get_model", lambda name, gpu=False: network)
+    monkeypatch.setattr(hair_cells, "IMAGES", (("Confocal/A", ".tif"), ("Confocal/B", ".tif")))
+    monkeypatch.setattr(hair_cells, "load", lambda name, ext: hair_cells.Annotated(
+        name, channels, scene.pixel_size, scene.boxes, 3 - scene.classes if swap[0] else scene.classes))
+    for swap[0], status in ((False, "PASS"), (True, "FAIL")):
+        res = checks.Result(BY_ID["VV-SEG-16"])
+        checks.CHECKS["VV-SEG-16"](SimpleNamespace(limits=LIMITS), res)
+        res.finish()
+        assert res.status == status and [c["passed"] for c in res.criteria] == [True, not swap[0]]
 
 
 def test_stardist_checks_run_with_a_stand_in(monkeypatch, quick_truth):

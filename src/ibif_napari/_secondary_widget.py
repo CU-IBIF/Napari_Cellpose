@@ -699,7 +699,8 @@ class SecondaryWidget(QWidget):
         if method == STRUCTURES and inclusions is not None:
             # The same inclusions numbered one by one, each knowing its object (ibif_seeds).
             single = self.viewer.add_labels(inclusions, name=f"{name} inclusions", **common,
-                                            metadata={**meta, "ibif_inclusion_ids": True})
+                                            metadata={**{k: v for k, v in meta.items() if k != "ibif_classes"},
+                                                      "ibif_inclusion_ids": True})
             meta["ibif_inclusion_layer"] = single.name
         if method == STRUCTURES:
             meta["ibif_inclusions"] = True  # the measurements count the inclusions of each object
@@ -735,7 +736,7 @@ class SecondaryWidget(QWidget):
         name = f"{first.name} {op} {settings['second']}" + (" (whole objects)" if whole else "")
         meta = {key: value for key, value in (first.metadata or {}).items()
                 if key not in ("ibif_seeds", "ibif_secondary", "ibif_pieces", "ibif_inclusions",
-                               "ibif_inclusion_layer", "ibif_inclusion_ids", "ibif_found_by")}
+                               "ibif_inclusion_layer", "ibif_inclusion_ids", "ibif_found_by", "ibif_classes")}
         meta[steps.RECORD_KEY] = settings["step"]
         meta.update(ibif_cellpose=True, ibif_logic={
             "first": first.name, "operator": settings["operator"], "second": settings["second"],

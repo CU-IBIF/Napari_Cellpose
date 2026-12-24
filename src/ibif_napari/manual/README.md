@@ -27,6 +27,7 @@ section.
 7. [Segmentation: Cellpose, or threshold + watershed](#7-segmentation-cellpose-or-threshold--watershed)
    - [7.7 StarDist: star-convex nuclei in 2D and 3D](#77-stardist-star-convex-nuclei-in-2d-and-3d)
    - [7.8 InstanSeg: nuclei and whole cells in one run](#78-instanseg-nuclei-and-whole-cells-in-one-run)
+   - [7.9 Detect + classify: objects and their class in one run](#79-detect--classify-objects-and-their-class-in-one-run)
 8. [Secondary objects: cells, cytoplasm, rings, rims and inclusions](#8-secondary-objects-cells-cytoplasm-rings-rims-and-inclusions)
    - [8.1 Combining two segmentations: AND, OR, NOT, XOR](#81-combining-two-segmentations-and-or-not-xor)
 9. [Measurements](#9-measurements)
@@ -72,7 +73,7 @@ flowchart LR
 |---|---|---|
 | Configuration | Move through time points, stage positions and Z; turn channels on and off; 2D/3D view | — |
 | Processing | Correct the image before segmenting it: an ordered pipeline of steps | Stack registration (translation, rigid, affine, non-rigid; after IMART); deconvolution (Richardson–Lucy, or Wiener–Butterworth after Guo et al. 2020) with a computed PSF; deep-learning deconvolution (RLN, Li et al. 2022); illumination correction (BaSiC, Peng et al. 2017); denoising trained on the images themselves (Noise2Void, Krull et al. 2019) |
-| Segmentation | Find each nucleus or cell and give it a number | [Cellpose](https://www.cellpose.org), StarDist or InstanSeg deep-learning segmentation, or a classical threshold + watershed (no GPU needed) |
+| Segmentation | Find each nucleus or cell and give it a number | [Cellpose](https://www.cellpose.org), StarDist or InstanSeg deep-learning segmentation, or a classical threshold + watershed (no GPU needed); hair cells and their type in one run (HCAT, Buswinka et al. 2023) |
 | Secondary objects | Build whole cells, cytoplasm, rings or rims from the first objects, find inclusions (vesicles, puncta, nucleoli) inside them, and combine two segmentations with AND, OR, NOT or XOR | Distance transforms, seeded watershed; inclusions by intensity + watershed, Cellpose or StarDist; logic operators on labels |
 | Measurements | Measure every object: size, position and intensity in every channel | Per-object statistics |
 | Cytometry | Classify objects into cell types by gating, clustering or a trained model; describe their surroundings and neighbourhoods; follow lineages | VTEA's methods: gating, UMAP / t-SNE / PCA, Leiden / Louvain / k-means, spatial features, neighbourhoods, deep-learning classification, Slingshot / tradeSeq trajectories |
@@ -541,7 +542,7 @@ file holds.
 
 ## 7. Segmentation: Cellpose, or threshold + watershed
 
-The **Segmentation** section has four tabs:
+The **Segmentation** section has five tabs:
 
 - **Cellpose**: deep-learning segmentation, on this computer or on a GPU server or cluster
   (sections 7.1 to 7.5). The best choice for most cells and nuclei.
@@ -555,11 +556,14 @@ The **Segmentation** section has four tabs:
 - **InstanSeg**: deep-learning segmentation of nuclei and whole cells in one run, from any number
   of channels, for example a multiplexed tissue section
   ([section 7.8](#78-instanseg-nuclei-and-whole-cells-in-one-run)). An optional install.
+- **Detect + classify**: finds objects and names their class in one run. Its model finds the inner and
+  outer hair cells of the cochlea
+  ([section 7.9](#79-detect--classify-objects-and-their-class-in-one-run)).
 
-All four make a labels layer that the other sections (Secondary objects, Measurements,
+All five make a labels layer that the other sections (Secondary objects, Measurements,
 Cytometry) use in the same way. The first three can segment one channel, or the sum of several
 channels ([Segmenting the sum of several channels](#segmenting-the-sum-of-several-channels));
-InstanSeg takes several channels as they are.
+InstanSeg takes several channels as they are, and Detect + classify the stains its model was trained on.
 
 ### 7.1 What Cellpose is
 
@@ -1004,6 +1008,77 @@ In the Z stacks Cellpose ran in true 3D and InstanSeg per plane, which is part o
 InstanSeg is far faster without a GPU; Cellpose is the safer choice for noisy images and for
 whole cells in 3D. These are simple synthetic images: try both on a small region of your own.
 
+### 7.9 Detect + classify: objects and their class in one run
+
+The other tabs find objects, and their type is worked out afterwards in Cytometry. The networks
+in this tab do both at once: they look for objects of kinds they were trained on, and give each a
+class and a confidence. The model available now finds the **inner and outer hair cells** of the
+cochlea: the detector of the Hair Cell Analysis Toolbox (HCAT, Buswinka et al. 2023). It cannot find
+other cells. Nothing needs installing: it runs on the PyTorch that Cellpose uses.
+
+**Getting the model.** The first run downloads its weights (420 MB) from the authors' Dropbox into
+`~/.ibif-napari/detection-models`, and checks that they are the published ones. To have them
+beforehand, run `ibif-napari --download-models --hair-cells`. If the download is blocked, the message
+says which file to download in a browser and where to save it.
+
+> **Licence.** The authors published the program under an open licence, but state none for the weights.
+> That is why IBIF napari does not include them. Ask the authors before you pass the weights on or use
+> them commercially.
+
+![The Detect + classify tab with outer (orange) and inner (blue) hair cells found in a published image](images/25_detect.png)
+
+*Image: Buswinka et al. 2024, [zenodo.org/records/10476880](https://zenodo.org/records/10476880), CC BY 4.0.*
+
+1. Choose the **Bundle stain** (phalloidin or espin) and the **Cell-body stain** (MYO7A). Channels
+   whose names say so are chosen for you. With one of the two set to *(none)* it still runs, but finds
+   fewer cells.
+2. Check the **Pixel size**. The model was trained at 0.289 µm per pixel and the image is resized to that, so
+   a wrong pixel size gives poor results.
+3. Choose what the boxes become (below), then **Run**.
+
+The result is a labels layer coloured by class: **OHC** (outer) orange, **IHC** (inner) blue. An image
+is run in overlapping tiles, about 0.75 s each on a CPU: 20 s for 1024 × 1024 pixels at the model's pixel
+size, about 10 minutes for a whole cochlea. An NVIDIA GPU is used when there is one.
+
+**Turn boxes into.** The model gives a *box* around the hair bundle and the top of each cell, not its
+outline. Choose what to make of it:
+
+- **Ellipse in each box** (default): right for counting, maps and distances. The size and the intensities
+  you measure are the ellipse's, so do not report them as the cell's.
+- **Outline inside each box**: what is bright in the box, by a threshold and a watershed. Closer to the cell
+  where the cell-body stain fills it evenly. In our tests it was good on such images, ragged where neighbours
+  or supporting cells are as bright, and little more than a dot where the top of the cell is dim: look at it on
+  the image before measuring.
+- **Name existing objects**: gives the classes to the objects of a segmentation you already have (**Objects to
+  name**, Cellpose for example). Each object gets the class of the detection it overlaps most, seen from
+  above; the others get none (grey). The objects keep their numbers and outlines, in a new layer. Choose this when
+  you need real sizes and intensities.
+
+**Other settings.** Lower **Min confidence** to find more cells, and more that are not there. Of two boxes
+that overlap by more than **Overlap allowed**, only the surer one is kept. **Also add the boxes** adds
+a shapes layer with the boxes, whose features hold the class and the confidence. **Run on**, **Region**, **Z planes**
+and **Drop objects mostly outside the painted area** work as in the other tabs.
+
+**Z stacks.** The model was trained on maximum projections, so a stack is run on its projection (of the Z
+planes chosen), and each object is a column through those planes. Measure intensities on a projection instead,
+or name the objects of a 3D segmentation.
+
+**Using the classes.** Measure the layer ([section 9](#9-measurements)): its table has the columns *Hair cells
+class name*, *Hair cells class* (1 outer, 2 inner, 0 none) and *Hair cells confidence*. So has the table of
+objects grown from it in Secondary objects. When you open that table in **Cytometry**, the classes are already
+there as a classification called *Hair cells*: colour the plot or the image by it, or make phenotypes from it with a
+minimum confidence ([section 10.7](#107-classification-learning-cell-types-from-examples)).
+
+**In protocols and batches.** It is a protocol step like the others, on this computer. A Measurements step on its
+labels (or on objects grown from them) gets the class columns, and a Cytometry step can use them. A facility server does not
+run it.
+
+**How good is it?** We ran it on 82 published images from 15 labs (6,643 cells): it found 89 % of the hair cells, 92 % of
+what it found were hair cells, and 98.6 % of those had the right class. It varies: half of the images scored above
+F1 0.97, but 7 of 82 below 0.50. Some of these images were probably used to train it, so expect somewhat less on
+yours. **Check it on a few of your own images before you rely on it**, and correct the labels by hand where needed. The V&V
+suite repeats the test on ten of the images (VV-SEG-16).
+
 ---
 
 ## 8. Secondary objects: cells, cytoplasm, rings, rims and inclusions
@@ -1336,7 +1411,8 @@ datasets, is described in Winfree et al. 2023. More detail is in
    there are and which size and intensity measurements they have, and warns when the table's
    objects are not in that layer. To analyse another table, choose it and click
    **Use these objects**. Measuring the objects in use again updates them; gates, phenotypes
-   and clusterings are kept.
+   and clusterings are kept. Classes that came with the objects (Segmentation → Detect + classify) are
+   there from the start, as a classification.
 3. Click **Open Cytometry workbench**. The workbench is a separate window, so the plot can be
    large next to the image.
 
@@ -2062,7 +2138,7 @@ one are segmented whole.
 - **This computer, GPU steps on the server …**, for each facility server you have added
   (**Servers…** in Segmentation; see §13). The steps marked *Send to the GPU* run on the
   server, everything else here; only each step's input is sent. A server runs Cellpose and
-  Processing: StarDist and InstanSeg steps run on this computer even when marked. The report and the record
+  Processing: StarDist, InstanSeg and Detect + classify steps run on this computer even when marked. The report and the record
   say where each step ran. From a terminal: `ibif-napari-run my.ibif-protocol.json data
   --server "<saved server>"`.
 - **<cluster> (Slurm cluster): a batch job**, for each cluster you have added (**Clusters…**,
@@ -2322,6 +2398,7 @@ datasets to check by eye. The whole procedure, with a sign-off form, is in
 | StarDist says *ready on CPU* although the computer has a GPU | On Windows TensorFlow cannot use the GPU (use WSL2); on Linux install `tensorflow[and-cuda]` ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). |
 | StarDist fails while *Loading StarDist model* (no internet, proxy, firewall) | Run `ibif-napari --download-stardist-models` where the internet can be reached, or download the model's zip by hand, unzip it and choose the folder with **Browse…** ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). |
 | The **InstanSeg** tab is off: *InstanSeg cannot run with PyTorch 2.16* | Something installed a newer PyTorch. Run `pip install "torch<2.16"` (with an NVIDIA GPU, that version's CUDA build), then restart ([section 7.8](#78-instanseg-nuclei-and-whole-cells-in-one-run)). |
+| **Detect + classify** finds nothing, or few cells | Check **Pixel size**, and that the bundle and the cell-body stain are not swapped; then lower **Min confidence**. It only finds hair cells, seen from above ([section 7.9](#79-detect--classify-objects-and-their-class-in-one-run)). |
 | InstanSeg finds nothing, or objects far too large or small | Check **Pixel size** in the InstanSeg tab: the image is resized by it. |
 | StarDist refuses the model ("a 2D model", "a 3D model") | Per plane needs a 2D model; True 3D needs a 3D model folder. There is no general pretrained 3D model. |
 | **Cellpose** is greyed out under Method (spots) | Its tooltip says why: Cellpose is not installed here and no server is chosen in Segmentation → Cellpose, or the cluster there is not connected. |
@@ -2447,6 +2524,9 @@ datasets to check by eye. The whole procedure, with a sign-off form, is in
   [doi:10.1109/WACV45572.2020.9093435](https://doi.org/10.1109/WACV45572.2020.9093435)
 - Goldsborough T, et al. A novel channel invariant architecture for the segmentation of cells and
   nuclei in multiplexed images using InstanSeg. *bioRxiv* 2024.09.04.611150 (2024).
+- Buswinka CJ, Osgood RT, Simikyan RG, Rosenberg DB, Indzhykulian AA. The hair cell analysis toolbox is a
+  precise and fully automated pipeline for whole cochlea hair cell quantification. *PLoS Biol* 21:e3002041
+  (2023).
   [doi:10.1101/2024.09.04.611150](https://doi.org/10.1101/2024.09.04.611150)
 - Stringer C, Wang T, Michaelos M, Pachitariu M. Cellpose: a generalist algorithm for cellular
   segmentation. *Nat Methods* 18:100–106 (2021). [doi:10.1038/s41592-020-01018-x](https://doi.org/10.1038/s41592-020-01018-x)

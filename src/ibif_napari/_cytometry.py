@@ -166,12 +166,15 @@ class Cytometry:
         self.layer_name = layer_name
         self.table = table.reset_index(drop=True).copy()
         self.dropped_analyses = []
+        for name in [n for n, info in self.analyses.items() if info.get("measured")]:
+            self._forget(name)  # classes that came with the measurements come with the new ones
         if not same and self.analyses:  # clustering results belong to the objects they were run on
             self.dropped_analyses = list(self.analyses)
             self.analyses, self.derived = {}, None
         if not same and self.training:  # so do training labels
             self.training = {}
             self.training_changed()
+        self._classes_from_table()
         owner = getattr(self, "_owner", None)
         self.dropped_levels = []
         if owner is not None and self is owner.root:
@@ -180,6 +183,44 @@ class Cytometry:
                 self.dropped_levels = [n for _, n in owner.level_tree()[1:]]
                 owner.clear_levels(notify=False)
         self.changed()
+
+    def _classes_from_table(self):
+        """Classes that came with the measurements (Segmentation, Detect + classify: "<name> class",
+        "<name> class name", "<name> confidence") become a classification, as if a trained model
+        had been run here: gates, phenotypes, colours and the Classification tab can use them.
+        Their columns move from the table to the classification."""
+        table = self.table
+        for text in [c for c in table.columns if str(c).endswith(" class name")]:
+            name = str(text)[:-len(" class name")]
+            code, conf = f"{name} class", f"{name} confidence"
+            if code not in table.columns or conf not in table.columns:
+                continue
+            if any(str(c).startswith(f"{name} p ") for c in table.columns):
+                continue  # a protocol's own classification (cytometry.classify), kept as columns
+            codes = pd.to_numeric(table[code], errors="coerce").fillna(0).to_numpy().astype(np.int64)
+            names = dict(zip(codes.tolist(), table[text].tolist()))
+            confidence = pd.to_numeric(table[conf], errors="coerce").to_numpy(float)
+            from ._detect import class_set
+
+            classes, colors = class_set({k: v for k, v in names.items() if k > 0})
+            if not classes:  # no object has a class
+                continue
+            table = self.table = table.drop(columns=[text, code, conf])
+            if any(i.get("columns", {}).get("class") == code for i in self.analyses.values()):
+                continue  # a reopened workspace: saved with its analyses
+            colors = {c: colors.get(c) or PALETTE[k % len(PALETTE)] for k, c in enumerate(classes)}
+            info = {"kind": "classification", "classes": classes, "colors": colors, "measured": True,
+                    "model_name": "Detect + classify", "family": "found with the objects", "population": ["all", None]}
+            self._store(self.unique_analysis_name(name) if name in self.analyses else name, info,
+                        {"class": code, "confidence": conf, "features": [conf], "probabilities": []},
+                        {code: codes, conf: confidence}, int((codes > 0).sum()), changed=False)
+
+    def _forget(self, name):
+        info = self.analyses.pop(name)
+        if self.derived is not None:
+            self.derived = self.derived.drop(columns=[c for c in _analysis_columns(info) if c in self.derived.columns])
+            if self.derived.shape[1] == 0:
+                self.derived = None
 
     def features(self):
         """The measurements of the segmented objects that can be plotted: size (volume /
@@ -883,12 +924,8 @@ class Cytometry:
     def remove_analysis(self, name):
         """Delete a clustering / map result. Returns the gates that were drawn on its
         map (they select nothing until a result of the same name is made again)."""
-        info = self.analyses.pop(name)
-        cols = _analysis_columns(info)
-        orphaned = self.gates_using([c for c in cols if c])
-        self.derived = self.derived.drop(columns=[c for c in cols if c and c in self.derived.columns])
-        if self.derived.shape[1] == 0:
-            self.derived = None
+        orphaned = self.gates_using(_analysis_columns(self.analyses[name]))
+        self._forget(name)
         self.changed()
         return orphaned
 
@@ -1571,13 +1608,14 @@ class Cytometry:
         data = self.analyses[name]["tables"][which]
         return pd.DataFrame(data["data"], index=data["index"], columns=data["columns"])
 
-    def _store(self, name, info, columns_info, columns, n_objects):
+    def _store(self, name, info, columns_info, columns, n_objects, changed=True):
         derived = self.derived if self.derived is not None else pd.DataFrame(index=self.table.index)
         for col, values in columns.items():
             derived[col] = np.asarray(values)
         self.derived = derived
         self.analyses[name] = {**info, "columns": columns_info, "n_objects": int(n_objects)}
-        self.changed()
+        if changed:
+            self.changed()
 
     def show_neighbourhoods(self, name):
         types = self.derived[self.analyses[name]["columns"]["type"]].to_numpy(np.int64)
@@ -1645,6 +1683,7 @@ class Cytometry:
         self.analyses, self.derived = dict(data.get("analyses") or {}), None
         if self.source in tables:
             self.table = tables[self.source].reset_index(drop=True).copy()
+            self._classes_from_table()
         else:
             self.table = None
             if self.source:

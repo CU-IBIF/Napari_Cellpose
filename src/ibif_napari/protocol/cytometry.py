@@ -341,6 +341,8 @@ def from_record(entries, table):
                 actions.pop(i)
         elif key == "cytometry.analysis.added":
             info = s.get("settings") or {}
+            if info.get("measured"):
+                continue  # classes that came with the measurements: they are in the batch's tables too
             if info.get("kind") == "classification":
                 classes[name] = len(out)
                 out.append(("gates", {"actions": [dict(a) for a in actions]}))

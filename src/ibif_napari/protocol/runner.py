@@ -297,6 +297,9 @@ def _run_step(protocol, step, values, axis_scale, backends, say, stop, where, re
         if not protocol.drop_outside(step):
             painted = None
     cut = tuple(slice(*crop[a]) if crop and a in crop else slice(None) for a in spatial)
+    if crop is not None:  # where the crop starts, for a step that says where things are
+        ctx.origin = tuple((s.start or 0) * d for s, d in zip(cut, ctx.spacing))
+    classes = _classes_of(protocol, inputs.get("labels"), values) if key == "measure" else None
     if spec.prepare is not None:
         for message in spec.start(params, ctx):
             if message:
@@ -354,10 +357,36 @@ def _run_step(protocol, step, values, axis_scale, backends, say, stop, where, re
             import pandas as pd
 
             if tables:
-                out[p.name] = Value(pd.concat(tables, ignore_index=True), None, "table", name)
+                table = pd.concat(tables, ignore_index=True)
+                if classes is not None:  # the objects were found with their class (Detect + classify)
+                    from .. import _detect
+
+                    table = _detect.add_class_columns(table, classes)
+                out[p.name] = Value(table, None, "table", name)
         elif outs[p.name] is not None:
             out[p.name] = Value(outs[p.name], axes, "labels" if p.kind in ("labels", "mask") else "image", name)
     return out
+
+
+def _classes_of(protocol, ref, values):
+    """The classes of the objects `ref` (a step's labels), when Detect + classify made them, or
+    made the objects they were grown from and share numbers with; else None. (In napari the
+    layers' metadata carry them the same way.)"""
+    from .. import _detect
+
+    while is_step_ref(ref):
+        sid, port = split_ref(ref)
+        step = protocol.step(sid)
+        if step["key"] == "segment.detect":
+            table = values.get(f"{sid}:classes")
+            if table is None or port not in (None, "labels"):
+                return None
+            params = protocol.params(step)
+            return _detect.class_info(table.data, params["model"], params["name"])
+        if not step["key"].startswith("secondary.") or step["key"] == "secondary.logic" or port == "inclusions":
+            return None
+        ref = (step.get("inputs") or {}).get("objects")
+    return None
 
 
 def _run_table_step(protocol, step, spec, resolved, params, backends, say, where):
@@ -411,6 +440,10 @@ def _backend(spec, backends, step=None):
         from .. import _instanseg
 
         return _instanseg.get_process()
+    if spec.key == "segment.detect":
+        from .. import _detect
+
+        return _detect.get_process()
     from .. import _process
 
     if os.environ.get(CELLPOSE_BACKEND):

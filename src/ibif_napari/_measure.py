@@ -334,6 +334,11 @@ def measure_layer(viewer, labels, images=(), progress=None, parents_layer=None):
     if progress:
         progress(len(positions), len(positions))
     out = pd.concat(rows, ignore_index=True) if rows else measure_block(np.zeros((1, 1), np.uint8))
+    classes = meta.get("ibif_classes")  # objects found with their class (Detect + classify)
+    if classes and not is_individual_inclusions(labels):
+        from ._detect import add_class_columns
+
+        out = add_class_columns(out, classes)
     inputs = {"labels": labels.name, "channels": [img.name for img in images]}
     if one_by_one is not None:
         inputs["inclusion_labels"] = one_by_one.name

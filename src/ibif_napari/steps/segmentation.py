@@ -1,4 +1,5 @@
-"""Segmentation steps: Cellpose, Threshold + watershed, StarDist and InstanSeg on one block.
+"""Segmentation steps: Cellpose, Threshold + watershed, StarDist, InstanSeg and Detect + classify
+on one block.
 
 A painted region is the optional `mask` input: objects mostly outside it are dropped, as
 the Segmentation tabs do with *Drop cells mostly outside the painted area*. Cropping to the
@@ -213,4 +214,75 @@ INSTANSEG = register(Step(
             Port("mask", "mask", "Painted region", optional=True)),
     outputs=(Port("labels", "labels", "Cells (or nuclei, when only those are found)"),
              Port("nuclei", "labels", "Nuclei", optional=True)),
+))
+
+
+# ---- Detect + classify ------------------------------------------------------------------
+
+DETECT_PARAMS = (
+    Param("model", "Model", "text", "hair_cells", tip="hair_cells: inner and outer hair cells (HCAT)"),
+    Param("stains", "Stains", "text", "", tip="What each channel is, in order, e.g. bundle, body (empty: the "
+                                              "model's own order)"),
+    Param("gpu", "Use GPU", "bool", True, tip="When there is one"),
+    Param("pixel_size", "Pixel size", "float", None, optional=True, minimum=0.0, decimals=4, unit="µm",
+          tip="Empty: the image's own"),
+    Param("confidence", "Min confidence", "float", 0.8, minimum=0.0, maximum=1.0,
+          tip="Lower finds more objects, and more that are not there"),
+    Param("overlap", "Overlap allowed", "float", 0.3, minimum=0.0, maximum=1.0,
+          tip="Of two boxes that overlap more than this (IoU), the less sure one is dropped"),
+    Param("make", "Turn boxes into", "choice", "ellipse", options=("ellipse", "outline", "existing"),
+          tip="ellipse: the ellipse in each box; outline: what is bright in each box; existing: name the objects "
+              "of another segmentation"),
+    Param("name", "Result name", "text", "", tip="The classes' columns: '<name> class', '<name> confidence' (empty: "
+                                                 "the model's own, e.g. Hair cells)"),
+)
+
+
+def _prepare_detect(settings, ctx):
+    from .. import _detect
+
+    if ctx.backend is None:
+        raise ValueError("Detect + classify needs its process")
+    yield from _detect.ensure_weights(settings["model"])
+    for message in ctx.backend.load(settings["model"], settings["gpu"]):
+        if message:
+            yield message
+
+
+def _run_detect(inputs, settings, ctx):
+    from .. import _detect
+
+    if ctx.backend is None:
+        raise ValueError("Detect + classify needs its process")
+    channels = inputs["channels"]
+    channels = np.stack([np.asarray(c) for c in (channels.values() if isinstance(channels, dict) else channels)])
+    model, stains = settings["model"], settings["stains"]
+    pixel_size = settings["pixel_size"] or (ctx.spacing[-1] if ctx.spacing else None)
+    if settings["make"] == "existing" and inputs.get("objects") is None:
+        raise ValueError("choose the objects to name")
+    if pixel_size:
+        tiles = _detect.tile_count(channels.shape, pixel_size, model)
+        yield f"looking at {tiles} tile{'s' if tiles != 1 else ''}"
+    found = yield from ctx.backend.call("segment", _detect.project(channels), model=model, stains=stains,
+                                        gpu=settings["gpu"], pixel_size=pixel_size,
+                                        confidence=settings["confidence"], overlap=settings["overlap"])
+    offset = (0.0, 0.0)  # where the block starts in the image, in pixels
+    if ctx.origin and ctx.spacing:
+        offset = tuple(o / s for o, s in zip(ctx.origin[-2:], ctx.spacing[-2:]))
+    labels, table = _detect.make_objects(found, channels, make=settings["make"], objects=inputs.get("objects"),
+                                         model=model, stains=stains, offset=offset)
+    labels = _keep_inside(labels, inputs.get("mask"))
+    if inputs.get("mask") is not None:
+        table = table[np.isin(table["label"], np.unique(labels))].reset_index(drop=True)
+    return {"labels": labels, "classes": table, "found": len(found["boxes"])}
+
+
+DETECT = register(Step(
+    key="segment.detect", title="Detect + classify", section="Segmentation",
+    description="Finds objects and names their class in one run (now: inner and outer hair cells)",
+    run=_run_detect, prepare=_prepare_detect, params=DETECT_PARAMS, gpu=True,
+    inputs=(Port("channels", "images", "Channels (the stains)"),
+            Port("objects", "labels", "Objects to name", optional=True),
+            Port("mask", "mask", "Painted region", optional=True)),
+    outputs=(Port("labels", "labels", "Objects"), Port("classes", "table", "Class of each object")),
 ))

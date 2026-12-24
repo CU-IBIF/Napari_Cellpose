@@ -51,6 +51,11 @@ The checks of the optional tabs need their installs, or they are **NOT RUN**: St
 (`pip install -e ".[vv,instanseg]"`, which keeps PyTorch below 2.16; VV-SEG-14). When Cellpose is
 there too, VV-SEG-14 also lists both methods' scores on the same scenes, for information.
 
+VV-SEG-16 (hair cells, Detect + classify tab) downloads the model's weights (420 MB, from the
+authors' Dropbox) and ten published images (about 100 MB, from Zenodo, CC BY 4.0) into
+`~/.ibif-napari`, once. Without them it is **NOT RUN**; VV-SEG-15 tests the rest of the tab without
+either.
+
 On Windows, VV-PROT-02 runs its stand-in Slurm through bash: install Git for Windows (or
 MSYS2) and have its `bash` on PATH. WSL's bash is not used.
 

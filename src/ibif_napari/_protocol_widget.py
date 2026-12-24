@@ -274,7 +274,7 @@ class ProtocolWidget(QWidget):
         if root.source not in names and root.layer_name not in names:
             return []
         if not (len(root.gates) or root.image_gates or len(root.tree)
-                or any(a.get("kind") == "classification" for a in root.analyses.values())):
+                or any(a.get("kind") == "classification" and not a.get("measured") for a in root.analyses.values())):
             return []
         ids = [f"{TARGET}{root.source}"]
         if f"table:{root.source}" not in ids:
