@@ -1,7 +1,9 @@
-# Plan: Cellpose 3 models inside Cellpose 4's environment (future release)
+# Plan: Cellpose 3 models inside Cellpose 4's environment
 
-Status: **roadmap; not started.** Until then, both versions work together through a second
-environment: **Segmentation → Cellpose → Environments…** (0.48.3; user guide, 7.1).
+Status: **phase 0 (spike) done, phase 1 (the copy) in review**, on the development branch
+`dev/cellpose3`; `main` is unchanged until the work is complete. Until it is released,
+both versions work together through a second environment: **Segmentation → Cellpose →
+Environments…** (0.48.3; user guide, 7.1).
 
 ## Why
 
@@ -10,39 +12,42 @@ One Python environment holds one Cellpose version. Cellpose 4 cannot run `cyto3`
 `cpsam_v2` instead (IBIF napari refuses such names since 0.48.1). The second-environment
 runner works, but needs a second install, takes a few seconds to start, and holds a second
 copy of PyTorch in GPU memory. Running the Cellpose 3 networks in IBIF napari itself removes
-all three.
+all three, and brings Cellpose 3's image restoration models (denoise, deblur, upsample)
+to environments with Cellpose 4.
 
-## What is needed
+## Approach (decided 2026-12-24)
 
-Cellpose 3.1 is BSD-3-Clause, so the code can be vendored with its licence notice into
-`src/ibif_napari/_cellpose3/` (estimated 600–800 lines):
+Copy Cellpose 3.1.1.3's inference code (BSD-3-Clause) **unchanged** into
+`src/ibif_napari/_cellpose3/` and choose Cellpose 3 or 4 per model, not per environment.
+An earlier version of this plan rewrote the network and runner (600–800 lines) and reused
+Cellpose 4's `dynamics` and `transforms`. A comparison of the 3.1.1.3 and 4.3 sources showed
+Cellpose 4 rewrote both: flow following (`steps_interp`; no `interp`, no numba CPU path),
+mask seeding (`get_masks_torch`), `normalize_img`, `convert_image`, and dropped
+`transforms.reshape`. On the same flows, Cellpose 3's and 4's flows-to-masks gave 7 and 355
+objects. Copying Cellpose 3 whole makes "same masks as real Cellpose 3" exact instead of
+something to chase. What was copied and every edit: `src/ibif_napari/_cellpose3/VENDORED.md`.
 
-1. **Network**: `resnet_torch.CPnet` (the residual U-Net with style vector), which
-   Cellpose 4 no longer ships. Loads the existing weight files (`cyto3`, `nucleitorch_0`,
-   `cyto2torch_0`, `cytotorch_0`, Cellpose 3 custom models) unchanged.
-2. **Size model**: `SizeModel` and the `size_*.npy` files, for automatic diameter.
-3. **Running the network**: `core.run_net` / `run_3D` (tiling, augmentation, the 3D
-   orthogonal-plane averaging) and the eval glue (channel handling, normalisation,
-   rescaling to diameter 30, `anisotropy`, `stitch_threshold`).
-4. **Flows to masks**: reuse Cellpose 4's `dynamics` (`compute_masks`), which is unchanged
-   in substance; check `flow_threshold`, `cellprob_threshold` and `niter` behave the same.
-5. **Integration**: `get_model` routes Cellpose 3 names (`CELLPOSE3_MODELS` and models
-   recognised as Cellpose 3 by their weights) to the port; the Model list shows both sets;
-   servers and clusters get it the same way. The second-environment runner stays for
-   other versions and as a fallback.
+Spike (2026-12-24): the copy runs next to Cellpose 4.3, PyTorch 2.16 and NumPy 2.4 in one
+Python 3.11 environment; with the same networks, its 2D, stitched and true 3D masks and its
+restoration output are identical to real Cellpose 3.1.1.3.
 
-## Acceptance (V&V)
+## Phases
 
-- A V&V check segments the V&V images with real Cellpose 3.1 (in a Cellpose 3 environment,
-  through the environment runner) and with the port, for `cyto3` and `nuclei`, in 2D and 3D:
-  per-object IoU ≥ 0.99 for ≥ 99 % of objects, and identical object counts within 1 %.
-- Flows and cell probability match within float tolerance on a fixed tile (unit test with a
-  small saved reference, so CI needs no Cellpose 3).
-- Automatic diameter matches Cellpose 3's within 1 %.
-- Speed within 10 % of Cellpose 3 on GPU and CPU.
+| Phase | Work | Done when |
+| --- | --- | --- |
+| 0. Spike | Import the copy next to Cellpose 4.3 and compare with real Cellpose 3 | Done 2026-12-24 |
+| 1. Package | The copy with LICENSE and VENDORED.md; `cellpose>=3.0,<5`; `tests/test_cellpose3_port.py` against a reference made with real Cellpose 3.1.1.3 (`tests/make_cellpose3_reference.py`); CI job `cellpose3-copy` | Masks identical, flows within 1e-5, on CI |
+| 2. Routing | `_cellpose.engine(name)`: Cellpose 3 for `CELLPOSE3_MODELS` and model files without Cellpose 4's `W2` key, else Cellpose 4; `get_model`, `segment`, `builtin_models`, `check_model`, Model list labels | Both model sets in one list; existing tests pass |
+| 3. Restoration step | "Cellpose 3 restoration" Processing step (denoise / deblur / upsample / one-click; cyto3 or nuclei; diameter), per plane on Z stacks, new `[processed]` layer, the RQ-DL-05 "restored by a neural network" warning, weights via `download_cellpose3()` | Runs from Processing and from a protocol |
+| 4. V&V | Segmentation against real Cellpose 3.1 through the Environments runner (2D, stitch, 3D; `cyto3`, `nuclei`; a custom model; automatic diameter; speed); restoration against real Cellpose 3 and its effect on `cyto3` and `cpsam_v2` | IoU ≥ 0.99 for ≥ 99 % of objects, counts within 1 %, diameter within 1 %, speed within 10 % |
+| 5. Docs and release | User guide 7.1 and Processing, README, troubleshooting, protocol citations | — |
 
 ## Risks
 
-- Cellpose 4's `dynamics` may drift from Cellpose 3's in later releases: pin the tested
-  range, or vendor `dynamics` too if a difference appears in V&V.
-- Upstream fixes to Cellpose 3 are not picked up automatically; the port is frozen at 3.1.
+- A future PyTorch or NumPy breaks the frozen code: the phase 1 tests catch it in CI; the
+  smallest fix goes into VENDORED.md.
+- MKL-DNN on CPU is kept as in Cellpose 3; PyTorch already warns that `torch.utils.mkldnn`
+  uses deprecated APIs. If a release removes them, turn it off (one edit in VENDORED.md).
+- Restored images are in normalised units (1st–99th percentile → 0–1): never measured;
+  the raw layer is kept.
+- Weights stay CC-BY-NC and are downloaded from cellpose.org, never bundled.

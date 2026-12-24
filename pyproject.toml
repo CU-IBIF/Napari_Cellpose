@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ibif-napari"
-version = "0.51.1"
+version = "0.52.0.dev1"
 description = "napari with Nikon ND2, Zeiss CZI and Leica LIF support, a dimension panel, 3D Cellpose (local, facility GPU server or GPU cluster) and a filament tracer built in"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -19,7 +19,11 @@ dependencies = [
     "dask[array]",
     "numpy",
     "qtpy",
-    "cellpose>=3.0",
+    # Cellpose 4 (cpsam_v2...) or 3. Capped below 5 so a new major release, whose models and
+    # API may change again, is not installed until it has been checked.
+    "cellpose>=3.0,<5",
+    # The copy of Cellpose 3 in ibif_napari/_cellpose3 uses numba (installed with skan anyway).
+    "numba",
     # Filament Tracer panel
     "scikit-image>=0.22",
     "scipy",
@@ -65,7 +69,7 @@ ibif-napari = "ibif_napari:napari.yaml"
 where = ["src"]
 
 [tool.setuptools.package-data]
-ibif_napari = ["napari.yaml", "icons/*.png", "manual/*.md", "manual/images/*.png", "_restoration/models/*.npz", "vv/fake_slurm/*"]
+ibif_napari = ["napari.yaml", "icons/*.png", "manual/*.md", "manual/images/*.png", "_restoration/models/*.npz", "vv/fake_slurm/*", "_cellpose3/LICENSE", "_cellpose3/VENDORED.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
