@@ -251,7 +251,7 @@ def test_pipeline_runs_on_the_server_as_it_does_here(server):
         assert np.array_equal(remote_stack.channels[name], local.stack.channels[name])
     assert steps[0]["records"] == local.steps[0]["records"] and steps[0]["summary"] == local.steps[0]["summary"]
     info = c.status()
-    assert "registration" in info["processing"]["steps"] and "illumination" not in info["processing"]["steps"]
+    assert {"registration", "illumination"} <= set(info["processing"]["steps"])
 
 
 def test_positions_are_sent_one_at_a_time(server):
@@ -283,8 +283,6 @@ def test_bad_pipelines_are_refused(server):
 
     with pytest.raises(RemoteError, match="unknown processing step 'os.system'"):
         post({"steps": [{"key": "os.system", "params": {"cmd": "rm -rf /"}}]})
-    with pytest.raises(RemoteError, match="coming soon"):
-        post({"steps": [{"key": "illumination"}]})
     with pytest.raises(RemoteError, match="unknown setting"):
         post({"steps": [{"key": "registration", "params": {"evil": 1}}]})
     with pytest.raises(RemoteError, match="is not one of"):
@@ -394,3 +392,28 @@ def test_processing_panel_runs_on_a_server(server, qtbot, monkeypatch):
     local = _pipeline().run(stack)
     assert np.array_equal(v.layers["DAPI [processed]"].data, local.stack.channels["DAPI"])
     assert v.layers["GFP [processed]"].metadata["ibif_processing"][0]["records"] == local.steps[0]["records"]
+
+
+def test_illumination_is_estimated_from_every_position_before_sending(server):
+    from ibif_napari._processing import Pipeline, Stack
+
+    app, url, tokens, _ = server
+    moving = _moving_stack(positions=2)
+    y, x = np.mgrid[:96, :96] / 95.0
+    shade = (1 - 0.8 * ((y - 0.5) ** 2 + (x - 0.4) ** 2)).astype(np.float32)
+    stack = Stack({n: a * shade for n, a in moving.channels.items()}, "PTYX", moving.spacing, "GFP")
+    c = client(url, tokens["alice"])
+    both = Pipeline.from_dict({"steps": [{"key": "illumination"}, {"key": "registration"}]})
+    local = both.run(stack)
+    out, steps = wait(c.process(stack, both), timeout=120)
+    assert [s["key"] for s in steps] == ["illumination", "registration"]
+    assert np.array_equal(out.channels["GFP"], local.stack.channels["GFP"])
+    assert steps[0]["records"] == local.steps[0]["records"]
+    # On its own it needs no server at all.
+    only = Pipeline.from_dict({"steps": [{"key": "illumination"}]})
+    out, steps = wait(client("http://127.0.0.1:9", "none").process(stack, only))
+    assert np.array_equal(out.channels["DAPI"], only.run(stack).stack.channels["DAPI"])
+    # After another step, the server would see one position at a time.
+    late = Pipeline.from_dict({"steps": [{"key": "registration"}, {"key": "illumination"}]})
+    with pytest.raises(RemoteError, match="top of the pipeline"):
+        wait(c.process(stack, late))

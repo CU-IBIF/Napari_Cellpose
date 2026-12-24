@@ -10,7 +10,7 @@ steps' records. Nothing but the library's own steps can run.
 
 Images with positions (or other axes that are neither T nor spatial) are sent one
 position at a time, so each upload stays small and a registration along T still sees a
-whole time series.
+whole time series. Steps that need every position (`StepSpec.local`) run before sending.
 """
 from __future__ import annotations
 
@@ -152,6 +152,14 @@ def series(stack):
     return out
 
 
+def split_local(pipeline):
+    """(steps to run on this computer before sending, steps for the server), both lists of
+    the enabled steps: the first `local` ones (e.g. illumination correction) run here."""
+    steps = [s for s in pipeline if s.enabled]
+    n = next((i for i, s in enumerate(steps) if not s.spec.local), len(steps))
+    return steps[:n], steps[n:]
+
+
 def sub_stack(stack, index):
     axes = "".join(a for a, ix in zip(stack.axes, index) if isinstance(ix, slice))
     return Stack({n: np.asarray(a[index]) for n, a in stack.channels.items()}, axes, dict(stack.spacing),
@@ -183,4 +191,4 @@ def merge(stack, parts):
 
 
 __all__ = ["encode_request", "check_request", "run_payload", "encode_result", "decode_result",
-           "series", "sub_stack", "merge", "OP"]
+           "series", "split_local", "sub_stack", "merge", "OP"]

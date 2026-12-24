@@ -70,7 +70,7 @@ flowchart LR
 | Section | What it is for | Main method |
 |---|---|---|
 | Configuration | Move through time points, stage positions and Z; turn channels on and off; 2D/3D view | — |
-| Processing | Correct the image before segmenting it: an ordered pipeline of steps | Stack registration (translation, rigid, affine, non-rigid; after IMART); deconvolution (Richardson–Lucy, or Wiener–Butterworth after Guo et al. 2020) with a computed PSF; deep-learning deconvolution (RLN, Li et al. 2022); illumination correction coming soon |
+| Processing | Correct the image before segmenting it: an ordered pipeline of steps | Stack registration (translation, rigid, affine, non-rigid; after IMART); deconvolution (Richardson–Lucy, or Wiener–Butterworth after Guo et al. 2020) with a computed PSF; deep-learning deconvolution (RLN, Li et al. 2022); illumination correction (BaSiC, Peng et al. 2017) |
 | Segmentation | Find each nucleus or cell and give it a number | [Cellpose](https://www.cellpose.org) or StarDist deep-learning segmentation, or a classical threshold + watershed (no GPU needed) |
 | Secondary objects | Build whole cells, cytoplasm, rings or rims from the first objects, find inclusions (vesicles, puncta, nucleoli) inside them, and combine two segmentations with AND, OR, NOT or XOR | Distance transforms, seeded watershed; inclusions by intensity + watershed, Cellpose or StarDist; logic operators on labels |
 | Measurements | Measure every object: size, position and intensity in every channel | Per-object statistics |
@@ -342,8 +342,40 @@ The library has:
 - **Deep-learning deconvolution (RLN)**: the same aim in one pass of a small neural network
   that learned Richardson–Lucy's steps (Li et al. 2022); less noise, but made for one
   microscope and voxel size (see below).
-- **Illumination correction (BaSiC)** (Peng et al. 2017): marked *coming soon*. It is listed
-  with its planned settings, but cannot be added yet.
+- **Illumination correction (BaSiC)** (Peng et al. 2017): evens out a field that is brighter
+  in the middle than at the edges, and optionally the dimming with depth (see below).
+
+**Illumination correction** settings:
+
+- **Flat-field**: estimates the uneven brightness from the images themselves, separately for
+  each channel, and divides it out. It needs several images of the field (planes, time points or
+  positions): at least 3, and 10 or more is better. Sparse cells need few; where cells are packed,
+  as in tissue, they are partly taken for shading, and 30 or more images from different places
+  are needed. Put this step **first**, before anything that moves the image.
+- **Camera offset**: the camera's reading with no light, often about 100 on sCMOS cameras and 0 on
+  confocals. The offset is not shaded, so an image with a large offset is over-corrected at its
+  edges if this is left at 0.
+- **Dark-field**: also corrects a pattern the camera adds to every image. Leave it off unless you
+  see one; it needs images of differing brightness.
+- **Smoothness**: BaSiC's own choice at 1. If the field shows cells, use more images first, then
+  try 2. Much higher values leave the shading in.
+- **Z intensity decay**: fits one exponential to the brightness of the planes of each stack and
+  undoes it. It cannot tell light lost with depth from less stain with depth, so it is off by
+  default; do not use it when you compare intensities at different depths.
+- **Estimate from**: **every position** together (the same optics; the usual choice), or **each
+  position on its own**.
+- **Field**: estimated from these images, or one found before.
+
+Afterwards, **Illumination results** shows the field: **Show the field** adds it as an image
+(1 is the average brightness). It should be smooth, with no cells in it. **Use it in the
+pipeline** corrects other images with the same field, which is how to correct a single image:
+estimate the field on an image with many planes or positions taken with the same objective and
+filters, then reuse it. Channels are matched by name, or by the last word of the name (*day1 GFP*
+and *day2 GFP*). A saved pipeline keeps the field.
+
+On a server or cluster, illumination correction runs on this computer before the image is sent,
+because the server gets one position at a time. Intensities may be measured on the corrected
+image.
 
 **Stack registration** settings:
 
