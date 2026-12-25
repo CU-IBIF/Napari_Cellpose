@@ -171,7 +171,7 @@ class RemoteProcess:
                 self._job = None
             channels, steps = remote.decode_result(data)
             done.append((index, label, channels, steps))
-        stack, steps = remote.merge(stack, done)
+        stack, steps = remote.merge(stack, done, pipeline)
         return stack, first + steps
 
     def train(self, recipe, volumes=None):

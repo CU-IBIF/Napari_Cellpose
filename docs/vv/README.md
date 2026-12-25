@@ -237,7 +237,10 @@ the environment itself. Both sides run the same IBIF napari code
   the check now uses those, with the same limit, and still reports the single scenes. What denoising did change
   is the outlines: their mean IoU fell from 0.77 to 0.72 at SNR 4 and from 0.89 to 0.83 at SNR 8. That is
   reported, with no limit, as is the effect on Cellpose 4's default model.
-- **VV-CP3-05 (verification):** the time of a 2D run, fastest of 7, on the CPU.
+- **VV-CP3-05 (verification):** the time of a 2D run on the CPU: the fastest of 7, median of 11
+  rounds, each in a new process, the two taking turns. Until 2026-12-24 the built-in copy was timed once
+  inside the V&V process and real Cellpose 3 once in a new one, and it failed twice on a change
+  that did not touch Cellpose. The limit is the same.
 
 ## Illumination correction, Noise2Void and measured PSFs
 

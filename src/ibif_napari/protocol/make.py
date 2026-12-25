@@ -111,7 +111,9 @@ def make_protocol(entries, targets, name="", description="", author=""):
             images = (e.get("inputs") or {}).get("images") or []
             refs = [ref(r, what) for r in images]
             sid = new_id()
-            pipeline = {"steps": [{"key": x.get("key"), "params": x.get("params") or {},
+            names = [r.get("name") for r in images]
+            ports = [_port_name(r) for r in refs]
+            pipeline = {"steps": [{"key": x.get("key"), "params": _port_params(x, names, ports),
                                    "enabled": True} for x in s.get("steps") or []]}
             params = {"pipeline": pipeline}
             if s.get("reference"):
@@ -119,6 +121,11 @@ def make_protocol(entries, targets, name="", description="", author=""):
             steps.append({"id": sid, "key": "processing", "title": RUNNER_STEPS["processing"],
                           "name": ", ".join(_name(o, ctx) for o in outs), "params": params, "inputs": {"images": refs}})
             for i, o in enumerate(outs):
+                if o.get("port"):  # a channel the pipeline made, e.g. a dye
+                    ref_of[o["id"]] = f"{sid}:{o['port']}"
+                    continue
+                if o.get("processed_from") in names:
+                    i = names.index(o["processed_from"])
                 if i < len(refs):
                     ref_of[o["id"]] = f"{sid}:{_port_name(refs[i])}"
             if s.get("scope") and s["scope"] != "all":
@@ -251,6 +258,23 @@ def _refs(e):
 
 def _name(output, ctx):
     return ctx["names"].get(output.get("id"), output.get("name")) or ""
+
+
+def _port_params(step, names, ports):
+    """A recorded Processing step's settings, with the channels its mixing matrix names (layers
+    of the session) called as they are in the protocol."""
+    from .._processing import unmixing
+
+    params = dict(step.get("params") or {})
+    matrix = params.get("matrix")
+    if step.get("key") == unmixing.KEY and matrix and not matrix.get("lambda"):
+        try:
+            used = unmixing.match_channels(matrix, names)
+        except ValueError:  # channels an earlier step made: they keep their names
+            return params
+        to_port = dict(zip(names, ports))
+        params["matrix"] = unmixing.rename_channels(matrix, {c: to_port[u] for c, u in zip(matrix["channels"], used)})
+    return params
 
 
 def _port_name(ref):

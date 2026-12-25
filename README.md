@@ -32,8 +32,10 @@ Cellpose from a [facility GPU server](docs/facility-server.md) or a
   training of models for others;
   Cellpose 3's denoising, deblurring and upsampling, to make poor images easier to segment;
   illumination correction with BaSiC; denoising with Noise2Void, trained on the images
-  themselves), each with its settings. It makes new
-  `<channel> [processed]` layers, and is saved with the workspace or as JSON.
+  themselves; spectral unmixing of filter channels and lambda stacks, with spectra from
+  single-stained controls, marked regions or the image itself), each with its settings. It
+  makes new `<channel> [processed]` (or `<dye> [unmixed]`) layers, and is saved with the
+  workspace or as JSON.
 - **Painting labels in the 3D view** works on any labels layer (napari's own brush in 3D
   only re-paints existing labels). The *3D brush* setting in Configuration picks
   how:

@@ -176,10 +176,13 @@ def sub_stack(stack, index):
                  stack.reference, dict(stack.emission))
 
 
-def merge(stack, parts):
+def merge(stack, parts, pipeline=None):
     """The whole stack again from [(index, label, channels, steps)], with each step's
-    records labelled with the part they came from."""
-    channels = {n: None for n in stack.channels}
+    records labelled with the part they came from. `pipeline` says which channels it
+    makes, when they are not the stack's."""
+    made = pipeline.outputs(stack.channels, stack.emission) if pipeline is not None else \
+        {n: stack.emission.get(n) for n in stack.channels}
+    channels = {n: None for n in made}
     steps, summaries = None, None
     for index, label, part_channels, part_steps in parts:
         for name, data in part_channels.items():
@@ -197,7 +200,7 @@ def merge(stack, parts):
     for s, said in zip(steps or [], summaries or []):
         s["summary"] = said[0] if len(said) == 1 else (
             f"{len(said)} positions: " + "; ".join(said[:2]) + ("…" if len(said) > 2 else "") if said else "")
-    return stack.with_channels(channels), steps or []
+    return stack.with_channels(channels, {n: nm for n, nm in made.items() if nm}), steps or []
 
 
 __all__ = ["encode_request", "check_request", "run_payload", "encode_result", "decode_result",

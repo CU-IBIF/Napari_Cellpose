@@ -79,6 +79,13 @@ LIMITS = {
     # Illumination correction (synthetic cells under one 15 % shading pattern). Packed cells
     # are taken for shading in part: seeds 0-2 leave 4.4 % (10 images), 3.1 % (30), 2.0 % (80).
     "ill_sparse": 0.01, "ill_dense": 0.05, "ill_even": 0.01, "ill_cells": 0.03, "ill_decay": 0.005,
+    # Spectral unmixing (four overlapping dyes, 4 filter channels and 32 bands; the filter
+    # channels are the worse case). Seeds 0-2 measure: error 4.6 % (1000 photons), 14.5 % (100);
+    # bleed-through 0.4 %, 1.2 %; spectra from controls within 0.0014; without controls 2.2 and
+    # 6.4 degrees off, error 6.6 % and 20.9 %.
+    "unm_error_1000": 0.08, "unm_error_100": 0.22, "unm_bleed_1000": 0.01, "unm_bleed_100": 0.03,
+    "unm_control": 0.01, "unm_control_added": 0.005,
+    "unm_angle_1000": 4, "unm_angle_100": 10, "unm_blind_1000": 0.12, "unm_blind_100": 0.30,
     # Deconvolution (synthetic bead lattices, 60x/1.4 oil and 20x/0.75 air, confocal and spinning
     # disk, SNR 10 and 30; seed 0 measures lateral 0.44-0.63, axial 0.45-0.80 of the raw FWHM,
     # median bead intensity within 2 %; Wiener-Butterworth's 2 iterations match ~5 of classic)
@@ -338,7 +345,8 @@ REQUIREMENTS = [
         "VV-CP3-05", "Cellpose 3 built in", "Cellpose 3's models run as fast as in real Cellpose 3",
         "Segmentation with the built-in Cellpose 3 shall not take longer than with Cellpose 3.1.1.3.",
         "Segmentation section, Cellpose tab: Model (nuclei)",
-        "Test on nuclei_2d on the CPU: the fastest of 7 runs here and in an environment with Cellpose 3.1.1.3.",
+        "Test on nuclei_2d on the CPU: the fastest of 7 runs here and in an environment with Cellpose "
+        "3.1.1.3, the median of 11 rounds, the two taking turns in new processes.",
         ["time / real Cellpose 3's time <= {cp3_time}"],
         kind="verification", needs=["cellpose3_copy", "cellpose3_reference"], scenes=["nuclei_2d"]),
     # ---- secondary objects ------------------------------------------------------------------
@@ -578,6 +586,39 @@ REQUIREMENTS = [
         ["evenly lit images: RMS change <= {ill_even:.1%}",
          "spread of the cells' brightness / truth <= {ill_cells:.1%}",
          "decay found within {ill_decay} per µm"],
+        kind="validation"),
+    Requirement(
+        "VV-UNM-01", "Processing", "Spectral unmixing finds the amount of each dye",
+        "Spectral unmixing with the right mixing matrix shall find the amount of each dye, leave little "
+        "of a dye in another's image, and its Poisson method shall do no worse than least squares.",
+        "Processing section: Spectral unmixing (Method, Camera offset)",
+        "Test: synthetic cells with four dyes that overlap, in 4 filter channels and in a lambda stack "
+        "of 32 bands, 1000 and 100 photons in a dye's brightest channel, with photon noise and a camera "
+        "offset (three seeds); RMS error of the amounts, worst dye, and what is read where only "
+        "other dyes are.",
+        ["1000 photons: error of the amounts <= {unm_error_1000:.0%}, bleed-through left <= {unm_bleed_1000:.1%}",
+         "100 photons: error of the amounts <= {unm_error_100:.0%}, bleed-through left <= {unm_bleed_100:.1%}",
+         "Poisson error <= least-squares error"],
+        kind="validation"),
+    Requirement(
+        "VV-UNM-02", "Processing", "Single-stained controls give the dyes' spectra",
+        "The spectrum of a dye measured in a control with only that dye shall be its true spectrum, so "
+        "that unmixing with it is as good as with the true one.",
+        "Processing section: Mixing matrix (A single-stained control)",
+        "Test: one synthetic control per dye (four dyes, 4 filter channels and 32 bands); the spectra "
+        "compared with the true ones, and the error of the amounts with either.",
+        ["largest error of a spectrum <= {unm_control} (1 is the brightest channel)",
+         "error added to the amounts <= {unm_control_added:.1%}"],
+        kind="validation"),
+    Requirement(
+        "VV-UNM-03", "Processing", "Spectra are found without controls",
+        "When every dye has places of its own, the spectra estimated from the mixed image alone shall be "
+        "close to the true ones.",
+        "Processing section: Mixing matrix (This image, no controls)",
+        "Test: the images of VV-UNM-01, with the number of dyes given; the angle between each estimated "
+        "and true spectrum, and the error of the amounts when unmixed with them.",
+        ["1000 photons: angle <= {unm_angle_1000}°, error of the amounts <= {unm_blind_1000:.0%}",
+         "100 photons: angle <= {unm_angle_100}°, error of the amounts <= {unm_blind_100:.0%}"],
         kind="validation"),
     Requirement(
         "VV-DEC-01", "Processing", "The computed PSF is the diffraction model",
