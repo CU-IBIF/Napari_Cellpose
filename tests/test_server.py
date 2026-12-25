@@ -254,6 +254,25 @@ def test_pipeline_runs_on_the_server_as_it_does_here(server):
     assert {"registration", "illumination"} <= set(info["processing"]["steps"])
 
 
+def test_the_server_returns_channels_a_step_made(server):
+    from ibif_napari._processing import Pipeline, Stack, unmixing
+
+    _, url, tokens, _ = server
+    rng = np.random.default_rng(0)
+    m = np.array([[1, 0.2], [0.5, 1], [0, 0.4]])
+    data = rng.poisson(np.tensordot(m, rng.uniform(5, 300, (2, 2, 3, 40, 50)), 1)).astype(np.uint16)
+    names = ["DAPI", "GFP", "RFP"]
+    stack = Stack(dict(zip(names, data)), "PTYX", {"Y": 0.5, "X": 0.5}, "GFP", emission={"GFP": 510.0})
+    pipe = Pipeline()
+    pipe.add("unmixing", {"matrix": unmixing.make_matrix(names, ["A", "B"], m), "gpu": False})
+    here = pipe.run(stack)
+    there, steps = wait(client(url, tokens["alice"]).process(stack, pipe), timeout=60)
+    assert list(there.channels) == ["A", "B"] and there.emission == here.stack.emission
+    for name, a in here.stack.channels.items():
+        np.testing.assert_allclose(there.channels[name], a, rtol=2e-3, atol=0.1)  # positions stop on their own
+    assert "3 channels into A, B" in steps[0]["summary"]
+
+
 def test_positions_are_sent_one_at_a_time(server):
     from ibif_napari._processing import Pipeline
 

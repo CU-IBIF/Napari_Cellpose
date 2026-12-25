@@ -32,8 +32,10 @@ Cellpose from a [facility GPU server](docs/facility-server.md) or a
   training of models for others;
   Cellpose 3's denoising, deblurring and upsampling, to make poor images easier to segment;
   illumination correction with BaSiC; denoising with Noise2Void, trained on the images
-  themselves), each with its settings. It makes new
-  `<channel> [processed]` layers, and is saved with the workspace or as JSON.
+  themselves; spectral unmixing of filter channels and lambda stacks, with spectra from
+  single-stained controls, marked regions or the image itself), each with its settings. It
+  makes new `<channel> [processed]` (or `<dye> [unmixed]`) layers, and is saved with the
+  workspace or as JSON.
 - **Painting labels in the 3D view** works on any labels layer (napari's own brush in 3D
   only re-paints existing labels). The *3D brush* setting in Configuration picks
   how:
@@ -187,13 +189,14 @@ conda activate ibif-napari
 pip install --upgrade "git+https://github.com/CU-IBIF/Napari_Cellpose"
 ```
 
-This also installs any new dependencies, such as file-format readers. vtea-core, the
+This also installs any new dependencies, such as file-format readers. An existing environment
+keeps its napari 0.7; a new one with Python 3.11 or later gets the newest napari. vtea-core, the
 analysis library behind Cytometry, is installed from a fixed commit, and pip does not
 replace it when only the commit changes. If the Cytometry section says vtea-core is older
 than needed, run the command it shows, which is:
 
 ```bash
-pip install --force-reinstall --no-deps "vtea-core[graph,umap,opentsne] @ git+https://github.com/winfrees/vtea-python@1007554de00a09ce3b3d4c59db6c1555ba8ff8bf#subdirectory=packages/vtea-core"
+pip install --force-reinstall --no-deps "vtea-core[graph,umap,opentsne] @ git+https://github.com/winfrees/vtea-python@495025a2756e8adfa8a4332842cd9cace6a971bf#subdirectory=packages/vtea-core"
 ``` If a file type
 reports a missing package (e.g. `No module named 'bioio_czi'`), install the package the
 message names, e.g. `pip install bioio-czi bioio-lif`.

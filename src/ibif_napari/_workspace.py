@@ -285,7 +285,19 @@ def _open_source(path, selection=None, tiff_layout=None):
                 out[k["name"]] = (d, k, t)
         else:
             out[kwargs.get("name", Path(path).stem)] = (data, kwargs, kind)
+            _add_bands(out, data, kwargs, Path(path).stem)
     return out
+
+
+def _add_bands(out, data, kwargs, stem):
+    """The bands of a lambda stack also under the names they had as separate layers, so that
+    workspaces saved before 0.52 still find them."""
+    meta = kwargs.get("metadata") or {}
+    for i, band in enumerate(meta.get("ibif_band_names") or []):
+        own = {k: v for k, v in meta.items() if k not in ("ibif_lambda_nm", "ibif_band_names")}
+        own.update(ibif_axes=meta["ibif_axes"].replace("L", ""), ibif_channel=band,
+                   ibif_emission_nm=meta["ibif_lambda_nm"][i])
+        out.setdefault(f"{stem} {band}", (data[i], {"metadata": own}, "image"))
 
 
 # Parts of an analysis kept by other modules (e.g. Cytometry gates and phenotypes): each

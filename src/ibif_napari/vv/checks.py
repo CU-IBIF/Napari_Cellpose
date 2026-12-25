@@ -168,7 +168,7 @@ def run_checks(ctx, only=None):
         res.seconds = time.perf_counter() - t0
         res.finish()
         ctx.log(f"  -> {res.status} ({res.seconds:.0f} s)")
-        if res.status in (FAIL, ERROR):  # why, also where only the log can be read
+        if res.status in (FAIL, ERROR) or only:  # why, also where only the log can be read
             for line in explain(res):
                 ctx.log(f"     {line}")
         results.append(res)
@@ -176,7 +176,7 @@ def run_checks(ctx, only=None):
 
 
 def explain(res):
-    """The lines that say why a check failed: criteria not met, evidence, notes and tables."""
+    """The lines that explain a result: criteria not met, evidence, notes and tables."""
     lines = [f"{c['name']}: {c['shown']}, wanted {c['want']}" for c in res.criteria if not c["passed"]]
     lines += res.evidence
     for text in res.notes:
@@ -1853,6 +1853,148 @@ def _rms(got, truth):
     return float(np.sqrt(np.mean((r / r.mean() - 1) ** 2)))
 
 
+# ---- spectral unmixing -------------------------------------------------------------------------
+
+_FILTERS = np.array([[1, 0.08, 0, 0], [0.35, 1, 0.12, 0], [0.05, 0.4, 1, 0.1], [0, 0.05, 0.3, 1]])
+_BANDS = [420.0 + 9 * i for i in range(32)]
+
+
+def _spectra(kind):
+    """(mixing matrix, wavelengths or None): 4 dyes in 4 filter channels, or in 32 bands."""
+    if kind == "filters":
+        return _FILTERS, None
+    nm = np.array(_BANDS)[:, None]
+    peaks, blue, red = np.array([455, 520, 580, 645.0]), 14.0, 32.0  # a steep blue side, a red tail
+    m = np.exp(-0.5 * ((nm - peaks) / np.where(nm < peaks, blue, red)) ** 2)
+    return m / m.max(0), _BANDS
+
+
+def _dye_scene(seed, dyes=4, size=256):
+    """Amounts (dyes, Y, X): cells with one or two of the dyes, on nothing."""
+    from scipy.ndimage import gaussian_filter
+
+    rng = np.random.default_rng(seed)
+    x = np.zeros((dyes, size, size))
+    yy, xx = np.ogrid[:size, :size]
+    for k in range(dyes):
+        for _ in range(14):
+            cy, cx = rng.uniform(0, size, 2)
+            x[k][np.hypot(yy - cy, xx - cx) < rng.uniform(8, 16)] = rng.uniform(0.4, 1)
+    return np.stack([gaussian_filter(p, 1.5) for p in x])
+
+
+def _mixture(m, x, photons, seed, offset=100.0):
+    """Poisson counts: `photons` in a dye's brightest channel where it is at 1; and the offset."""
+    return (np.random.default_rng(seed).poisson(np.tensordot(m, x * photons, 1)) + offset).astype(np.uint16)
+
+
+def _unmix(images, m, nm, **params):
+    from .._processing import Pipeline, PipelineStep, Stack
+    from .._processing.unmixing import make_matrix
+
+    names = [f"c{i}" for i in range(len(images))]
+    matrix = make_matrix(names, [f"dye {i}" for i in range(m.shape[1])], m, nm, nm is not None)
+    pipe = Pipeline([PipelineStep("unmixing", {"offset": 100.0, "matrix": matrix, "gpu": False, **params})])
+    return np.stack(list(pipe.run(Stack(dict(zip(names, images)), "YX")).stack.channels.values()))
+
+
+def _amount_error(got, truth):
+    """RMS error of the amounts relative to their RMS (worst dye)."""
+    return float(max(np.sqrt(((g - t) ** 2).mean() / (t ** 2).mean()) for g, t in zip(got, truth)))
+
+
+def _spectral_angle(got, truth):
+    """Largest angle between a found and a true spectrum, in degrees."""
+    c = (got * truth).sum(0) / np.linalg.norm(got, axis=0) / np.linalg.norm(truth, axis=0)
+    return float(np.degrees(np.arccos(np.clip(c, -1, 1))).max())
+
+
+@check("VV-UNM-01")
+def _unm_solvers(ctx, res):
+    from .._processing.unmixing import LEAST_SQUARES, POISSON
+
+    rows = []
+    for kind in ("filters", "lambda"):
+        m, nm = _spectra(kind)
+        for photons in (1000, 100):
+            err = {POISSON: [], LEAST_SQUARES: [], "bleed": [], "none": []}
+            for seed in range(3):
+                x = _dye_scene(seed)
+                y = _mixture(m, x, photons, seed)
+                for method in (POISSON, LEAST_SQUARES):
+                    got = _unmix(y, m, nm, method=method)
+                    err[method].append(_amount_error(got, x * photons))
+                    if method == POISSON:
+                        # What is read in a dye's image where only other dyes are.
+                        others = x.sum(0) - x
+                        err["bleed"].append(max(
+                            float(g[(t < 1e-3) & (o > 0.4)].mean() / photons) for g, t, o in zip(got, x, others)))
+                peaks = m.argmax(0)
+                err["none"].append(_amount_error(y[peaks] - 100.0, x * photons))
+            row = {"data": kind, "photons": photons, "error, not unmixed": max(err["none"]),
+                   "error, least squares": max(err[LEAST_SQUARES]), "error, Poisson": max(err[POISSON]),
+                   "bleed-through left": max(err["bleed"])}
+            rows.append(row)
+            res.check(f"{kind}, {photons} photons: error of the amounts", row["error, Poisson"], "<=",
+                      ctx.limits[f"unm_error_{photons}"])
+            res.check(f"{kind}, {photons} photons: bleed-through left", row["bleed-through left"], "<=",
+                      ctx.limits[f"unm_bleed_{photons}"])
+            res.check(f"{kind}, {photons} photons: Poisson / least squares error",
+                      row["error, Poisson"] / row["error, least squares"], "<=", 1.0)
+    res.tables["unmixing"] = pd.DataFrame(rows)
+    res.evidence.append("RMS error of the amounts, worst dye of 3 seeds: " + "; ".join(
+        f"{r['data']}, {r['photons']} photons {r['error, not unmixed']:.0%} before, {r['error, least squares']:.1%} "
+        f"least squares, {r['error, Poisson']:.1%} Poisson" for r in rows) + ".")
+
+
+@check("VV-UNM-02")
+def _unm_controls(ctx, res):
+    from .._processing.unmixing import reference
+
+    for kind in ("filters", "lambda"):
+        m, nm = _spectra(kind)
+        found = []
+        for k in range(m.shape[1]):
+            only = np.zeros((m.shape[1], 256, 256))
+            only[k] = _dye_scene(10 + k)[k]
+            found.append(reference(list(_mixture(m, only, 1000, k)))[0])
+        found = np.array(found).T
+        worst = float(np.abs(found - m).max())
+        x = _dye_scene(0)
+        y = _mixture(m, x, 1000, 0)
+        extra = _amount_error(_unmix(y, found, nm), x * 1000) - _amount_error(_unmix(y, m, nm), x * 1000)
+        res.check(f"{kind}: largest error of a spectrum", worst, "<=", ctx.limits["unm_control"])
+        res.check(f"{kind}: error added to the amounts", extra, "<=", ctx.limits["unm_control_added"])
+        res.evidence.append(f"{kind}: spectra from four controls are within {worst:.3f} of the true ones (1 is a dye's "
+                            f"brightest channel); using them adds {extra:.2%} to the error of the amounts.")
+
+
+@check("VV-UNM-03")
+def _unm_blind(ctx, res):
+    from .._processing.unmixing import estimate
+
+    rows = []
+    for kind in ("filters", "lambda"):
+        m, nm = _spectra(kind)
+        for photons in (1000, 100):
+            angles, errors = [], []
+            for seed in range(3):
+                x = _dye_scene(seed)
+                y = _mixture(m, x, photons, seed)
+                found = estimate(list(y), m.shape[1], 100.0)
+                angles.append(_spectral_angle(found, m))
+                errors.append(_amount_error(_unmix(y, found, nm), x * photons))
+            rows.append({"data": kind, "photons": photons, "angle (degrees)": max(angles), "error": max(errors)})
+            res.check(f"{kind}, {photons} photons: largest angle to a true spectrum", max(angles), "<=",
+                      ctx.limits[f"unm_angle_{photons}"])
+            res.check(f"{kind}, {photons} photons: error of the amounts", max(errors), "<=",
+                      ctx.limits[f"unm_blind_{photons}"])
+    res.tables["without controls"] = pd.DataFrame(rows)
+    res.evidence.append("Spectra estimated from the mixed image alone (worst dye of 3 seeds): " + "; ".join(
+        f"{r['data']}, {r['photons']} photons {r['angle (degrees)']:.1f}° from the true ones, amounts within "
+        f"{r['error']:.1%}" for r in rows) + ".")
+
+
 @check("VV-ILL-01")
 def _ill_shading(ctx, res):
     from .._processing.illumination import expand
@@ -2602,13 +2744,35 @@ def _cp3_restoration_effect(ctx, res):
 
 
 @check("VV-CP3-05")
-def _cp3_speed(ctx, res):
+def _cp3_speed(ctx, res, rounds=11):
+    """Both sides in new processes, in turn, so that a computer that gets busier or quieter
+    during the check (shared CI runners do) affects both, and neither runs inside the long V&V
+    process, with all it has loaded. The fastest run differs by about 10%
+    from process to process, so the medians over the rounds are compared."""
+    import sys
+
+    from . import cellpose3_reference as ref
+
     cases = [dict(id=f"run_{i}", kind="segment", model="nuclei", image="image", diameter=16.0) for i in range(7)]
-    _, _, ours, want = _cp3_both(ctx, res, cases, {"image": ctx.scene("nuclei_2d").acquired["nuclei"]})
-    a, b = min(ours.values()), min(want.values())
+    inputs = {"image": ctx.scene("nuclei_2d").acquired["nuclei"]}
+    folder = ctx.out / "cellpose3" / res.req.id
+    rows = []
+    for k in range(rounds):
+        row = {"round": k + 1}
+        for side in ("built in", "real") if k % 2 == 0 else ("real", "built in"):
+            python = sys.executable if side == "built in" else None
+            _, seconds, engine = ref.run_reference(cases, inputs, folder, python=python)
+            if ("built into" in engine) != (side == "built in"):
+                raise RuntimeError(f"wrong engine timed as {side}: {engine}")
+            row[f"{side} (s)"] = min(seconds.values())
+        rows.append(row)
+    table = pd.DataFrame(rows)
+    a, b = table["built in (s)"].median(), table["real (s)"].median()
     res.check("time / real Cellpose 3's", a / b, "<=", ctx.limits["cp3_time"])
+    res.tables["fastest of 7 runs"] = table
     res.metrics = {"built in (s)": a, "real (s)": b}
-    res.evidence.append(f"Fastest of 7 runs on the CPU: {a:.2f} s, real Cellpose 3 {b:.2f} s.")
+    res.evidence.append(f"Fastest of 7 runs on the CPU, median of {rounds} rounds in turn: {a:.2f} s, "
+                        f"real Cellpose 3 {b:.2f} s.")
 
 
 @check("VV-SEC-01")

@@ -35,6 +35,13 @@ class Result:
     steps: list  # [{"key", "title", "params", "summary", "records"}]
 
 
+def step_outputs(spec, params, names, emission=None):
+    """{channel: emission in nm or None} a step makes of channels `names`, in order."""
+    if spec.outputs is not None:
+        return spec.outputs(params, list(names), dict(emission or {}))
+    return {n: (emission or {}).get(n) for n in names}
+
+
 class Pipeline:
     """Steps run one after the other, each on the previous one's result."""
 
@@ -124,6 +131,16 @@ class Pipeline:
 
     # ---- running -------------------------------------------------------------------
 
+    def outputs(self, names, emission=None):
+        """{channel: emission in nm or None} the enabled steps make of channels `names`, in
+        order. ValueError when a step's settings do not fit the channels."""
+        emission = dict(emission or {})
+        out = {n: emission.get(n) for n in names}
+        for step in self.steps:
+            if step.enabled:
+                out = step_outputs(step.spec, step.params, out, {n: v for n, v in out.items() if v})
+        return out
+
     def run(self, stack, progress=None):
         """Run the enabled steps in order on `stack`. `progress(fraction, message)` is
         called as it goes and may raise `Cancelled`. Returns a `Result`."""
@@ -146,7 +163,8 @@ class Pipeline:
                 out, records, summary = (tuple(out) + (None, ""))[:3]
             if not isinstance(out, Stack):
                 raise TypeError(f"{spec.title} did not return a stack")
-            if out.shape != stack.shape or out.axes != stack.axes or set(out.channels) != set(stack.channels):
+            expected = set(step_outputs(spec, step.params, stack.channels, stack.emission))
+            if out.shape != stack.shape or out.axes != stack.axes or set(out.channels) != expected:
                 raise ValueError(f"{spec.title} changed the image's size, axes or channels")
             stack = out
             done.append({"key": spec.key, "title": spec.title, "params": dict(step.params),

@@ -49,6 +49,9 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-PROC-08 | Processing | A pipeline gives the same result on a server | Processing section: Run on (a server or a connected cluster) | verification |
 | VV-ILL-01 | Processing | Illumination correction recovers the shading | Processing section: Illumination correction (Flat-field, Estimate from) | validation |
 | VV-ILL-02 | Processing | Illumination correction keeps intensities comparable | Processing section: Illumination correction (Camera offset, Z intensity decay) | validation |
+| VV-UNM-01 | Processing | Spectral unmixing finds the amount of each dye | Processing section: Spectral unmixing (Method, Camera offset) | validation |
+| VV-UNM-02 | Processing | Single-stained controls give the dyes' spectra | Processing section: Mixing matrix (A single-stained control) | validation |
+| VV-UNM-03 | Processing | Spectra are found without controls | Processing section: Mixing matrix (This image, no controls) | validation |
 | VV-DEC-01 | Processing | The computed PSF is the diffraction model | Processing section: Deconvolution (objective, microscope, wavelengths, pinhole) | verification |
 | VV-DEC-02 | Processing | Deconvolution sharpens beads and keeps their intensities | Processing section: Deconvolution (Richardson–Lucy) | validation |
 | VV-DEC-03 | Processing | Wiener–Butterworth needs fewer iterations | Processing section: Deconvolution, Method: Wiener–Butterworth (fast) | verification |
@@ -450,7 +453,7 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 
 **Feature.** Segmentation section, Cellpose tab: Model (nuclei)
 
-**Method.** Test on nuclei_2d on the CPU: the fastest of 7 runs here and in an environment with Cellpose 3.1.1.3.
+**Method.** Test on nuclei_2d on the CPU: the fastest of 7 runs here and in an environment with Cellpose 3.1.1.3, the median of 11 rounds, the two taking turns in new processes.
 
 **Acceptance criteria.**
 
@@ -740,6 +743,46 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - evenly lit images: RMS change <= 1.0%
 - spread of the cells' brightness / truth <= 3.0%
 - decay found within 0.005 per µm
+
+## VV-UNM-01: Spectral unmixing finds the amount of each dye
+
+**Requirement.** Spectral unmixing with the right mixing matrix shall find the amount of each dye, leave little of a dye in another's image, and its Poisson method shall do no worse than least squares.
+
+**Feature.** Processing section: Spectral unmixing (Method, Camera offset)
+
+**Method.** Test: synthetic cells with four dyes that overlap, in 4 filter channels and in a lambda stack of 32 bands, 1000 and 100 photons in a dye's brightest channel, with photon noise and a camera offset (three seeds); RMS error of the amounts, worst dye, and what is read where only other dyes are.
+
+**Acceptance criteria.**
+
+- 1000 photons: error of the amounts <= 8%, bleed-through left <= 1.0%
+- 100 photons: error of the amounts <= 22%, bleed-through left <= 3.0%
+- Poisson error <= least-squares error
+
+## VV-UNM-02: Single-stained controls give the dyes' spectra
+
+**Requirement.** The spectrum of a dye measured in a control with only that dye shall be its true spectrum, so that unmixing with it is as good as with the true one.
+
+**Feature.** Processing section: Mixing matrix (A single-stained control)
+
+**Method.** Test: one synthetic control per dye (four dyes, 4 filter channels and 32 bands); the spectra compared with the true ones, and the error of the amounts with either.
+
+**Acceptance criteria.**
+
+- largest error of a spectrum <= 0.01 (1 is the brightest channel)
+- error added to the amounts <= 0.5%
+
+## VV-UNM-03: Spectra are found without controls
+
+**Requirement.** When every dye has places of its own, the spectra estimated from the mixed image alone shall be close to the true ones.
+
+**Feature.** Processing section: Mixing matrix (This image, no controls)
+
+**Method.** Test: the images of VV-UNM-01, with the number of dyes given; the angle between each estimated and true spectrum, and the error of the amounts when unmixed with them.
+
+**Acceptance criteria.**
+
+- 1000 photons: angle <= 4°, error of the amounts <= 12%
+- 100 photons: angle <= 10°, error of the amounts <= 30%
 
 ## VV-DEC-01: The computed PSF is the diffraction model
 

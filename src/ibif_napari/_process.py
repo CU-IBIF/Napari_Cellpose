@@ -56,6 +56,11 @@ def _serve(conn, backend):
             conn.send(("error", f"{type(e).__name__}: {e}\n\n{traceback.format_exc()}"))
 
 
+# What using a pipe raises when its other end is gone, or when a Cancel in another thread closed
+# it meanwhile (a transfer under way then finds None where its handle was: TypeError).
+_PIPE_CLOSED = (EOFError, OSError, ValueError, TypeError)
+
+
 class CellposeProcess:
     """One child process, one request at a time. `call` is a generator: it yields None
     while waiting (so a napari worker can be cancelled between polls) and returns the
@@ -111,7 +116,9 @@ class CellposeProcess:
                 raise Cancelled()
             try:
                 conn.send((op, args, kwargs))  # a large image takes a while to go through
-            except (OSError, ValueError):  # the child was stopped meanwhile (Cancel), or died
+            except _PIPE_CLOSED as e:  # the child was stopped meanwhile (Cancel), or died
+                if isinstance(e, TypeError) and not conn.closed:  # something that cannot be sent
+                    raise
                 self._reset(conn)
                 if self._cancelled is token:
                     raise Cancelled() from None
@@ -122,14 +129,14 @@ class CellposeProcess:
             while True:
                 try:
                     ready = conn.poll(self.poll_interval)
-                except (EOFError, OSError):
+                except _PIPE_CLOSED:
                     ready = True
                 if ready:
                     try:
                         status, value = conn.recv()
                         pending = None
                         break
-                    except (EOFError, OSError):
+                    except _PIPE_CLOSED:
                         status, value = "died", None
                         break
                 if not proc.is_alive() or self._conn is not conn:

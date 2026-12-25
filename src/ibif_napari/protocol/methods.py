@@ -30,6 +30,10 @@ REFERENCES = {
                  "simulations. IEEE Trans Pattern Anal Mach Intell 13:583-598 (1991).",
     "cellprofiler": "Stirling DR, Swain-Bowden MJ, Lucas AM, Carpenter AE, Cimini BA, Goodman A. CellProfiler 4: "
                     "improvements in speed, utility and usability. BMC Bioinformatics 22:433 (2021).",
+    "poisson_em": "Shepp LA, Vardi Y. Maximum likelihood reconstruction for emission tomography. "
+                  "IEEE Trans Med Imaging 1:113-122 (1982).",
+    "rlsu": "Kumar A, McNally KE, Zhang Y, et al. Multispectral live-cell imaging with uncompromised "
+            "spatiotemporal resolution. Nat Photonics 19:1146-1156 (2025).",
     "basic": "Peng T, Thorn K, Schroeder T, Wang L, Theis FJ, Marr C, Navab N. A BaSiC tool for background and "
              "shading correction of optical microscopy images. Nat Commun 8:14836 (2017).",
     "noise2void": "Krull A, Buchholz TO, Jug F. Noise2Void - learning denoising from single noisy images. "
@@ -118,6 +122,9 @@ def _sentence(entry, refs, ctx=None):
             refs.add("cellpose3")
         if any(x.get("key") == "illumination" for x in s.get("steps", [])):
             refs.add("basic")
+        for x in s.get("steps", []):
+            if x.get("key") == "unmixing" and str((x.get("params") or {}).get("method", "Poisson")).startswith("Poisson"):
+                refs.update({"poisson_em", "rlsu"})
         if any(x.get("key") == "n2v_denoising" for x in s.get("steps", [])):
             refs.add("noise2void")
         steps = ", then ".join(x.get("title") or x.get("key", "?") for x in s.get("steps", []))
