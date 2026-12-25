@@ -54,6 +54,7 @@ def _load_builtin():
     # They register themselves, in this order in the library.
     from . import illumination  # noqa: F401
     from . import registration  # noqa: F401
+    from . import unmixing  # noqa: F401
     from . import deconvolution  # noqa: F401
     from . import dl_deconvolution  # noqa: F401
     from . import cp3_restoration  # noqa: F401

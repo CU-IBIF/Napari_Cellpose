@@ -179,6 +179,10 @@ class DimensionsWidget(QWidget):
             if interval:
                 t = step * interval
                 return f"{t / 60:.2f} min" if t >= 120 else f"{t:.1f} s"
+        if label == "wavelength":
+            nms = self._metadata_value("ibif_lambda_nm")
+            if nms and step < len(nms) and nms[step]:
+                return f"{nms[step]:g} nm"
         if label == "z":
             return f"{self.viewer.dims.point[axis]:.2f} µm"
         return f"{step + 1} / {self.viewer.dims.nsteps[axis]}"

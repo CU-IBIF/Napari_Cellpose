@@ -8,6 +8,7 @@ Cellpose panels know which axis is time, stage position or Z.
 """
 from __future__ import annotations
 
+import re
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -16,7 +17,9 @@ import numpy as np
 
 # Axes the reader keeps as layer dimensions, outermost first. "C" is split into layers and
 # "S" (RGB samples) is shown as an RGB layer.
-AXIS_NAMES = {"T": "time", "P": "position", "Z": "z", "Y": "y", "X": "x"}
+# "L" is the wavelength of a lambda stack: one layer, with the bands along its first axis.
+AXIS_NAMES = {"L": "wavelength", "T": "time", "P": "position", "Z": "z", "Y": "y", "X": "x"}
+MIN_BANDS = 8  # fewer evenly spaced channels may be filters
 
 
 def napari_get_reader(path):
@@ -57,8 +60,35 @@ def read_nd2(path):
     )
 
 
-def layer_data(data, sizes, channel_names, emissions, zyx_um, time_interval_s, stem, source):
-    """Build napari LayerData tuples from an ND2 array and its metadata (pure, testable)."""
+def band_wavelengths(names, emissions):
+    """The wavelength (nm) of each channel when the channels are the bands of a lambda stack
+    (a spectral detector's: 8 or more, evenly spaced, in order), else None. The wavelengths
+    are the channels' emission, or their names ("500", "500 nm") when the file gives none."""
+    if len(names) < MIN_BANDS:
+        return None
+    nms = []
+    for name, nm in zip(names, list(emissions) + [None] * len(names)):
+        if not nm:
+            found = re.fullmatch(r"(\d{3,4}(?:\.\d+)?)\s*(?:nm)?", str(name).strip())
+            nm = found and float(found.group(1))
+        if not nm or not 300 <= float(nm) <= 1800:
+            return None
+        nms.append(round(float(nm), 2))
+    steps = np.diff(nms)
+    if steps[0] < 0:
+        steps = -steps
+    middle = float(np.median(steps))
+    # Whole-nm wavelengths of a 2.5 nm step alternate between 2 and 3.
+    if steps.min() <= 0 or middle > 25 or np.abs(steps - middle).max() > max(1.01, 0.2 * middle):
+        return None
+    return nms
+
+
+def layer_data(data, sizes, channel_names, emissions, zyx_um, time_interval_s, stem, source, bands_nm=None):
+    """Build napari LayerData tuples from an ND2 array and its metadata (pure, testable).
+
+    A lambda stack is one layer with its bands along a first axis "L": either the file has
+    that axis (`bands_nm`: its wavelengths), or its channels are evenly spaced bands."""
     axes = "".join(sizes)
     if tuple(sizes.values()) != tuple(data.shape):
         raise ValueError(f"ND2 sizes {sizes} do not match array shape {data.shape}")
@@ -67,6 +97,19 @@ def layer_data(data, sizes, channel_names, emissions, zyx_um, time_interval_s, s
     if rgb and axes[-1] != "S":
         data = np.moveaxis(data, axes.index("S"), -1)
         axes = axes.replace("S", "") + "S"
+    band_names = None
+    if "L" not in axes and "C" in axes and not rgb:
+        n = data.shape[axes.index("C")]
+        names = list(channel_names)[:n]
+        found = band_wavelengths(names, emissions) if len(names) == n else None
+        if found:
+            axes, bands_nm, band_names = axes.replace("C", "L"), found, names
+            channel_names, emissions = [], []
+    if "L" in axes:  # outermost, so that layers without it line up with the other axes
+        data = _moveaxis(data, axes.index("L"), 0)
+        axes = "L" + axes.replace("L", "")
+        if not channel_names:
+            channel_names = ["lambda"]
     kept = axes.replace("C", "").replace("S", "")
 
     z, y, x = zyx_um
@@ -79,6 +122,10 @@ def layer_data(data, sizes, channel_names, emissions, zyx_um, time_interval_s, s
         "ibif_voxel_um": {"Z": z, "Y": y, "X": x},
         "ibif_time_interval_s": time_interval_s,
     }
+    if "L" in axes:
+        meta["ibif_lambda_nm"] = [None if v is None else float(v) for v in (bands_nm or [None] * data.shape[0])]
+        if band_names:
+            meta["ibif_band_names"] = [str(b) for b in band_names]  # as separate layers were called before 0.52
     kwargs = {"scale": scale, "metadata": meta}
     kwargs.update(_axis_kwargs(kept))
 
@@ -131,6 +178,12 @@ def headless():
         yield
     finally:
         _headless.on = before
+
+
+def _moveaxis(data, source, to):
+    import dask.array as da
+
+    return da.moveaxis(data, source, to) if isinstance(data, da.Array) else np.moveaxis(data, source, to)
 
 
 def _axis_kwargs(kept):
@@ -194,7 +247,7 @@ def _contrast_limits(data, axes, channel):
     """Percentile limits from the middle plane, so opening a large file stays fast."""
     index = []
     for a, size in zip(axes, data.shape):
-        if a in "YXS":
+        if a in "YXSL":  # every band of a lambda stack: any one of them may be dark
             index.append(slice(None))
         elif a == "C":
             index.append(channel)

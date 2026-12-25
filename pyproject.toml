@@ -4,15 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ibif-napari"
-version = "0.52.0.dev12"
+version = "0.52.0.dev13"
 description = "napari with Nikon ND2, Zeiss CZI and Leica LIF support, a dimension panel, 3D Cellpose (local, facility GPU server or GPU cluster) and a filament tracer built in"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    # napari[all] 0.8+ needs zarr>=3, but vtea-core still needs zarr<3. Without this cap pip
-    # backtracks through every napari release (and every plugin release beneath it) and fails
-    # with "resolution-too-deep". Lift it once vtea-core supports zarr 3.
-    "napari[all]>=0.7.1,<0.8",
+    # napari[all] 0.8+ needs zarr 3, which needs Python 3.11: Python 3.10 gets napari 0.7.
+    # The floor keeps pip from backtracking through old napari and plugin releases, which
+    # fails with "resolution-too-deep".
+    "napari[all]>=0.7.1",
     "nd2>=0.10",
     "bioio-czi>=2",
     "bioio-lif>=1",
@@ -44,7 +44,7 @@ dependencies = [
     # Cytometry: VTEA's headless analysis library (gates, phenotype trees, clustering,
     # neighbourhoods, the spatial hierarchy, trajectories), with UMAP and Leiden/Louvain.
     # Not on PyPI yet, so installed from its repository at a fixed commit.
-    "vtea-core[graph,umap,opentsne] @ git+https://github.com/winfrees/vtea-python@1007554de00a09ce3b3d4c59db6c1555ba8ff8bf#subdirectory=packages/vtea-core",
+    "vtea-core[graph,umap,opentsne] @ git+https://github.com/winfrees/vtea-python@495025a2756e8adfa8a4332842cd9cace6a971bf#subdirectory=packages/vtea-core",
 ]
 
 [project.optional-dependencies]

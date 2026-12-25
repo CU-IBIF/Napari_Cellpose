@@ -37,7 +37,7 @@ from qtpy.QtWidgets import (
 )
 
 from . import _processing
-from ._processing import session
+from ._processing import session, unmixing
 from ._processing.base import Cancelled
 from ._util import on_rename
 
@@ -135,6 +135,8 @@ class ProcessingWidget(QWidget):
         self.step_note.setWordWrap(True)
         box.addWidget(self.step_note)
         layout.addWidget(self.settings_box)
+        self.unmixing_box = None  # made below, once there is a pipeline list and a status line
+        self._unmixing_at = layout.count()
 
         self.psf_box = QGroupBox("Measured PSF")
         psf = QFormLayout(self.psf_box)
@@ -220,7 +222,11 @@ class ProcessingWidget(QWidget):
         layout.addWidget(self.fields_box)
         layout.addStretch(1)
 
+        from ._unmixing_box import UnmixingBox
+
         self._remote = None  # the server process while a remote run goes on
+        self.unmixing_box = UnmixingBox(self)
+        layout.insertWidget(self._unmixing_at, self.unmixing_box)
         self._fill_library()
         self._refresh_run_on()
         self._show_pipeline()
@@ -290,6 +296,7 @@ class ProcessingWidget(QWidget):
             self.pipeline_list.setCurrentRow(selected)
         self._update_buttons()
         self._update_reference()
+        self.unmixing_box.refresh()
 
     def selected_index(self):
         rows = [i.row() for i in self.pipeline_list.selectedIndexes()]
@@ -414,6 +421,8 @@ class ProcessingWidget(QWidget):
     def _set_param(self, index, name, value):
         try:
             self.pipeline.set_params(index, **{name: value})
+            if name == "matrix":
+                self.unmixing_box.refresh()
         except ValueError as e:
             self.status.setText(str(e))
 
@@ -482,6 +491,7 @@ class ProcessingWidget(QWidget):
         if current in names:
             self.reference.setCurrentText(current)
         self.reference.blockSignals(False)
+        self.unmixing_box.refresh_layers()
         needs = any(s.spec.needs_reference for s in self.pipeline)
         self.reference.setVisible(needs)
         label = self._form.labelForField(self.reference)
@@ -723,8 +733,11 @@ class ProcessingWidget(QWidget):
         try:
             stack, index = session.stack_from_layers(
                 self.viewer, layers, self.reference.currentText() or None, self.scope.currentText())
+            self.pipeline.outputs(stack.channels, stack.emission)  # do its settings fit the channels?
+            if any(s.enabled and s.key == unmixing.KEY and not s.params["matrix"] for s in self.pipeline):
+                raise ValueError(unmixing.NO_MATRIX)
         except ValueError as e:
-            self.status.setText(str(e))
+            self.status.setText(str(e)[:1].upper() + str(e)[1:])
             return
         pipeline = self.pipeline.copy()
         where = self.run_on.currentText()
@@ -836,8 +849,13 @@ class _MappingEditor(QWidget):
         self._show(value)
 
     def _show(self, value):
-        self.label.setText(f"Given for {', '.join('every channel' if v == EVERY_CHANNEL else v for v in value)}"
-                           if value else self.unset)
+        if value and "dyes" in value:  # a mixing matrix
+            text = f"Dyes: {', '.join(value['dyes'])}"
+        elif value:
+            text = f"Given for {', '.join('every channel' if v == EVERY_CHANNEL else v for v in value)}"
+        else:
+            text = self.unset
+        self.label.setText(text)
         self.clear_btn.setVisible(bool(value))
 
     def clear(self):

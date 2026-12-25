@@ -93,16 +93,17 @@ def available():
     return True, ""
 
 
-def run_reference(cases, inputs, folder, timeout=5400):
-    """The cases on real Cellpose 3, in the environment of IBIF_VV_CELLPOSE3_PYTHON."""
+def run_reference(cases, inputs, folder, timeout=5400, python=None):
+    """The cases on real Cellpose 3, in the environment of IBIF_VV_CELLPOSE3_PYTHON (or in a
+    new process of another `python`: this one's, for a fair comparison of speed)."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "cases.json").write_text(json.dumps(cases), encoding="utf-8")
     np.savez_compressed(folder / "inputs.npz", **inputs)
-    done = subprocess.run([os.environ[PYTHON_ENV], "-m", "ibif_napari.vv.cellpose3_reference", str(folder)],
+    done = subprocess.run([python or os.environ[PYTHON_ENV], "-m", "ibif_napari.vv.cellpose3_reference", str(folder)],
                           capture_output=True, text=True, timeout=timeout)
     if done.returncode:
-        raise RuntimeError(f"the Cellpose 3 reference failed:\n{done.stderr[-2000:]}")
+        raise RuntimeError(f"the Cellpose 3 run failed:\n{done.stderr[-2000:]}")
     results = dict(np.load(folder / "results.npz"))
     info = json.loads((folder / "results.json").read_text(encoding="utf-8"))
     return results, info["seconds"], info["engine"]

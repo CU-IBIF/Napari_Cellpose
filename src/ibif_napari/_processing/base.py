@@ -102,6 +102,10 @@ class StepSpec:
     # Quick, and needs every position at once: at the start of a pipeline sent to a server
     # (which gets one position at a time) it runs on this computer before sending.
     local: bool = False
+    # For a step that makes other channels than it is given (e.g. one per dye):
+    # outputs(params, names, emission) -> {channel: emission in nm or None}, in order, or
+    # ValueError when the settings do not fit the channels. None: the same channels.
+    outputs: object = None
     # Settings that write files: used on this computer only, refused by a server.
     here_only: tuple = ()
 
@@ -152,6 +156,11 @@ class Stack:
     def shape(self):
         return next(iter(self.channels.values())).shape
 
-    def with_channels(self, channels):
-        return replace(self, channels=dict(channels))
+    def with_channels(self, channels, emission=None):
+        """The same image with other channel data. For other channels, give their `emission`
+        ({channel: nm}); the reference stays if it is still there, else it is the first."""
+        channels = dict(channels)
+        emission = {k: v for k, v in (self.emission if emission is None else emission).items() if k in channels}
+        return replace(self, channels=channels, emission=emission,
+                       reference=self.reference if self.reference in channels else None)
 

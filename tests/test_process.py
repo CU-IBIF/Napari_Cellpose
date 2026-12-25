@@ -118,3 +118,31 @@ def test_cancel_just_after_the_child_starts_is_a_cancel(proc, monkeypatch):
     monkeypatch.undo()
     assert not proc.busy
     assert wait(proc.call("segment", np.zeros((4, 4)), model="x"), timeout=60).shape == (4, 4)
+
+
+@pytest.mark.parametrize("during", ["send", "recv"])
+def test_cancel_during_a_transfer_is_a_cancel(proc, monkeypatch, during):
+    # A Cancel closes the pipe while a large image goes through it: the transfer then fails
+    # with a TypeError (no handle), which must not reach the user as an error.
+    start = proc._start
+
+    def start_with_a_pipe_that_closes():
+        child, conn = start()
+
+        def transfer(*args):
+            proc.cancel()
+            assert conn.closed
+            raise TypeError("'NoneType' object cannot be interpreted as an integer")
+
+        monkeypatch.setattr(conn, during, transfer, raising=False)
+        return child, conn
+
+    monkeypatch.setattr(proc, "_start", start_with_a_pipe_that_closes)
+    with pytest.raises(Cancelled):
+        wait(proc.call("segment", np.zeros((4, 4)), model="x"), timeout=60)
+    assert not proc.busy
+
+
+def test_a_request_that_cannot_be_sent_says_so(proc):
+    with pytest.raises(TypeError, match="generator"):
+        wait(proc.call("segment", (i for i in range(3)), model="x"), timeout=60)

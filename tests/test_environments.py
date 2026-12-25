@@ -165,6 +165,8 @@ def test_tab_lists_starts_uses_and_stops_an_environment(tab, qtbot):
     qtbot.waitUntil(lambda: "Cellpose 3 (environment)" in w._sessions, timeout=60000)
     qtbot.waitUntil(lambda: w._connect_worker is None, timeout=20000)
     assert w.connect_btn.text() == "Disconnect"
+    # Connecting also loads the model again: wait, or the tab's teardown stops the server mid-reply.
+    qtbot.waitUntil(lambda: "Model 'fake' ready" in w.status.text(), timeout=30000)
 
 
 def test_dialog_checks_and_adds_an_environment(qtbot, tmp_path, monkeypatch):
