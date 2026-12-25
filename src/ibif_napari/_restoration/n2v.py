@@ -9,7 +9,7 @@ al. 2022), hidden pixels get the median of their neighbours and the network shri
 averaging, both of which avoid checkerboard patterns.
 
 This is our own small implementation, written from the papers: CAREamics, the usual package,
-needs zarr 3 and vtea-core needs zarr 2. The network is a U-Net with two reductions, in 2D
+needs zarr 3, which vtea-core did not support then and Python 3.10 does not have. The network is a U-Net with two reductions, in 2D
 (plane by plane) or 3D (which also uses the neighbouring planes; it shrinks in Y and X only,
 so any number of planes and any plane spacing will do).
 
