@@ -9,7 +9,7 @@ results folder (here, or fetched from the cluster). Writes RESULTS/acceptance/ w
 acceptance.md (the comparison, to attach to the sign-off) and sample.csv (objects to check).
 
 Limits are VV-PROT-01's: labels made on the CPU identical and their tables equal; labels made
-by Cellpose or StarDist (or on a GPU) a mean IoU of at least 0.99.
+by Cellpose, StarDist or InstanSeg (or on a GPU) a mean IoU of at least 0.99.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-GPU_KEYS = ("segment.cellpose", "segment.stardist")
+GPU_KEYS = ("segment.cellpose", "segment.stardist", "segment.instanseg")
 MIN_IOU = 0.99
 TABLE_TOL = 1e-6  # relative, for tables of identical labels
 CYTO_PREFIXES = ("gate: ", "image gate: ", "in phenotype: ")

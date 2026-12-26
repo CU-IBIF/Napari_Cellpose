@@ -63,6 +63,13 @@ LIMITS = {
     "sd2d_f1": 0.90, "sd2d_iou": 0.80,  # nuclei_2d
     "sd3d_f1": 0.90,  # nuclei_3d, per plane and stitched
     "sd_spot_f1": 0.70,  # inclusion scenes (3D: one scene, 0.78)
+    # InstanSeg (its two built-in models, CPU). First run: nuclei_2d F1 1.00, mean IoU 0.92;
+    # nuclei_3d per plane F1 1.00; cells_2d F1 1.00 (cells, 0.96) and 1.00 (nuclei, 0.93), and
+    # over 3 seeds the cells' lowest F1 is 0.97; cells_3d nuclei F1 0.82-1.00 (3 seeds)
+    "is2d_f1": 0.90, "is2d_iou": 0.80,  # nuclei_2d
+    "is3d_f1": 0.90,  # nuclei_3d, per plane and stitched
+    "is_cells_f1": 0.85, "is_cells_iou": 0.80,  # cells_2d
+    "is_nuclei_3d_f1": 0.70,  # cells_3d: nuclei found with the nuclear channel chosen
     # Stack registration (synthetic moving samples; residual = RMS distance, in pixels,
     # between what a registered frame and the reference read at each pixel). Seeds 0-3
     # measure 0.03 (SNR 8), 0.09 (SNR 4), 0.05 (3D), 0.06 (rigid); along Z 0.14 per plane.
@@ -255,6 +262,26 @@ REQUIREMENTS = [
         ["2D: F1 at IoU 0.5 >= {sd2d_f1} and mean IoU >= {sd2d_iou}",
          "3D per plane, stitched: F1 at IoU 0.5 >= {sd3d_f1}"],
         needs=["stardist"], scenes=["nuclei_2d", "nuclei_3d"]),
+    Requirement(
+        "VV-SEG-14", "Segmentation", "InstanSeg finds nuclei and whole cells in one run",
+        "The InstanSeg tab shall segment nuclei in 2D and, plane by plane with the planes stitched, in "
+        "a Z stack; and whole cells with their nuclei from several channels in one run, each nucleus "
+        "with the number of its cell.",
+        "Segmentation section, InstanSeg tab",
+        "Test with real InstanSeg on the CPU and the tab's defaults: single_channel_nuclei on nuclei_2d "
+        "and nuclei_3d; fluorescence_nuclei_and_cells (Cells and nuclei) on the nuclear and cytoplasm "
+        "channels of cells_2d, and of cells_3d with the nuclear channel chosen. Whole cells in the Z stack "
+        "are reported without a limit: the model is 2D and splits some of them between planes. Where "
+        "Cellpose runs too, its results on the same scenes, and both methods' on the noise scenes, are "
+        "listed side by side, without a limit.",
+        ["nuclei, 2D: F1 at IoU 0.5 >= {is2d_f1} and mean IoU >= {is2d_iou}",
+         "nuclei, 3D per plane, stitched: F1 at IoU 0.5 >= {is3d_f1}",
+         "whole cells, 2D: F1 at IoU 0.5 >= {is_cells_f1} and mean IoU >= {is_cells_iou}",
+         "their nuclei, 2D: F1 at IoU 0.5 >= {is_cells_f1}",
+         "their nuclei, 3D, with the nuclear channel: F1 at IoU 0.5 >= {is_nuclei_3d_f1}",
+         "every nucleus has the number of the cell it lies in"],
+        needs=["instanseg"], scenes=["nuclei_2d", "nuclei_3d", "cells_2d", "cells_3d", "snr_20", "snr_8", "snr_4",
+                                     "snr_2"]),
     Requirement(
         "VV-SEG-09", "Segmentation", "Touching nuclei are split by the watershed",
         "Nuclei that touch shall be separated by the watershed rather than merged as one "

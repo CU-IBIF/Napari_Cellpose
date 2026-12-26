@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ibif-napari"
-version = "0.52.0.dev12"
+version = "0.52.0.dev13"
 description = "napari with Nikon ND2, Zeiss CZI and Leica LIF support, a dimension panel, 3D Cellpose (local, facility GPU server or GPU cluster) and a filament tracer built in"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -52,6 +52,9 @@ dev = ["pytest>=8", "pytest-qt"]
 # StarDist tab and Method: StarDist (TensorFlow is large, so it is optional):
 #   pip install "ibif-napari[stardist]"
 stardist = ["stardist>=0.9", "tensorflow>=2.16"]
+# InstanSeg tab. Its models are TorchScript files, which PyTorch 2.16 can no longer read:
+#   pip install "ibif-napari[instanseg]"
+instanseg = ["instanseg-torch>=0.1.2", "torch<2.16"]
 # V&V suite: plots and TIFF files (installed with napari[all] anyway)
 vv = ["matplotlib", "tifffile"]
 

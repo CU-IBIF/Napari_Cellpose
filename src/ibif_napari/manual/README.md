@@ -26,6 +26,7 @@ section.
    - [6.1 Processing: correcting the image before segmenting](#61-processing-correcting-the-image-before-segmenting)
 7. [Segmentation: Cellpose, or threshold + watershed](#7-segmentation-cellpose-or-threshold--watershed)
    - [7.7 StarDist: star-convex nuclei in 2D and 3D](#77-stardist-star-convex-nuclei-in-2d-and-3d)
+   - [7.8 InstanSeg: nuclei and whole cells in one run](#78-instanseg-nuclei-and-whole-cells-in-one-run)
 8. [Secondary objects: cells, cytoplasm, rings, rims and inclusions](#8-secondary-objects-cells-cytoplasm-rings-rims-and-inclusions)
    - [8.1 Combining two segmentations: AND, OR, NOT, XOR](#81-combining-two-segmentations-and-or-not-xor)
 9. [Measurements](#9-measurements)
@@ -71,7 +72,7 @@ flowchart LR
 |---|---|---|
 | Configuration | Move through time points, stage positions and Z; turn channels on and off; 2D/3D view | — |
 | Processing | Correct the image before segmenting it: an ordered pipeline of steps | Stack registration (translation, rigid, affine, non-rigid; after IMART); deconvolution (Richardson–Lucy, or Wiener–Butterworth after Guo et al. 2020) with a computed PSF; deep-learning deconvolution (RLN, Li et al. 2022); denoising, deblurring and upsampling with Cellpose 3's networks (Stringer & Pachitariu 2025); illumination correction (BaSiC, Peng et al. 2017); denoising trained on the images themselves (Noise2Void, Krull et al. 2019); spectral unmixing (Poisson / Richardson–Lucy or least squares), with or without single-stained controls |
-| Segmentation | Find each nucleus or cell and give it a number | [Cellpose](https://www.cellpose.org) or StarDist deep-learning segmentation, or a classical threshold + watershed (no GPU needed) |
+| Segmentation | Find each nucleus or cell and give it a number | [Cellpose](https://www.cellpose.org), StarDist or InstanSeg deep-learning segmentation, or a classical threshold + watershed (no GPU needed) |
 | Secondary objects | Build whole cells, cytoplasm, rings or rims from the first objects, find inclusions (vesicles, puncta, nucleoli) inside them, and combine two segmentations with AND, OR, NOT or XOR | Distance transforms, seeded watershed; inclusions by intensity + watershed, Cellpose or StarDist; logic operators on labels |
 | Measurements | Measure every object: size, position and intensity in every channel | Per-object statistics |
 | Cytometry | Classify objects into cell types by gating, clustering or a trained model; describe their surroundings and neighbourhoods; follow lineages | VTEA's methods: gating, UMAP / t-SNE / PCA, Leiden / Louvain / k-means, spatial features, neighbourhoods, deep-learning classification, Slingshot / tradeSeq trajectories |
@@ -148,7 +149,9 @@ a computer that will work offline. All are kept in one folder, `~/.cellpose/mode
 
 For the optional **StarDist** tab, also run `pip install "ibif-napari[stardist]"` before
 `ibif-napari --download-models`, which then fetches StarDist's default model too
-([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)).
+([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). For the optional **InstanSeg** tab,
+`pip install "ibif-napari[instanseg]"` in the same way; it needs PyTorch 2.15 or older
+([section 7.8](#78-instanseg-nuclei-and-whole-cells-in-one-run)).
 
 **NVIDIA GPU (optional, strongly recommended for 3D).** On Windows and Linux, `pip` installs
 a version of PyTorch from PyPI that may not use your GPU. Install the CUDA build of PyTorch
@@ -699,7 +702,7 @@ file holds.
 
 ## 7. Segmentation: Cellpose, or threshold + watershed
 
-The **Segmentation** section has three tabs:
+The **Segmentation** section has four tabs:
 
 - **Cellpose**: deep-learning segmentation, on this computer or on a GPU server or cluster
   (sections 7.1 to 7.5). The best choice for most cells and nuclei.
@@ -710,10 +713,14 @@ The **Segmentation** section has three tabs:
 - **StarDist**: deep-learning segmentation of star-convex (roughly round) objects such as
   nuclei, with StarDist's pretrained 2D models per plane or your own 3D model
   ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). An optional install.
+- **InstanSeg**: deep-learning segmentation of nuclei and whole cells in one run, from any number
+  of channels, for example a multiplexed tissue section
+  ([section 7.8](#78-instanseg-nuclei-and-whole-cells-in-one-run)). An optional install.
 
-All three make a labels layer that the other sections (Secondary objects, Measurements,
-Cytometry) use in the same way. All three can segment one channel, or the sum of several
-channels ([Segmenting the sum of several channels](#segmenting-the-sum-of-several-channels)).
+All four make a labels layer that the other sections (Secondary objects, Measurements,
+Cytometry) use in the same way. The first three can segment one channel, or the sum of several
+channels ([Segmenting the sum of several channels](#segmenting-the-sum-of-several-channels));
+InstanSeg takes several channels as they are.
 
 ### 7.1 What Cellpose is
 
@@ -1076,6 +1083,82 @@ a process of its own, so **Cancel** stops it at once.
 There is no general pretrained 3D model: for true 3D, train StarDist on your own stacks (see
 the StarDist documentation) or use a 3D model shared for StarDist, and choose its folder. The
 V&V suite checks the 2D model on synthetic nuclei, in 2D and per plane in 3D (VV-SEG-10).
+
+### 7.8 InstanSeg: nuclei and whole cells in one run
+
+InstanSeg (Goldsborough et al. 2024) finds nuclei and whole cells together, from any number of
+fluorescence channels in any order, so it suits multiplexed images where no single channel
+shows every cell. It is an optional install:
+
+```bash
+pip install "ibif-napari[instanseg]"    # installs PyTorch 2.15 or older
+ibif-napari --download-models           # also InstanSeg's two models (about 35 MB)
+```
+
+**PyTorch.** InstanSeg's models are files that PyTorch 2.16 and later can no longer read, so the
+install keeps PyTorch below 2.16; Cellpose works with that version too. If you use an NVIDIA GPU,
+install the CUDA build of that version (see
+[section 3](#3-installing-and-starting), adding `"torch<2.16"`). When PyTorch is too new, the tab
+says so and its **Run** button is off.
+
+**Getting the models.** They download in the background when IBIF napari starts, if they are not on
+the computer yet (`ibif-napari --no-preload` turns this off), into `~/.ibif-napari/instanseg-models`.
+If the download is blocked, download
+[fluorescence_nuclei_and_cells.zip](https://github.com/instanseg/instanseg/releases/download/instanseg_models_v0.1.1/fluorescence_nuclei_and_cells.zip)
+or [single_channel_nuclei.zip](https://github.com/instanseg/instanseg/releases/download/instanseg_models_v0.1.2/single_channel_nuclei.zip)
+on another computer, unzip it, and choose its `instanseg.pt` with **Browse…**. The models are
+under the Apache 2.0 licence.
+
+![The InstanSeg tab: two channels ticked, cells and nuclei in one run, with the nuclei found in the nuclear channel alone](images/23_instanseg.png)
+
+- **Channels**: tick every channel that shows the cells (nuclei, cytoplasm, membranes, markers).
+  They must have the same size. The first one ticked gives the pixel size and names the result.
+- **Model**: **fluorescence_nuclei_and_cells** finds both, from one or more channels;
+  **single_channel_nuclei** finds nuclei in one channel, and is the better choice when you only need
+  nuclei; or an InstanSeg model file of your own.
+- **Find**: **Cells and nuclei** adds two layers, in which nucleus 17 is the nucleus of cell 17, so
+  their measurements can be joined (two nuclei in one cell both have its number). **Whole cells**
+  and **Nuclei** add one layer.
+- **Nuclear channel**: finds the nuclei in this channel alone, with single_channel_nuclei, instead
+  of from all the channels together. Choose it for Z stacks: a plane that cuts a cell above or below
+  its nucleus shows only cytoplasm, and the combined model tends to take that for a nucleus.
+- **Pixel size**: the models were trained at 0.5 µm per pixel and the image is resized to that, so
+  a wrong pixel size gives poor results. *image's* uses the size in the file, shown under the box.
+  Set it by hand when the file has none.
+- **Detection** and **Outline**: the model's thresholds. Raise Detection when noise or debris is
+  found, lower it when cells are missed; raise Outline for smaller objects.
+- **Stitch threshold**, **Min size**, **Run on**, **Region**, **Z planes** and **Drop objects
+  mostly outside the painted area** work as in the other tabs.
+
+**Z stacks.** InstanSeg is 2D: planes are segmented one by one and stitched. That works well for
+nuclei. Whole cells are split between planes more often: for cells in 3D, find the nuclei here, then
+use **Secondary objects → Whole cells from these seeds** ([section 8](#8-secondary-objects-cells-cytoplasm-rings-rims-and-inclusions)),
+which works in 3D, or use Cellpose.
+
+**In protocols and batches.** InstanSeg is a protocol step like the others: copy it from the record or
+add it in the editor, with its channels, nuclear channel and settings. It runs on this computer; a
+facility server does not run it, and a cluster needs it installed there first
+([section 12.5](#125-batches-on-a-gpu-server-a-cluster-or-a-workstation)). Its labels can be the
+seeds of any Secondary objects step, but InstanSeg is not one of the methods inside that section.
+
+**Noise.** On very noisy images (signal-to-noise ratio about 2) single_channel_nuclei found nothing in our
+tests; fluorescence_nuclei_and_cells with **Find: Nuclei**, Cellpose, or Threshold + watershed, did.
+
+**InstanSeg or Cellpose?** The V&V suite runs both on the same synthetic images (VV-SEG-14). On
+GitHub's CPU, with Cellpose's default model (*F1* scores how many objects were found correctly; 1 is
+perfect):
+
+| Images | InstanSeg | Cellpose |
+|---|---|---|
+| Nuclei, 2D | F1 1.00, 0.4 s | F1 1.00, 16 s |
+| Nuclei, Z stack | F1 1.00, 0.8 s | F1 1.00, 18 min |
+| Nuclei, very noisy (signal-to-noise ratio 2) | F1 0.00 | F1 1.00 |
+| Whole cells, 2D | F1 1.00, 0.7 s | F1 1.00, 16 s |
+| Whole cells, Z stack | F1 0.70, 2 s | F1 1.00, 18 min |
+
+In the Z stacks Cellpose ran in true 3D and InstanSeg per plane, which is part of the difference in time.
+InstanSeg is far faster without a GPU; Cellpose is the safer choice for noisy images and for
+whole cells in 3D. These are simple synthetic images: try both on a small region of your own.
 
 ---
 
@@ -1922,7 +2005,7 @@ gates produced your numbers.
 **Every result records how it was made.** Since version 0.43, each labels layer made by
 Segmentation or Secondary objects, and each Measurements table, keeps the step that made it
 and **all** its settings (including the defaults you did not change), the layers it was made
-from, the IBIF napari version and, for Cellpose and StarDist, where they ran. It is in the
+from, the IBIF napari version and, for Cellpose, StarDist and InstanSeg, where they ran. It is in the
 layer's metadata under `ibif_step`, and is saved with the workspace (for tables, in
 `workspace.json`). Use it to fill in your methods section, or to check later how a layer
 was made. Layers made with earlier versions have no such record.
@@ -1949,7 +2032,7 @@ Nothing is ever rewritten or deleted: trial runs you removed stay in the record,
 the removal that follows them. Each layer carries an id (`ibif_output` in its metadata) that
 does not change when you rename it, so the record always knows which layer was which. When
 the session starts, the record notes the versions of Python, IBIF napari, napari, Cellpose,
-StarDist and the other packages that can change the results.
+StarDist, InstanSeg and the other packages that can change the results.
 
 The **Protocol** section (the clipboard button) has two tabs: **Record** and **Protocol**
 (the editor, §12.3). The Record tab shows the record as a table: number, time,
@@ -2013,8 +2096,8 @@ ibif-napari-run my.ibif-protocol.json data/*.nd2 --out results
 Give files, or folders (with `--pattern '*.czi'` to choose files in them). Every dataset is
 checked first (`--check` only checks, and says how each channel was matched). Datasets that
 fail the check are skipped and listed, unless `--stop-on-fail` is given. Then the datasets run
-one after the other, each step over every time point and position, on this computer (Cellpose
-and StarDist on its GPU if it has one). Each dataset gets its own folder:
+one after the other, each step over every time point and position, on this computer (Cellpose,
+StarDist and InstanSeg on its GPU if it has one). Each dataset gets its own folder:
 
 | File | What it holds |
 |---|---|
@@ -2062,7 +2145,7 @@ finds them), **Open…** a protocol file, or **New** for an empty one.
   step's list of settings, as in Processing; *automatic* tick boxes for settings that can be
   left to the step), **Keep** (write its result out), and for segmentation steps the
   **Region** rule and *Drop objects mostly outside a painted region*. Steps that can use a
-  GPU (Cellpose, StarDist, some Processing steps) have **Send to the GPU (a server, or the
+  GPU (Cellpose, StarDist, InstanSeg, some Processing steps) have **Send to the GPU (a server, or the
   cluster's GPU)**, ticked for Cellpose when it is added; they are marked *[GPU]* in the
   list (§12.5).
 
@@ -2134,7 +2217,8 @@ one are segmented whole.
 
 - **This computer, GPU steps on the server …**, for each facility server you have added
   (**Servers…** in Segmentation; see §13). The steps marked *Send to the GPU* run on the
-  server, everything else here; only each step's input is sent. The report and the record
+  server, everything else here; only each step's input is sent. A server runs Cellpose and
+  Processing: StarDist and InstanSeg steps run on this computer even when marked. The report and the record
   say where each step ran. From a terminal: `ibif-napari-run my.ibif-protocol.json data
   --server "<saved server>"`.
 - **<cluster> (Slurm cluster): a batch job**, for each cluster you have added (**Clusters…**,
@@ -2166,7 +2250,9 @@ to the *Fetch results to* folder (by default `~/ibif-napari-results/<protocol> <
 
 The results are the same wherever the batch ran: the V&V checks VV-PROT-02 compare the same
 protocol run here, from a terminal, with a server and on a (simulated) Slurm cluster (§15).
-**Install / update on cluster** installs what a batch needs there, without napari. More in
+**Install / update on cluster** installs what a batch needs there, without napari. It does not
+install StarDist or InstanSeg: for a protocol with one of those steps, add it there first
+([docs/cluster.md](https://github.com/CU-IBIF/Napari_Cellpose/blob/main/docs/cluster.md#protocol-batches-many-datasets-on-a-cluster-or-workstation)). More in
 [docs/cluster.md](https://github.com/CU-IBIF/Napari_Cellpose/blob/main/docs/cluster.md#protocol-batches-many-datasets-on-a-cluster-or-workstation).
 
 ### 12.6 Cytometry in a protocol: gates, classifiers and the pooled table
@@ -2412,6 +2498,8 @@ datasets to check by eye. The whole procedure, with a sign-off form, is in
 | A renamed layer is missing from Measurements (or cannot be measured) | Fixed in 0.38.4: update. With an older version, measure before renaming, or reopen the section. |
 | StarDist says *ready on CPU* although the computer has a GPU | On Windows TensorFlow cannot use the GPU (use WSL2); on Linux install `tensorflow[and-cuda]` ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). |
 | StarDist fails while *Loading StarDist model* (no internet, proxy, firewall) | Run `ibif-napari --download-stardist-models` where the internet can be reached, or download the model's zip by hand, unzip it and choose the folder with **Browse…** ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). |
+| The **InstanSeg** tab is off: *InstanSeg cannot run with PyTorch 2.16* | Something installed a newer PyTorch. Run `pip install "torch<2.16"` (with an NVIDIA GPU, that version's CUDA build), then restart ([section 7.8](#78-instanseg-nuclei-and-whole-cells-in-one-run)). |
+| InstanSeg finds nothing, or objects far too large or small | Check **Pixel size** in the InstanSeg tab: the image is resized by it. |
 | StarDist refuses the model ("a 2D model", "a 3D model") | Per plane needs a 2D model; True 3D needs a 3D model folder. There is no general pretrained 3D model. |
 | **Cellpose** is greyed out under Method (spots) | Its tooltip says why: Cellpose is not installed here and no server is chosen in Segmentation → Cellpose, or the cluster there is not connected. |
 | A registered layer still moves | Try **Rigid** or **Non-rigid**, a little **Smoothing**, or **Mean of the first frames** as reference; along Z use **Previous frame**. Frames marked *registered: False* in the transforms moved more than **Maximum shift**. |
@@ -2554,6 +2642,9 @@ datasets to check by eye. The whole procedure, with a sign-off form, is in
   detection and segmentation in microscopy. *Proc. IEEE Winter Conference on Applications of
   Computer Vision (WACV)*, 3655–3662 (2020).
   [doi:10.1109/WACV45572.2020.9093435](https://doi.org/10.1109/WACV45572.2020.9093435)
+- Goldsborough T, et al. A novel channel invariant architecture for the segmentation of cells and
+  nuclei in multiplexed images using InstanSeg. *bioRxiv* 2024.09.04.611150 (2024).
+  [doi:10.1101/2024.09.04.611150](https://doi.org/10.1101/2024.09.04.611150)
 - Stringer C, Wang T, Michaelos M, Pachitariu M. Cellpose: a generalist algorithm for cellular
   segmentation. *Nat Methods* 18:100–106 (2021). [doi:10.1038/s41592-020-01018-x](https://doi.org/10.1038/s41592-020-01018-x)
 - Pachitariu M, Stringer C. Cellpose 2.0: how to train your own model. *Nat Methods*

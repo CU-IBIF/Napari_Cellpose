@@ -19,6 +19,8 @@ REFERENCES = {
     "stardist": "Schmidt U, Weigert M, Broaddus C, Myers G. Cell detection with star-convex polygons. "
                 "MICCAI (2018); Weigert M, Schmidt U, Haase R, Sugawara K, Myers G. Star-convex polyhedra for 3D "
                 "object detection and segmentation in microscopy. WACV (2020).",
+    "instanseg": "Goldsborough T, et al. A novel channel invariant architecture for the segmentation of cells and "
+                 "nuclei in multiplexed images using InstanSeg. bioRxiv 2024.09.04.611150 (2024).",
     "otsu": "Otsu N. A threshold selection method from gray-level histograms. IEEE Trans Syst Man Cybern "
             "9:62-66 (1979).",
     "watershed": "Vincent L, Soille P. Watersheds in digital spaces: an efficient algorithm based on immersion "
@@ -142,6 +144,22 @@ def _sentence(entry, refs, ctx=None):
         return (f"{made or 'Objects'} were segmented in {src} with StarDist (model {s.get('model')}, "
                 f"{'per plane, stitched' if s.get('mode') == 'planes' else 'in 3D'}, probability threshold "
                 f"{_fmt(s.get('prob_thresh')) if s.get('prob_thresh') else 'the model default'}).")
+    if step == "segment.instanseg":
+        refs.add("instanseg")
+        what = {"both": "Whole cells and their nuclei", "cells": "Whole cells", "nuclei": "Nuclei"}.get(
+            s.get("find"), "Objects")
+        if s.get("model") == "single_channel_nuclei":
+            what = "Nuclei"
+        nuclear = (entry.get("inputs") or {}).get("nuclei")
+        alone = f", the nuclei in {f'*{_name(nuclear, ctx or {})}*'} alone" if nuclear else ""
+        px = f"{_fmt(s['pixel_size'], 'µm')}" if s.get("pixel_size") else "the image's"
+        given = "".join(f", {label} threshold {_fmt(s[k])}" for k, label in (
+            ("seed_threshold", "detection"), ("mask_threshold", "outline")) if s.get(k) is not None)
+        channels = ", ".join(f"*{_name(c, ctx or {})}*" for c in (entry.get("inputs") or {}).get("channels") or [])
+        return (f"{what}{f' ({made})' if made else ''} were segmented in {channels or 'the image'} with InstanSeg "
+                f"(model {s.get('model')}{alone}), in 2D (Z stacks per plane, stitched at an overlap of "
+                f"{_fmt(s.get('stitch_threshold'))}), at a pixel size of {px}{given}, with objects under "
+                f"{_fmt(s.get('min_size'))} px removed.")
     if step == "segment.classic":
         refs.update({"watershed"} | ({"otsu"} if s.get("threshold") == "otsu" else set()))
         split = {"distance": "a watershed of the distance transform", "intensity": "an intensity watershed",
@@ -218,8 +236,8 @@ def methods_text(entries, references=True):
     sentences = [_sentence(e, refs, ctx) for e in used(entries)]
     env = next((e.get("settings", {}) for e in reversed(entries) if e["step"] == "session.started"), {})
     pkgs = env.get("packages") or {}
-    soft = ", ".join(f"{n} {pkgs[n]}" for n in ("ibif-napari", "napari", "cellpose", "stardist", "scikit-image",
-                                                 "scipy", "numpy") if n in pkgs)
+    soft = ", ".join(f"{n} {pkgs[n]}" for n in ("ibif-napari", "napari", "cellpose", "stardist", "instanseg-torch",
+                                                 "scikit-image", "scipy", "numpy") if n in pkgs)
     text = "Images were analysed in IBIF napari"
     text += f" ({soft}; Python {env['python']})." if soft and env.get("python") else "."
     if sentences:
