@@ -70,6 +70,12 @@ LIMITS = {
     "is3d_f1": 0.90,  # nuclei_3d, per plane and stitched
     "is_cells_f1": 0.85, "is_cells_iou": 0.80,  # cells_2d
     "is_nuclei_3d_f1": 0.70,  # cells_3d: nuclei found with the nuclear channel chosen
+    # Detect + classify. The drawn scene has one right answer (a stand-in network that sees it all);
+    # the published images: 10 of them, one per lab, F1 0.90 and classes 0.94 in the first run
+    # (0.90 and 0.98 on the 82 images of the trial). Drafts, below the first run's values.
+    "det_box_px": 2.0,  # drawn scene: largest error of a box's side, in the image's pixels
+    "det_area_rel": 0.05,  # drawn scene: largest error of an ellipse's area, against the round cell
+    "hc_f1": 0.85, "hc_class": 0.90,  # published images, together: F1 at IoU 0.3, balanced class accuracy
     # Stack registration (synthetic moving samples; residual = RMS distance, in pixels,
     # between what a registered frame and the reference read at each pixel). Seeds 0-3
     # measure 0.03 (SNR 8), 0.09 (SNR 4), 0.05 (3D), 0.06 (rigid); along Z 0.14 per plane.
@@ -282,6 +288,33 @@ REQUIREMENTS = [
          "every nucleus has the number of the cell it lies in"],
         needs=["instanseg"], scenes=["nuclei_2d", "nuclei_3d", "cells_2d", "cells_3d", "snr_20", "snr_8", "snr_4",
                                      "snr_2"]),
+    Requirement(
+        "VV-SEG-15", "Segmentation", "Detect + classify turns a network's boxes into objects with a class",
+        "The Detect + classify tab shall run a detector over the whole image in overlapping tiles at the "
+        "detector's pixel size, count an object seen in two tiles once, make one object per box (or name the "
+        "objects of another segmentation), and carry each object's class to Measurements and Cytometry.",
+        "Segmentation section, Detect + classify tab; Measurements; Cytometry",
+        "Test on a drawn scene of four rows of cells at half the detector's pixel size, with a stand-in network that "
+        "finds every whole bright area of a tile. It tests everything but the trained network (VV-SEG-16).",
+        ["every cell is found once, with its class",
+         "every side of every box is within {det_box_px} px of the truth",
+         "every ellipse's area is within {det_area_rel} (relative) of its round cell's",
+         "Name existing objects: every object keeps its number and pixels, and gets its class",
+         "in a Z stack, the objects of the projection are on every plane",
+         "Cytometry counts the objects of each class that were drawn"],
+        needs=["torch"]),
+    Requirement(
+        "VV-SEG-16", "Segmentation", "Inner and outer hair cells are found and told apart",
+        "The Detect + classify tab's hair cell model shall find the hair cells of the cochlea in fluorescence images "
+        "of their hair bundles and cell bodies, and tell inner from outer ones.",
+        "Segmentation section, Detect + classify tab (Hair cells (HCAT), the tab's defaults)",
+        "Test with the published weights on the CPU, on 10 published images with boxes drawn by experts "
+        "(zenodo.org/records/10476880, CC BY 4.0): the first image under 30 MB of each lab whose description names "
+        "both stains and the pixel size, large ones cropped where they have the most cells. Some of these images "
+        "were probably used to train the model, so new images may score lower.",
+        ["all images together: F1 (boxes, IoU 0.3) >= {hc_f1}",
+         "all images together: mean share of inner and of outer hair cells given their class >= {hc_class}"],
+        needs=["hair_cells"]),
     Requirement(
         "VV-SEG-09", "Segmentation", "Touching nuclei are split by the watershed",
         "Nuclei that touch shall be separated by the watershed rather than merged as one "

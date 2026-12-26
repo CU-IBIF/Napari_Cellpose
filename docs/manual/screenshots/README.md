@@ -18,6 +18,8 @@ synthetic data:
   job's status.
 - `processing_shots.py`: the Processing section's pictures (§6.1), also without a display:
   `QT_QPA_PLATFORM=offscreen python processing_shots.py ../../../src/ibif_napari/manual/images`.
+- `detect_shots.py`: the Detect + classify tab's picture (§7.9), also without a display, with the
+  real hair cell model on a published image (it downloads 520 MB, once).
 
 Run them in an environment with IBIF napari installed (`pip install -e ".[dev,vv]"`). On a
 machine without a display, use Xvfb:

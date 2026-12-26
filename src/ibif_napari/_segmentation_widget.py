@@ -1,11 +1,11 @@
-"""Segmentation section: four tabs, Cellpose, StarDist and InstanSeg (deep learning) and
-Threshold + watershed (classical, CPU only)."""
+"""Segmentation section: five tabs, Cellpose, StarDist and InstanSeg (deep learning), Threshold +
+watershed (classical, CPU only), and Detect + classify (objects and their class in one run)."""
 from __future__ import annotations
 
 from qtpy.QtWidgets import QTabWidget, QVBoxLayout, QWidget
 
 CELLPOSE_TAB, CLASSIC_TAB, STARDIST_TAB = "Cellpose", "Threshold + watershed", "StarDist"
-INSTANSEG_TAB = "InstanSeg"
+INSTANSEG_TAB, DETECT_TAB = "InstanSeg", "Detect + classify"
 
 
 class SegmentationWidget(QWidget):
@@ -13,6 +13,7 @@ class SegmentationWidget(QWidget):
         super().__init__()
         from ._cellpose_widget import CellposeWidget
         from ._classic_widget import ClassicWidget
+        from ._detect_widget import DetectWidget
         from ._instanseg_widget import InstanSegWidget
         from ._stardist_widget import StarDistWidget
 
@@ -24,10 +25,12 @@ class SegmentationWidget(QWidget):
         self.classic = ClassicWidget(napari_viewer)
         self.stardist = StarDistWidget(napari_viewer)
         self.instanseg = InstanSegWidget(napari_viewer)
+        self.detect = DetectWidget(napari_viewer)
         self.tabs.addTab(self.cellpose, CELLPOSE_TAB)
         self.tabs.addTab(self.classic, CLASSIC_TAB)
         self.tabs.addTab(self.stardist, STARDIST_TAB)
         self.tabs.addTab(self.instanseg, INSTANSEG_TAB)
+        self.tabs.addTab(self.detect, DETECT_TAB)
         self.tabs.setTabToolTip(0, "Deep-learning segmentation, here or on a GPU server or cluster")
         self.tabs.setTabToolTip(1, "Classical threshold and watershed on this computer's CPU: no GPU, "
                                    "model or server needed")
@@ -35,17 +38,20 @@ class SegmentationWidget(QWidget):
                                    "a 3D model; needs the optional StarDist install")
         self.tabs.setTabToolTip(3, "InstanSeg: nuclei and whole cells in one run, from any number of channels; "
                                    "needs the optional InstanSeg install")
+        self.tabs.setTabToolTip(4, "Objects and their class in one run: inner and outer hair cells of the cochlea")
         layout.addWidget(self.tabs)
         # Without Cellpose here and no server to run it on, start on the tab that works.
         if not self.cellpose._local_available and not self.cellpose.run_btn.isEnabled():
             self.tabs.setCurrentWidget(self.classic)
 
     def show_tab(self, name):
-        """Switch to a tab by name (CELLPOSE_TAB, CLASSIC_TAB, STARDIST_TAB or INSTANSEG_TAB); returns its widget."""
+        """Switch to a tab by name (CELLPOSE_TAB, CLASSIC_TAB, STARDIST_TAB, INSTANSEG_TAB or DETECT_TAB);
+        returns its widget."""
         widget = {CELLPOSE_TAB: self.cellpose, CLASSIC_TAB: self.classic, STARDIST_TAB: self.stardist,
-                  INSTANSEG_TAB: self.instanseg}[name]
+                  INSTANSEG_TAB: self.instanseg, DETECT_TAB: self.detect}[name]
         self.tabs.setCurrentWidget(widget)
         return widget
 
 
-__all__ = ["SegmentationWidget", "CELLPOSE_TAB", "CLASSIC_TAB", "STARDIST_TAB", "INSTANSEG_TAB"]
+__all__ = ["SegmentationWidget", "CELLPOSE_TAB", "CLASSIC_TAB", "STARDIST_TAB", "INSTANSEG_TAB",
+           "DETECT_TAB"]

@@ -21,9 +21,9 @@ def test_the_library_is_headless():
     code = ("import sys; from ibif_napari import steps; keys = [s.key for s in steps.library()]; "
             "print(len(keys), 'napari' in sys.modules, 'qtpy' in sys.modules)")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.split()
-    assert out == ["15", "False", "False"]
+    assert out == ["16", "False", "False"]
     assert {s.key for s in steps.library("Segmentation")} == {"segment.classic", "segment.cellpose", "segment.stardist",
-                                                           "segment.instanseg"}
+                                                           "segment.instanseg", "segment.detect"}
 
 
 def test_settings_are_checked_and_completed():

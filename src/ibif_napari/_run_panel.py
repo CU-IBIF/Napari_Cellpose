@@ -1,4 +1,4 @@
-"""What the StarDist and InstanSeg tabs share: the rows that choose what to run on (time points,
+"""What the StarDist, InstanSeg and Detect + classify tabs share: the rows that choose what to run on (time points,
 region, Z planes), the Run / Cancel button, and the progress and status under it."""
 from __future__ import annotations
 

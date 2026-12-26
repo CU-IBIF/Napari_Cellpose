@@ -235,6 +235,20 @@ def _missing(ctx, req):
                 ok, why = False, "InstanSeg's models could not be downloaded"
             if not ok:
                 return why
+        if need == "hair_cells":
+            from .. import _detect
+            from . import hair_cells
+
+            ok, why = _detect.available()
+            if ok and _detect.download(["hair_cells"], report=lambda _line: None):
+                ok, why = False, "the hair cell model's weights could not be downloaded"
+            if ok:
+                try:
+                    hair_cells.fetch(report=ctx.log)
+                except Exception as e:
+                    ok, why = False, f"the published hair cell images could not be downloaded ({e})"
+            if not ok:
+                return why
         if need == "napari" and find_spec("napari") is None:
             return "napari is not installed"
         if need == "czi" and (find_spec("pylibCZIrw") is None or find_spec("bioio_czi") is None):
@@ -713,6 +727,106 @@ def _instanseg_cells(ctx, res):
     res.evidence.append("F1 at IoU 0.5 / mean IoU: " + "; ".join(
         f"{r['method']}, {r['scene']} {r['objects']} {r[f1]:.2f} / {r[iou]:.2f} ({r['seconds']:.1f} s)" for r in rows)
         + ("." if compared else ". Not compared with Cellpose, which is not available here."))
+
+
+@check("VV-SEG-15")
+def _detect_objects(ctx, res):
+    from .. import _cytometry, _detect
+    from ..steps import Context, get
+    from . import hair_cells
+
+    scene, m = hair_cells.draw_scene(), _detect.MODELS["hair_cells"]
+    network = hair_cells.stand_in_network()
+
+    class Backend:  # the detector's process, here and now, with the stand-in network
+        def load(self, *args):
+            return iter(())
+
+        def call(self, op, *args, **kwargs):
+            return _detect.segment(*args, **kwargs)
+            yield
+
+    real, _detect.get_model = _detect.get_model, lambda name, gpu=False: network
+    try:
+        def run(channels, make="ellipse", objects=None):
+            spacing = (1.0,) * (channels[0].ndim - 2) + (scene.pixel_size,) * 2
+            return get("segment.detect").call({"channels": channels, "objects": objects}, {"make": make},
+                                              Context(spacing=spacing, backend=Backend()))
+
+        out = run([scene.bundle, scene.body])
+        tiles = network.tiles
+        named = run([scene.bundle, scene.body], "existing", scene.truth)
+        stack = run([np.stack([np.zeros_like(c), c, c // 2]) for c in (scene.bundle, scene.body)])
+    finally:
+        _detect.get_model = real
+
+    table, labels = out["classes"], out["labels"]
+    boxes = table[list(_detect.COLUMNS[4:])].to_numpy(float)
+    pairs = hair_cells.match_boxes(boxes, scene.boxes)
+    f, t = np.array(pairs, int).reshape(-1, 2).T
+    code = table["class"].to_numpy()
+    right = len(pairs) == len(scene.boxes) == len(table) and bool((code[f] == scene.classes[t]).all())
+    res.check("every cell found once, with its class", right, "is", True)
+    res.check("largest error of a box's side (px)", float(np.abs(boxes[f] - scene.boxes[t]).max(initial=0)), "<=",
+              ctx.limits["det_box_px"])
+    drawn = np.bincount(labels.ravel(), minlength=len(table) + 1)[table["label"].to_numpy()][f]
+    true = np.bincount(scene.truth.ravel())[t + 1]
+    res.check("largest relative error of an ellipse's area", float(np.abs(drawn / true - 1).max(initial=0)), "<=",
+              ctx.limits["det_area_rel"])
+    given = dict(zip(named["classes"]["label"], named["classes"]["class"]))
+    res.check("existing objects keep their numbers and get their class",
+              np.array_equal(named["labels"], scene.truth)
+              and given == {i + 1: int(c) for i, c in enumerate(scene.classes)}, "is", True)
+    res.check("Z stack: the projection's objects on every plane",
+              all(np.array_equal(plane, labels) for plane in stack["labels"]), "is", True)
+
+    measured = get("measure").call({"labels": labels}, {}, Context(spacing=(scene.pixel_size,) * 2))["table"]
+    state = _cytometry.Cytometry(None)
+    state.set_table("cells", _detect.add_class_columns(measured, _detect.class_info(table)), None)
+    counts = {c: n for c, n, _ in state.classification_counts(m.objects)}
+    truth = {c: int((scene.classes == k).sum()) for k, c in enumerate(m.classes, 1)}
+    res.check("objects per class in Cytometry", counts == truth, "is", True)
+    res.metrics = {"cells": len(scene.boxes), "found": len(table), "tiles": tiles}
+    res.evidence.append(f"{len(table)} of {len(scene.boxes)} cells found in {tiles} tiles; in Cytometry: "
+                        + ", ".join(f"{n} {c}" for c, n in counts.items()) + ".")
+    res.figures.append(("Drawn cells: truth and the ellipses made from the boxes",
+                        seg_figure(scene.body, scene.truth, labels, "Detect + classify (stand-in network)")))
+
+
+@check("VV-SEG-16")
+def _hair_cells(ctx, res):
+    from .. import _detect
+    from . import hair_cells
+
+    rows, confusion, shown = [], np.zeros((2, 2), int), None
+    for name, ext in hair_cells.IMAGES:
+        image = hair_cells.load(name, ext)
+        start = time.time()
+        found = _detect.segment(image.channels, pixel_size=image.pixel_size)
+        pairs = hair_cells.match_boxes(found["boxes"], image.boxes)
+        for i, j in pairs:
+            confusion[image.classes[j] - 1, found["classes"][i] - 1] += 1
+        n_found, n_true = len(found["boxes"]), len(image.boxes)
+        rows.append({"image": name.replace("Confocal/", ""), "cells": n_true, "found": n_found, "right": len(pairs),
+                     "F1": 2 * len(pairs) / max(n_found + n_true, 1), "tiles": found["tiles"],
+                     "seconds": time.time() - start})
+        if shown is None or 40 < n_true < len(shown[0].boxes):
+            shown = (image, found)
+    table = pd.DataFrame(rows)
+    right, found, true = (int(table[c].sum()) for c in ("right", "found", "cells"))
+    f1, classes = 2 * right / max(found + true, 1), float(np.mean(np.diag(confusion) / confusion.sum(1).clip(1)))
+    res.check("F1 (boxes, IoU 0.3), all images together", f1, ">=", ctx.limits["hc_f1"])
+    res.check("classes right, mean of inner and outer", classes, ">=", ctx.limits["hc_class"])
+    res.tables["hair cells"] = table
+    res.metrics = {"f1": f1, "precision": right / max(found, 1), "recall": right / max(true, 1), "classes": classes}
+    res.evidence.append(f"{true} cells in {len(table)} images: {found} found, {right} of them right (F1 {f1:.3f}); "
+                        f"classes right {classes:.3f}. F1 per image from {table['F1'].min():.2f} to "
+                        f"{table['F1'].max():.2f}.")
+    image, found = shown
+    shape = image.channels.shape[1:]
+    res.figures.append((f"{image.name}: experts' boxes and the model's, as ellipses",
+                        seg_figure(image.channels[0], _detect.ellipses(image.boxes, shape),
+                                   _detect.ellipses(found["boxes"], shape), "Hair cells (HCAT)")))
 
 
 @check("VV-SEG-09")

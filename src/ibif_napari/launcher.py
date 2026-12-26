@@ -27,8 +27,8 @@ def main(argv=None):
         "--download-models",
         action="store_true",
         help="download the Cellpose model weights, Cellpose 3's models (cyto3, nuclei, cyto2, cyto), "
-             "which run next to Cellpose 4, and the models of StarDist (its default) and InstanSeg when those "
-             "are installed, then exit (run after installing and after upgrading)",
+             "which run next to Cellpose 4, and the models of StarDist (its default) and InstanSeg "
+             "when those are installed, then exit (run after installing and after upgrading)",
     )
     parser.add_argument(
         "--no-cellpose3",
@@ -42,6 +42,12 @@ def main(argv=None):
              "nuclei (denoise, deblur, upsample, one-click; about 210 MB), for Processing",
     )
     parser.add_argument(
+        "--hair-cells",
+        action="store_true",
+        help="with --download-models: also the hair cell model of the Detect + classify tab (HCAT, "
+             "420 MB, from its authors)",
+    )
+    parser.add_argument(
         "--download-stardist-models",
         nargs="*",
         metavar="MODEL",
@@ -51,7 +57,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     if args.download_models:
-        return download_models(args.model, cellpose3=not args.no_cellpose3, restoration=args.restoration)
+        return download_models(args.model, cellpose3=not args.no_cellpose3, restoration=args.restoration,
+                               hair_cells=args.hair_cells)
     if args.download_stardist_models is not None:
         return download_stardist_models(args.download_stardist_models)
 
@@ -76,11 +83,11 @@ def main(argv=None):
     return 0
 
 
-def download_models(model=None, cellpose3=True, restoration=False):
+def download_models(model=None, cellpose3=True, restoration=False, hair_cells=False):
     """The models IBIF napari uses: the installed Cellpose's default (or `model`), Cellpose 3's
     models (run by IBIF napari's copy of Cellpose 3 next to Cellpose 4, or by an environment
     with Cellpose 3: Cellpose keeps its models in one folder for every version), Cellpose 3's
-    restoration models for cells and nuclei when `restoration`, and the models of StarDist
+    restoration models for cells and nuclei when `restoration`, the hair cell model when `hair_cells`, and the models of StarDist
     (its default one) and InstanSeg when those are installed."""
     from . import _cellpose, _instanseg, _stardist
 
@@ -129,6 +136,22 @@ def download_models(model=None, cellpose3=True, restoration=False):
     if instanseg and _instanseg.download():
         print("Could not download InstanSeg's models; see the user guide, section 7.8.", file=sys.stderr)
         failed = True
+    if hair_cells:
+        from . import _detect
+
+        last = None
+
+        def report(message):  # a line per 10 %, not per MB
+            nonlocal last
+            tenth = message.split(" of ")[0].split(": ")[-1] if message.startswith("Downloading") else message
+            tenth = int(tenth) // 42 if tenth.isdigit() else message
+            if tenth != last:
+                last = tenth
+                print(message, flush=True)
+
+        if _detect.download(["hair_cells"], report=report):
+            print("Could not download the hair cell model; see the user guide, section 7.9.", file=sys.stderr)
+            failed = True
     if failed:
         return 1
     print("Done.")

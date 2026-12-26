@@ -55,3 +55,5 @@ jobs:
       - run: pip install "cellpose>=4,<5" numba scikit-image scipy pandas pytest && pip install -e . --no-deps
       - run: python -c "import cellpose, torch, numpy; from importlib.metadata import version; print('cellpose', version('cellpose'), 'torch', torch.__version__, 'numpy', numpy.__version__); import cellpose.models"
       - run: pytest -q tests/test_cellpose3_port.py tests/test_cellpose3_routing.py tests/test_cp3_restoration.py tests/test_n2v.py tests/test_rln_training.py
+      # The test job has no PyTorch: the Detect + classify tests that need no napari run here.
+      - run: pytest -q tests/test_detect.py -k "not tab and not protocol"

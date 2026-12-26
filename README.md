@@ -66,6 +66,11 @@ Cellpose from a [facility GPU server](docs/facility-server.md) or a
   A fourth tab, **InstanSeg** (optional install: `pip install "ibif-napari[instanseg]"`, which
   needs PyTorch below 2.16; see the user guide, 7.8), finds nuclei and whole cells in one run
   from any number of channels, numbering each nucleus like its cell; Z stacks per plane, stitched.
+  A fifth tab, **Detect + classify**, finds objects and names their class in one run: its model
+  (HCAT, Buswinka et al. 2023; 420 MB, downloaded from its authors at the first run) finds inner
+  and outer hair cells of the cochlea. The boxes it gives become ellipses, outlines, or names
+  for the objects of another segmentation, and the classes go on to Measurements and Cytometry
+  (user guide, 7.9).
 - **Secondary objects**: builds on a first segmentation (e.g. Cellpose nuclei).
   *Expand* grows every object by a distance without merging neighbours; *Ring* makes a
   band around each object (gap + width); *Rim* the band just inside its edge; *Whole cells

@@ -22,6 +22,8 @@ on:
       - "src/ibif_napari/_classic.py"
       - "src/ibif_napari/_stardist.py"
       - "src/ibif_napari/_instanseg.py"
+      - "src/ibif_napari/_detect.py"
+      - "src/ibif_napari/_detection/**"
       - "src/ibif_napari/_processing/**"
       - "src/ibif_napari/_restoration/**"
       - "src/ibif_napari/_secondary.py"
@@ -79,6 +81,13 @@ jobs:
         with:
           path: ~/.ibif-napari/instanseg-models
           key: instanseg-models-v1
+      # The hair cell model (420 MB) and published images it is checked on (100 MB), VV-SEG-16.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.ibif-napari/detection-models
+            ~/.ibif-napari/vv-hair-cells
+          key: hair-cells-v1
       - name: Generate truth, run the checks, write the report
         env:
           ONLY: ${{ inputs.only }}

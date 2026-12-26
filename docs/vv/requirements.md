@@ -19,6 +19,8 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-SEG-08 | Segmentation | Threshold + watershed finds nuclei in 2D and 3D | Segmentation section, Threshold + watershed tab (3D, and 2D per plane + stitch) | validation |
 | VV-SEG-10 | Segmentation | StarDist finds nuclei in 2D and per plane in 3D | Segmentation section, StarDist tab (2D_versatile_fluo; Z stacks: 2D model per plane, stitched) | validation |
 | VV-SEG-14 | Segmentation | InstanSeg finds nuclei and whole cells in one run | Segmentation section, InstanSeg tab | validation |
+| VV-SEG-15 | Segmentation | Detect + classify turns a network's boxes into objects with a class | Segmentation section, Detect + classify tab; Measurements; Cytometry | validation |
+| VV-SEG-16 | Segmentation | Inner and outer hair cells are found and told apart | Segmentation section, Detect + classify tab (Hair cells (HCAT), the tab's defaults) | validation |
 | VV-SEG-09 | Segmentation | Touching nuclei are split by the watershed | Segmentation section, Threshold + watershed tab: Split touching objects | validation |
 | VV-SEG-11 | Segmentation | Sum channels adds the channels exactly, without overflow | Segmentation section, all tabs: Image, Sum channels | verification |
 | VV-SEG-12 | Segmentation | Whole cells are found in the sum of a nuclear and a cytoplasm channel | Segmentation section, Threshold + watershed tab: Image, Sum channels | validation |
@@ -288,6 +290,40 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - every nucleus has the number of the cell it lies in
 
 *scenes: `nuclei_2d`, `nuclei_3d`, `cells_2d`, `cells_3d`, `snr_20`, `snr_8`, `snr_4`, `snr_2`; needs: instanseg*
+
+## VV-SEG-15: Detect + classify turns a network's boxes into objects with a class
+
+**Requirement.** The Detect + classify tab shall run a detector over the whole image in overlapping tiles at the detector's pixel size, count an object seen in two tiles once, make one object per box (or name the objects of another segmentation), and carry each object's class to Measurements and Cytometry.
+
+**Feature.** Segmentation section, Detect + classify tab; Measurements; Cytometry
+
+**Method.** Test on a drawn scene of four rows of cells at half the detector's pixel size, with a stand-in network that finds every whole bright area of a tile. It tests everything but the trained network (VV-SEG-16).
+
+**Acceptance criteria.**
+
+- every cell is found once, with its class
+- every side of every box is within 2.0 px of the truth
+- every ellipse's area is within 0.05 (relative) of its round cell's
+- Name existing objects: every object keeps its number and pixels, and gets its class
+- in a Z stack, the objects of the projection are on every plane
+- Cytometry counts the objects of each class that were drawn
+
+*needs: torch*
+
+## VV-SEG-16: Inner and outer hair cells are found and told apart
+
+**Requirement.** The Detect + classify tab's hair cell model shall find the hair cells of the cochlea in fluorescence images of their hair bundles and cell bodies, and tell inner from outer ones.
+
+**Feature.** Segmentation section, Detect + classify tab (Hair cells (HCAT), the tab's defaults)
+
+**Method.** Test with the published weights on the CPU, on 10 published images with boxes drawn by experts (zenodo.org/records/10476880, CC BY 4.0): the first image under 30 MB of each lab whose description names both stains and the pixel size, large ones cropped where they have the most cells. Some of these images were probably used to train the model, so new images may score lower.
+
+**Acceptance criteria.**
+
+- all images together: F1 (boxes, IoU 0.3) >= 0.85
+- all images together: mean share of inner and of outer hair cells given their class >= 0.9
+
+*needs: hair_cells*
 
 ## VV-SEG-09: Touching nuclei are split by the watershed
 

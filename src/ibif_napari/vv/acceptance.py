@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-GPU_KEYS = ("segment.cellpose", "segment.stardist", "segment.instanseg")
+GPU_KEYS = ("segment.cellpose", "segment.stardist", "segment.instanseg", "segment.detect")
 MIN_IOU = 0.99
 TABLE_TOL = 1e-6  # relative, for tables of identical labels
 CYTO_PREFIXES = ("gate: ", "image gate: ", "in phenotype: ")

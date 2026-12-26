@@ -21,6 +21,9 @@ REFERENCES = {
                 "object detection and segmentation in microscopy. WACV (2020).",
     "instanseg": "Goldsborough T, et al. A novel channel invariant architecture for the segmentation of cells and "
                  "nuclei in multiplexed images using InstanSeg. bioRxiv 2024.09.04.611150 (2024).",
+    "hcat": "Buswinka CJ, Osgood RT, Simikyan RG, Rosenberg DB, Indzhykulian AA. The hair cell analysis toolbox is a "
+            "precise and fully automated pipeline for whole cochlea hair cell quantification. PLoS Biol "
+            "21:e3002041 (2023).",
     "otsu": "Otsu N. A threshold selection method from gray-level histograms. IEEE Trans Syst Man Cybern "
             "9:62-66 (1979).",
     "watershed": "Vincent L, Soille P. Watersheds in digital spaces: an efficient algorithm based on immersion "
@@ -160,6 +163,23 @@ def _sentence(entry, refs, ctx=None):
                 f"(model {s.get('model')}{alone}), in 2D (Z stacks per plane, stitched at an overlap of "
                 f"{_fmt(s.get('stitch_threshold'))}), at a pixel size of {px}{given}, with objects under "
                 f"{_fmt(s.get('min_size'))} px removed.")
+    if step == "segment.detect":
+        from .._detect import MODELS
+
+        model = MODELS.get(s.get("model"))
+        refs.add("hcat")
+        inputs = entry.get("inputs") or {}
+        channels = ", ".join(f"*{_name(c, ctx or {})}*" for c in inputs.get("channels") or [])
+        how = {"ellipse": "each drawn as the ellipse in its box, which is not its outline",
+               "outline": "each outlined as what is bright in its box (an Otsu threshold and a watershed)",
+               "existing": f"and the objects of *{_name(inputs.get('objects'), ctx or {})}* were given the class of the "
+                           "detection they overlap most"}.get(s.get("make"), "")
+        px = f"{_fmt(s['pixel_size'], 'µm')}" if s.get("pixel_size") else "the image's"
+        return (f"{model.about.split(' (')[0] if model else 'Objects'}{f' ({made})' if made else ''} were detected and "
+                f"classified in {channels or 'the image'} with {model.title if model else s.get('model')}, a "
+                f"Faster R-CNN, in 2D (the maximum projection of a Z stack), at a pixel size of {px}, with a "
+                f"confidence of at least {_fmt(s.get('confidence'))} and an allowed overlap of "
+                f"{_fmt(s.get('overlap'))}, {how}.")
     if step == "segment.classic":
         refs.update({"watershed"} | ({"otsu"} if s.get("threshold") == "otsu" else set()))
         split = {"distance": "a watershed of the distance transform", "intensity": "an intensity watershed",
@@ -208,6 +228,8 @@ def _sentence(entry, refs, ctx=None):
     if step == "filaments":
         return f"Filaments were traced in {src}, giving {made}."
     if step.startswith("cytometry."):
+        if (s.get("settings") or {}).get("measured"):
+            return ""  # said with the detection
         title = entry.get("title", step)
         return f"{title}: {s.get('name') or s.get('source') or ''}".rstrip(": ") + "."
     return f"{entry.get('title', step)}{(' on ' + src) if src else ''}{(', giving ' + made) if made else ''}."
@@ -233,7 +255,7 @@ def methods_text(entries, references=True):
     entries = list(entries)
     refs = {"napari"}
     ctx = _context(entries)
-    sentences = [_sentence(e, refs, ctx) for e in used(entries)]
+    sentences = [s for s in (_sentence(e, refs, ctx) for e in used(entries)) if s]
     env = next((e.get("settings", {}) for e in reversed(entries) if e["step"] == "session.started"), {})
     pkgs = env.get("packages") or {}
     soft = ", ".join(f"{n} {pkgs[n]}" for n in ("ibif-napari", "napari", "cellpose", "stardist", "instanseg-torch",
