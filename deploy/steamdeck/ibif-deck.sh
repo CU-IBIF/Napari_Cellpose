@@ -84,6 +84,10 @@ install_packages() {
     "${pip[@]}" install "$TORCH" torchvision --index-url "$TORCH_INDEX"
     say "Installing IBIF napari ($ref); this takes several minutes…"
     "${pip[@]}" install --upgrade "$TORCH" "ibif-napari @ git+https://github.com/$REPO@$ref"
+    # pip keeps the installed app when its version number has not changed; get the new code anyway.
+    if [ -f "$APP/installed" ]; then
+        "${pip[@]}" install --force-reinstall --no-deps "ibif-napari @ git+https://github.com/$REPO@$ref"
+    fi
     # pip keeps an installed vtea-core when only its pinned commit has changed.
     local vtea
     vtea=$("$ENV/bin/python" - <<'PY'

@@ -43,7 +43,12 @@ jobs:
           assert labels.max() == 4
           PY
       - name: Update
-        run: bash "$APP/ibif-deck.sh" update
+        # pip keeps an app whose version number is unchanged: check that the new code arrives.
+        run: |
+          module=$(echo "$APP"/env/lib/python3.12/site-packages/ibif_napari/launcher.py)
+          echo "# old code" >> "$module"
+          bash "$APP/ibif-deck.sh" update
+          ! grep "# old code" "$module"
       - name: Uninstall
         run: |
           bash "$APP/ibif-deck.sh" uninstall
