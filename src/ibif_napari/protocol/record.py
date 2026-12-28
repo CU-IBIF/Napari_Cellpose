@@ -11,7 +11,7 @@ An **entry** is a JSON-able dict:
 
 Steps of the library use their step key (`segment.cellpose`, `measure`, ...); other
 actions use an event key: `session.started`, `file.opened`, `processing`, `extract`,
-`filaments`, `region.added`, `labels.edited`, `layer.added`, `layer.removed`,
+`filaments`, `region.added`, `segment.clicks`, `labels.edited`, `layer.added`, `layer.removed`,
 `layer.renamed`, `cytometry.*`, `workspace.saved`, `workspace.opened`.
 
 The record is append-only (RQ-REC-02): entries are added, never rewritten or removed. The
@@ -35,7 +35,7 @@ STATUSES = ("finished", "failed", "cancelled")
 
 # Packages whose version can change the results; recorded when a session starts.
 PACKAGES = ("ibif-napari", "napari", "numpy", "scipy", "scikit-image", "pandas", "dask", "cellpose", "torch",
-            "stardist", "tensorflow", "instanseg-torch", "vtea-core", "nd2", "bioio", "bioio-czi", "bioio-lif", "tifffile")
+            "stardist", "tensorflow", "instanseg-torch", "sam2", "vtea-core", "nd2", "bioio", "bioio-czi", "bioio-lif", "tifffile")
 
 # What a reader of the record calls each event; steps of the library use their own title.
 TITLES = {
@@ -46,6 +46,7 @@ TITLES = {
     "channels.summed": "Summed channels",
     "filaments": "Filament tracing",
     "region.added": "Added a region to paint",
+    "segment.clicks": "Click to segment",
     "labels.edited": "Edited labels by hand",
     "layer.added": "Added a layer",
     "layer.removed": "Removed a layer",

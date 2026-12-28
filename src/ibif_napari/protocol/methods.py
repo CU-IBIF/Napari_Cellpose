@@ -21,6 +21,8 @@ REFERENCES = {
                 "object detection and segmentation in microscopy. WACV (2020).",
     "instanseg": "Goldsborough T, et al. A novel channel invariant architecture for the segmentation of cells and "
                  "nuclei in multiplexed images using InstanSeg. bioRxiv 2024.09.04.611150 (2024).",
+    "sam2": "Ravi N, et al. SAM 2: Segment Anything in images and videos. arXiv:2408.00714 (2024).",
+    "microsam2": "Archit A, et al. Segment Anything for Microscopy 2. bioRxiv 2026.11.12.766082 (2026).",
     "hcat": "Buswinka CJ, Osgood RT, Simikyan RG, Rosenberg DB, Indzhykulian AA. The hair cell analysis toolbox is a "
             "precise and fully automated pipeline for whole cochlea hair cell quantification. PLoS Biol "
             "21:e3002041 (2023).",
@@ -217,6 +219,15 @@ def _sentence(entry, refs, ctx=None):
         return f"{made} were made as {src.replace(', ', f' {op} ', 1)}{whole}."
     if step == "measure":
         return f"Size, position and intensity statistics of {src.split(', ')[0]} were measured ({s.get('units')})."
+    if step == "segment.clicks":
+        refs.update({"sam2", "microsam2"})
+        n = int(s.get("objects") or 0)
+        image, into = (_name((entry.get("inputs") or {}).get(k), ctx or {}) for k in ("image", "labels"))
+        if not n:
+            return ""
+        return (f"{n} object{'' if n == 1 else 's'} {'was' if n == 1 else 'were'} outlined in *{image}* by clicking on "
+                f"{'it' if n == 1 else 'them'}, with Segment Anything 2 and the micro-sam 2 model {s.get('model')}"
+                f"{f' ({made})' if made else f', and added to *{into}*' if into else ''}.")
     if step == "labels.edited":
         n = s.get("strokes")
         return f"{src} were corrected by hand ({n} edit{'' if n == 1 else 's'})." if n else \
@@ -258,7 +269,7 @@ def methods_text(entries, references=True):
     sentences = [s for s in (_sentence(e, refs, ctx) for e in used(entries)) if s]
     env = next((e.get("settings", {}) for e in reversed(entries) if e["step"] == "session.started"), {})
     pkgs = env.get("packages") or {}
-    soft = ", ".join(f"{n} {pkgs[n]}" for n in ("ibif-napari", "napari", "cellpose", "stardist", "instanseg-torch",
+    soft = ", ".join(f"{n} {pkgs[n]}" for n in ("ibif-napari", "napari", "cellpose", "stardist", "instanseg-torch", "sam2",
                                                  "scikit-image", "scipy", "numpy") if n in pkgs)
     text = "Images were analysed in IBIF napari"
     text += f" ({soft}; Python {env['python']})." if soft and env.get("python") else "."

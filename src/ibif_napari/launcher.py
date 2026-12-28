@@ -27,8 +27,8 @@ def main(argv=None):
         "--download-models",
         action="store_true",
         help="download the Cellpose model weights, Cellpose 3's models (cyto3, nuclei, cyto2, cyto), "
-             "which run next to Cellpose 4, and the models of StarDist (its default) and InstanSeg "
-             "when those are installed, then exit (run after installing and after upgrading)",
+             "which run next to Cellpose 4, and the models of StarDist (its default), InstanSeg and "
+             "Click to segment (its default) when those are installed, then exit (run after installing and after upgrading)",
     )
     parser.add_argument(
         "--no-cellpose3",
@@ -88,13 +88,14 @@ def download_models(model=None, cellpose3=True, restoration=False, hair_cells=Fa
     models (run by IBIF napari's copy of Cellpose 3 next to Cellpose 4, or by an environment
     with Cellpose 3: Cellpose keeps its models in one folder for every version), Cellpose 3's
     restoration models for cells and nuclei when `restoration`, the hair cell model when `hair_cells`, and the models of StarDist
-    (its default one) and InstanSeg when those are installed."""
-    from . import _cellpose, _instanseg, _stardist
+    (its default one), InstanSeg and Click to segment (its default one) when those are installed."""
+    from . import _cellpose, _clicks, _instanseg, _stardist
 
     names = [model] if model else _cellpose.builtin_models()[:1]
     stardist, _ = _stardist.available()
     instanseg, _ = _instanseg.available()
-    if not names and not stardist and not instanseg and not cellpose3:
+    clicks, _ = _clicks.available()
+    if not names and not stardist and not instanseg and not clicks and not cellpose3:
         print("Cellpose is not installed.", file=sys.stderr)
         return 1
     for name in names:
@@ -136,26 +137,36 @@ def download_models(model=None, cellpose3=True, restoration=False, hair_cells=Fa
     if instanseg and _instanseg.download():
         print("Could not download InstanSeg's models; see the user guide, section 7.8.", file=sys.stderr)
         failed = True
+    if clicks and _clicks.download(report=_tenths()):
+        print("Could not download Click to segment's model; see the user guide, section 7.10.", file=sys.stderr)
+        failed = True
     if hair_cells:
         from . import _detect
 
-        last = None
-
-        def report(message):  # a line per 10 %, not per MB
-            nonlocal last
-            tenth = message.split(" of ")[0].split(": ")[-1] if message.startswith("Downloading") else message
-            tenth = int(tenth) // 42 if tenth.isdigit() else message
-            if tenth != last:
-                last = tenth
-                print(message, flush=True)
-
-        if _detect.download(["hair_cells"], report=report):
+        if _detect.download(["hair_cells"], report=_tenths()):
             print("Could not download the hair cell model; see the user guide, section 7.9.", file=sys.stderr)
             failed = True
     if failed:
         return 1
     print("Done.")
     return 0
+
+
+def _tenths():
+    """Prints a download's messages: a line per 10 %, not per MB."""
+    last = None
+
+    def report(message):
+        nonlocal last
+        now = message
+        if message.startswith("Downloading"):
+            done, total = message.rsplit(": ", 1)[-1].split(" MB")[0].split(" of ")
+            now = int(10 * float(done) / max(float(total), 1))
+        if now != last:
+            last = now
+            print(message, flush=True)
+
+    return report
 
 
 def download_stardist_models(names=None):

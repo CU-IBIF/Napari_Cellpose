@@ -137,13 +137,14 @@ def save_workspace(viewer, folder, include_images=False, progress=None):
     """Save the viewer's layers, view and measurements in `folder` (created; '.ibif' is
     added to the name if missing). Returns (folder, notes)."""
     from . import _measure
+    from ._record import CLICKING
 
     folder = Path(folder)
     if folder.suffix != SUFFIX:
         folder = folder.with_name(folder.name + SUFFIX)
     (folder / "layers").mkdir(parents=True, exist_ok=True)
     notes, entries = [], []
-    layers = list(viewer.layers)
+    layers = [l for l in viewer.layers if (l.metadata or {}).get("ibif_preview") != CLICKING]
     for n, layer in enumerate(layers):
         if progress:
             progress(n, len(layers))

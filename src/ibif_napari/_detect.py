@@ -119,11 +119,15 @@ def ensure_weights(name=DEFAULT_MODEL):
     """Generator: download a model's weights if they are not here, yielding progress messages. The
     file is checked (sha256) before it is put in place, so a broken or changed download is
     never used."""
-    model, dst = check_model(name), model_file(name)
+    yield from fetch_weights(check_model(name), model_file(name))
+
+
+def fetch_weights(model, dst):
+    """`ensure_weights` of any model with a title, url, size and sha256, into the file `dst`."""
     if dst.is_file():
         return
     while not _download_lock.acquire(timeout=0.5):
-        yield f"Waiting for the '{name}' download that is already running…"
+        yield "Waiting for another model's download…"
     try:
         if not dst.is_file():
             yield from _download(model, dst)
