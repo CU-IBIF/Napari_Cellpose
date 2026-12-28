@@ -38,7 +38,6 @@ jobs:
           from ibif_napari import _cellpose
           y, x = np.mgrid[:128, :128]
           image = sum(np.exp(-((y - a) ** 2 + (x - b) ** 2) / 80) for a in (32, 96) for b in (32, 96))
-          model = _cellpose.get_model("cyto3", gpu=False)
           labels = _cellpose.segment((image * 1000).astype("uint16"), None, model="cyto3", gpu=False, do_3D=False, diameter=30)
           print("objects:", labels.max())
           assert labels.max() == 4

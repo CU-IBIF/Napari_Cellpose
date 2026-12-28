@@ -180,6 +180,8 @@ pip install "git+https://github.com/CU-IBIF/Napari_Cellpose"
 ibif-napari --download-models     # fetch the Cellpose weights once (add --restoration for the denoising models)
 ```
 
+On a **Steam Deck**, one script installs it in Desktop Mode: see [docs/steam-deck.md](docs/steam-deck.md).
+
 Alternatively, `conda env create -f environment.yml` creates the environment with git and IBIF napari in one step.
 
 ## Update

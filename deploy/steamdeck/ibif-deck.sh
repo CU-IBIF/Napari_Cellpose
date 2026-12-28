@@ -122,7 +122,7 @@ Comment=View, segment and measure microscope images
 Exec="$SELF" start %F
 Icon=$APP/icon.png
 Terminal=false
-Categories=Science;Education;
+Categories=Science;
 MimeType=image/x-nikon-nd2;image/x-zeiss-czi;image/x-leica-lif;
 Actions=x11;update;
 
@@ -165,7 +165,11 @@ install_app() {
     get_models
     make_menu_entry
     echo "$ref" > "$APP/installed"
-    say "Done: IBIF napari $("$ENV/bin/python" -c 'from importlib.metadata import version; print(version("ibif-napari"))') is in the application menu, under Education or Science."
+    say "Done: IBIF napari $("$ENV/bin/python" -c 'from importlib.metadata import version; print(version("ibif-napari"))') is in the application menu (search for IBIF)."
+}
+
+get_script() {
+    curl -fsSL --retry 3 -o "$2" "https://raw.githubusercontent.com/$REPO/$1/deploy/steamdeck/ibif-deck.sh"
 }
 
 update_app() {
@@ -174,8 +178,11 @@ update_app() {
     local ref new
     ref="${IBIF_REF:-$(cat "$APP/installed")}"
     new=$(mktemp)
-    curl -fsSL --retry 3 -o "$new" "https://raw.githubusercontent.com/$REPO/$ref/deploy/steamdeck/ibif-deck.sh" \
-        || die "could not reach GitHub; check the internet connection."
+    if ! get_script "$ref" "$new"; then
+        # The branch installed for a test is gone once it is merged.
+        ref="$DEFAULT_REF"
+        get_script "$ref" "$new" || die "could not get the update from GitHub; check the internet connection."
+    fi
     IBIF_REF="$ref" exec bash "$new" install
 }
 
