@@ -76,6 +76,10 @@ LIMITS = {
     "det_box_px": 2.0,  # drawn scene: largest error of a box's side, in the image's pixels
     "det_area_rel": 0.05,  # drawn scene: largest error of an ellipse's area, against the round cell
     "hc_f1": 0.85, "hc_class": 0.90,  # published images, together: F1 at IoU 0.3, balanced class accuracy
+    # Click to segment, small model. The first run measured mean IoU 0.86 (nuclei) and 0.96 (cells) with
+    # one click, 0.94 and 0.97 corrected, 0.82 followed through Z. Drafts, below those values.
+    "click_nuclei_iou": 0.80, "click_cells_iou": 0.70, "click_corrected_iou": 0.80,  # nuclei_2d, cells_2d
+    "click_follow_iou": 0.70,  # nuclei_3d, the six largest nuclei
     # Stack registration (synthetic moving samples; residual = RMS distance, in pixels,
     # between what a registered frame and the reference read at each pixel). Seeds 0-3
     # measure 0.03 (SNR 8), 0.09 (SNR 4), 0.05 (3D), 0.06 (rigid); along Z 0.14 per plane.
@@ -315,6 +319,21 @@ REQUIREMENTS = [
         ["all images together: F1 (boxes, IoU 0.3) >= {hc_f1}",
          "all images together: mean share of inner and of outer hair cells given their class >= {hc_class}"],
         needs=["hair_cells"]),
+    Requirement(
+        "VV-SEG-17", "Segmentation", "A click outlines the object clicked on",
+        "The Click to segment tab shall outline the object that is clicked on, improve the outline with further "
+        "clicks on and beside the object, and follow it through a Z stack.",
+        "Segmentation section, Click to segment tab",
+        "Test with the tab's default micro-sam 2 model on the CPU. Every nucleus of nuclei_2d and every cell of cells_2d "
+        "(cytoplasm channel) is clicked once at its deepest point, then up to twice more where the outline is most "
+        "wrong, on or off the object as a person would. The six largest nuclei of nuclei_3d are clicked once on "
+        "their largest plane and followed.",
+        ["nuclei, 2D: mean IoU after one click >= {click_nuclei_iou}",
+         "whole cells, 2D: mean IoU after one click >= {click_cells_iou}",
+         "2D, both: mean IoU after up to two corrections >= {click_corrected_iou}",
+         "nuclei, 3D: mean IoU, followed from one click >= {click_follow_iou}",
+         "every outline holds the click it was made from"],
+        needs=["clicks"], scenes=["nuclei_2d", "cells_2d", "nuclei_3d"]),
     Requirement(
         "VV-SEG-09", "Segmentation", "Touching nuclei are split by the watershed",
         "Nuclei that touch shall be separated by the watershed rather than merged as one "

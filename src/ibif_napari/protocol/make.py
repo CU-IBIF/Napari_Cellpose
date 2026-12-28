@@ -27,7 +27,7 @@ def make_protocol(entries, targets, name="", description="", author=""):
                 producer[o["id"]] = (e, i)
     edits = {}
     for e in entries:
-        if e["step"] == "labels.edited" and e.get("status") == "finished":
+        if e["step"] in ("labels.edited", "segment.clicks") and e.get("status") == "finished":
             lid = ((e.get("inputs") or {}).get("labels") or {}).get("id")
             edits.setdefault(lid, []).append(e)
 
@@ -155,7 +155,8 @@ def make_protocol(entries, targets, name="", description="", author=""):
             port = ports[i] if i < len(ports) else ports[0]
             ref_of[o["id"]] = sid if i == 0 else f"{sid}:{port}"
             if edits.get(o["id"]):
-                n = sum(int((x.get("settings") or {}).get("strokes") or 1) for x in edits[o["id"]])
+                n = sum(int(s.get("strokes") or s.get("objects") or 1)
+                        for s in (x.get("settings") or {} for x in edits[o["id"]]))
                 manual[sid] = {"kind": "labels.edited", "rule": "skip",
                                "note": f"{_name(o, ctx)} was corrected by hand ({n} edit{'s' if n != 1 else ''}); "
                                        "a batch uses the automatic result"}

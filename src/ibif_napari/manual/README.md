@@ -28,6 +28,7 @@ section.
    - [7.7 StarDist: star-convex nuclei in 2D and 3D](#77-stardist-star-convex-nuclei-in-2d-and-3d)
    - [7.8 InstanSeg: nuclei and whole cells in one run](#78-instanseg-nuclei-and-whole-cells-in-one-run)
    - [7.9 Detect + classify: objects and their class in one run](#79-detect--classify-objects-and-their-class-in-one-run)
+   - [7.10 Click to segment: one object at a time](#710-click-to-segment-one-object-at-a-time)
 8. [Secondary objects: cells, cytoplasm, rings, rims and inclusions](#8-secondary-objects-cells-cytoplasm-rings-rims-and-inclusions)
    - [8.1 Combining two segmentations: AND, OR, NOT, XOR](#81-combining-two-segmentations-and-or-not-xor)
 9. [Measurements](#9-measurements)
@@ -152,7 +153,8 @@ For the optional **StarDist** tab, also run `pip install "ibif-napari[stardist]"
 `ibif-napari --download-models`, which then fetches StarDist's default model too
 ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). For the optional **InstanSeg** tab,
 `pip install "ibif-napari[instanseg]"` in the same way; it needs PyTorch 2.15 or older
-([section 7.8](#78-instanseg-nuclei-and-whole-cells-in-one-run)).
+([section 7.8](#78-instanseg-nuclei-and-whole-cells-in-one-run)). For the optional **Click to segment** tab,
+`pip install "ibif-napari[clicks]"` ([section 7.10](#710-click-to-segment-one-object-at-a-time)).
 
 **NVIDIA GPU (optional, strongly recommended for 3D).** On Windows and Linux, `pip` installs
 a version of PyTorch from PyPI that may not use your GPU. Install the CUDA build of PyTorch
@@ -703,7 +705,7 @@ file holds.
 
 ## 7. Segmentation: Cellpose, or threshold + watershed
 
-The **Segmentation** section has five tabs:
+The **Segmentation** section has six tabs:
 
 - **Cellpose**: deep-learning segmentation, on this computer or on a GPU server or cluster
   (sections 7.1 to 7.5). The best choice for most cells and nuclei.
@@ -720,8 +722,11 @@ The **Segmentation** section has five tabs:
 - **Detect + classify**: finds objects and names their class in one run. Its model finds the inner and
   outer hair cells of the cochlea
   ([section 7.9](#79-detect--classify-objects-and-their-class-in-one-run)).
+- **Click to segment**: outlines the object you click on. For a few objects, for objects the other tabs do
+  not find, and for repairing their results ([section 7.10](#710-click-to-segment-one-object-at-a-time)). An
+  optional install.
 
-All five make a labels layer that the other sections (Secondary objects, Measurements,
+All six make a labels layer that the other sections (Secondary objects, Measurements,
 Cytometry) use in the same way. The first three can segment one channel, or the sum of several
 channels ([Segmenting the sum of several channels](#segmenting-the-sum-of-several-channels));
 InstanSeg takes several channels as they are, and Detect + classify the stains its model was trained on.
@@ -925,6 +930,8 @@ Always look at the segmentation before measuring it:
   colours), **missed** objects and **false** objects in the background.
 - Small fixes can be made by hand on the labels layer with napari's brush, eraser and fill
   tools (the 3D brush works in the 3D view). Pick an unused label number for new objects.
+- To add a missed object without painting it, or to outline one again, click on it in the
+  **Click to segment** tab ([section 7.10](#710-click-to-segment-one-object-at-a-time)).
 - If errors are frequent, change the settings, try another model, or train a custom model.
 
 ### 7.6 Threshold + watershed: segmentation without a GPU
@@ -1234,6 +1241,73 @@ what it found were hair cells, and 98.6 % of those had the right class. It varie
 F1 0.97, but 7 of 82 below 0.50. Some of these images were probably used to train it, so expect somewhat less on
 yours. **Check it on a few of your own images before you rely on it**, and correct the labels by hand where needed. The V&V
 suite repeats the test on ten of the images (VV-SEG-16).
+
+### 7.10 Click to segment: one object at a time
+
+Click on an object and a network outlines it; correct the outline with more clicks, then add the
+object to a labels layer. Use it when there are only a few objects to measure, when no
+other tab finds them, or to repair a segmentation: add what it missed, or outline a bad object again.
+
+The network is Meta's Segment Anything 2, with the models that micro-sam 2 (Archit et al. 2026) trained on
+microscopy images. In our tests it gave the same outlines as micro-sam 2.1 itself. It is an optional install, on
+Python 3.10 or later:
+
+```bash
+pip install "ibif-napari[clicks]"
+ibif-napari --download-models        # also this tab's default model (156 MB)
+```
+
+Without the second line the first click downloads the model, from Hugging Face into
+`~/.ibif-napari/click-models`. The models are under the MIT licence. If you use an NVIDIA GPU, check afterwards that
+PyTorch still sees it ([section 3](#3-installing-and-starting)).
+
+![The Click to segment tab: four inner hair cells added, and an outer one separated from its neighbour with a second click](images/26_clicks.png)
+
+*Image: Buswinka et al. 2024, [zenodo.org/records/10476880](https://zenodo.org/records/10476880), CC BY 4.0.*
+
+1. Choose the **Image** (one channel) and press **Start clicking**. Two layers appear: *clicks*, and *object being
+   clicked*, which shows the outline.
+2. **Click on an object** in the 2D view, near its middle. Dragging still moves the image.
+3. **Correct it.** Click on a part that is missing, or hold **Shift** and click on a part that does not belong.
+   **Undo click** (Backspace) takes the last click back; **Clear clicks** (Escape) starts over.
+4. In a Z stack, press **Follow through Z** to find the object on the planes above and below. Then look at those
+   planes: a click on any of them corrects the object and follows it again. Without this step only the planes you
+   clicked on are outlined.
+5. Press **Add object** (Enter), and click on the next one.
+
+The keys work while the *clicks* layer is selected, which it is after each object you add. **Stop
+clicking** removes the two extra layers.
+
+- **Model**: *small and fast* is the one to use without a GPU. The *large* one is more accurate on average,
+  according to its authors.
+- **Add objects to**: a new layer, or an existing labels layer with the same pixel size, such as a Cellpose
+  result. Each object gets the next free number. To replace a bad object, first remove it with napari's fill
+  tool and label 0. Ctrl+Z on the labels layer undoes an added object.
+- **Where it meets another**: whether pixels that already belong to an object stay with it.
+- **Look at (px)**: the network sees a square around the click, 768 pixels wide unless you change it. The
+  size also tells it what counts as an object: with 256 it may pick the top of a cell, with 768 the whole
+  cell. Enlarge it when the tab says that the object runs out of the area looked at.
+
+**Touching cells.** One click can take in a neighbour of the same brightness. In the picture, a click on
+an outer hair cell first outlined all three cells of its column; one Shift-click on the next cell separated it. For
+other columns it took two.
+
+**How long it takes.** On a 4-core CPU, with the small model: 1 to 2 s for the first click in a part of
+the image, then less than 0.1 s per click, and 1 to 2 s per plane to follow an object through Z. The large model took
+about 7 s for a first click. A GPU should be much faster; we have not timed it.
+
+**How good is it?** On the V&V suite's synthetic images (VV-SEG-17), with the small model (*IoU* is the overlap with the
+true object; 1 is perfect):
+
+| Objects | One click | After up to two corrections |
+|---|---|---|
+| Nuclei, 2D | mean IoU 0.86 | 0.94 |
+| Whole cells, 2D | 0.96 | 0.97 |
+| Nuclei, followed through Z | 0.82 | not tested |
+
+**Record and protocols.** The experiment record notes the image, the model and how many objects were added, and
+the methods text says so. Clicking is work by hand, so a protocol cannot repeat it: a protocol made from a
+segmentation you added objects to uses the segmentation without them, and says so.
 
 ---
 
@@ -2576,6 +2650,8 @@ datasets to check by eye. The whole procedure, with a sign-off form, is in
 | StarDist fails while *Loading StarDist model* (no internet, proxy, firewall) | Run `ibif-napari --download-stardist-models` where the internet can be reached, or download the model's zip by hand, unzip it and choose the folder with **Browse…** ([section 7.7](#77-stardist-star-convex-nuclei-in-2d-and-3d)). |
 | The **InstanSeg** tab is off: *InstanSeg cannot run with PyTorch 2.16* | Something installed a newer PyTorch. Run `pip install "torch<2.16"` (with an NVIDIA GPU, that version's CUDA build), then restart ([section 7.8](#78-instanseg-nuclei-and-whole-cells-in-one-run)). |
 | **Detect + classify** finds nothing, or few cells | Check **Pixel size**, and that the bundle and the cell-body stain are not swapped; then lower **Min confidence**. It only finds hair cells, seen from above ([section 7.9](#79-detect--classify-objects-and-their-class-in-one-run)). |
+| **Click to segment** outlines too much, or only a part | Shift-click on what does not belong, click on what is missing, or change **Look at (px)**: smaller for smaller structures, larger for larger ones ([section 7.10](#710-click-to-segment-one-object-at-a-time)). |
+| **Click to segment** ignores clicks | Select the *clicks* layer in the layer list, and use the 2D view. |
 | InstanSeg finds nothing, or objects far too large or small | Check **Pixel size** in the InstanSeg tab: the image is resized by it. |
 | StarDist refuses the model ("a 2D model", "a 3D model") | Per plane needs a 2D model; True 3D needs a 3D model folder. There is no general pretrained 3D model. |
 | **Cellpose** is greyed out under Method (spots) | Its tooltip says why: Cellpose is not installed here and no server is chosen in Segmentation → Cellpose, or the cluster there is not connected. |
@@ -2721,10 +2797,14 @@ datasets to check by eye. The whole procedure, with a sign-off form, is in
   [doi:10.1109/WACV45572.2020.9093435](https://doi.org/10.1109/WACV45572.2020.9093435)
 - Goldsborough T, et al. A novel channel invariant architecture for the segmentation of cells and
   nuclei in multiplexed images using InstanSeg. *bioRxiv* 2024.09.04.611150 (2024).
+  [doi:10.1101/2024.09.04.611150](https://doi.org/10.1101/2024.09.04.611150)
 - Buswinka CJ, Osgood RT, Simikyan RG, Rosenberg DB, Indzhykulian AA. The hair cell analysis toolbox is a
   precise and fully automated pipeline for whole cochlea hair cell quantification. *PLoS Biol* 21:e3002041
   (2023).
-  [doi:10.1101/2024.09.04.611150](https://doi.org/10.1101/2024.09.04.611150)
+- Ravi N, et al. SAM 2: segment anything in images and videos. *arXiv* 2408.00714 (2024).
+  [doi:10.48550/arXiv.2408.00714](https://doi.org/10.48550/arXiv.2408.00714)
+- Archit A, et al. Segment Anything for Microscopy 2. *bioRxiv* 2026.11.12.766082 (2026).
+  [doi:10.64898/2026.11.12.766082](https://doi.org/10.64898/2026.11.12.766082)
 - Stringer C, Wang T, Michaelos M, Pachitariu M. Cellpose: a generalist algorithm for cellular
   segmentation. *Nat Methods* 18:100–106 (2021). [doi:10.1038/s41592-020-01018-x](https://doi.org/10.1038/s41592-020-01018-x)
 - Pachitariu M, Stringer C. Cellpose 2.0: how to train your own model. *Nat Methods*

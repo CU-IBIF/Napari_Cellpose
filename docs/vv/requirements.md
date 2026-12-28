@@ -21,6 +21,7 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 | VV-SEG-14 | Segmentation | InstanSeg finds nuclei and whole cells in one run | Segmentation section, InstanSeg tab | validation |
 | VV-SEG-15 | Segmentation | Detect + classify turns a network's boxes into objects with a class | Segmentation section, Detect + classify tab; Measurements; Cytometry | validation |
 | VV-SEG-16 | Segmentation | Inner and outer hair cells are found and told apart | Segmentation section, Detect + classify tab (Hair cells (HCAT), the tab's defaults) | validation |
+| VV-SEG-17 | Segmentation | A click outlines the object clicked on | Segmentation section, Click to segment tab | validation |
 | VV-SEG-09 | Segmentation | Touching nuclei are split by the watershed | Segmentation section, Threshold + watershed tab: Split touching objects | validation |
 | VV-SEG-11 | Segmentation | Sum channels adds the channels exactly, without overflow | Segmentation section, all tabs: Image, Sum channels | verification |
 | VV-SEG-12 | Segmentation | Whole cells are found in the sum of a nuclear and a cytoplasm channel | Segmentation section, Threshold + watershed tab: Image, Sum channels | validation |
@@ -324,6 +325,24 @@ Generated from `src/ibif_napari/vv/requirements.py` (`ibif-napari-vv requirement
 - all images together: mean share of inner and of outer hair cells given their class >= 0.9
 
 *needs: hair_cells*
+
+## VV-SEG-17: A click outlines the object clicked on
+
+**Requirement.** The Click to segment tab shall outline the object that is clicked on, improve the outline with further clicks on and beside the object, and follow it through a Z stack.
+
+**Feature.** Segmentation section, Click to segment tab
+
+**Method.** Test with the tab's default micro-sam 2 model on the CPU. Every nucleus of nuclei_2d and every cell of cells_2d (cytoplasm channel) is clicked once at its deepest point, then up to twice more where the outline is most wrong, on or off the object as a person would. The six largest nuclei of nuclei_3d are clicked once on their largest plane and followed.
+
+**Acceptance criteria.**
+
+- nuclei, 2D: mean IoU after one click >= 0.8
+- whole cells, 2D: mean IoU after one click >= 0.7
+- 2D, both: mean IoU after up to two corrections >= 0.8
+- nuclei, 3D: mean IoU, followed from one click >= 0.7
+- every outline holds the click it was made from
+
+*scenes: `nuclei_2d`, `cells_2d`, `nuclei_3d`; needs: clicks*
 
 ## VV-SEG-09: Touching nuclei are split by the watershed
 

@@ -15,6 +15,7 @@ import threading
 import time as _time
 import uuid
 import weakref
+from contextlib import contextmanager
 
 from .protocol.record import ExperimentRecord, array_fingerprint, environment, file_info, now, sha256
 
@@ -22,6 +23,8 @@ ID_KEY = "ibif_output"
 EXTRACTED_KEY = "ibif_extracted"  # {"from": name, "run": token}: a time point / position taken out
 PROCESSING_RUN_KEY = "ibif_processing_run"  # the layers one processing run makes share it
 STEP_KEY = "ibif_step"
+CLICKING = "clicks"  # the "ibif_preview" of the layers shown only while clicking: not recorded or saved
+CLICKS_KEY = "ibif_clicks"  # objects outlined by clicking: {"model", "image"}
 SUMMED_KEY = "ibif_summed"  # the sum of several channels (`_channels.SUM_KEY`)
 BURST_S = 5.0  # layers added this close together by one action are one entry
 STROKE_S = 0.3  # paint events closer than this are one stroke
@@ -69,6 +72,22 @@ def follow(viewer, worker, step, settings=None, inputs=None, cancelled=None):
     return started
 
 
+@contextmanager
+def clicking(viewer, layer, settings, inputs):
+    """Around adding one clicked object to `layer`: counts it in the record, instead of the paint stroke
+    it would look like. Objects added one after the other are one entry."""
+    tracker = track(viewer)
+    tracker.clicking = True
+    try:
+        yield
+    finally:
+        tracker.clicking = False
+    try:
+        tracker.clicked(layer, settings, inputs)
+    except Exception:  # the record must never stop an object being added
+        pass
+
+
 def new_run():
     return uuid.uuid4().hex[:12]
 
@@ -92,6 +111,8 @@ def _kind(layer):
 
 
 class Tracker:
+    clicking = False  # an object outlined by clicks is being added
+
     def __init__(self, viewer):
         self.viewer = viewer
         self.record = ExperimentRecord()
@@ -184,6 +205,8 @@ class Tracker:
 
     def _inserted(self, event):
         layer = event.value
+        if (layer.metadata or {}).get("ibif_preview") == CLICKING:
+            return
         lid, copied = self._give_id(layer)
         self._connect(layer)
         if self.loading:
@@ -224,6 +247,10 @@ class Tracker:
                                            "reference": meta.get("ibif_processing_reference"),
                                            "scope": meta.get("ibif_processing_scope", "all")},
                                  input_list="images")
+        clicks = meta.get(CLICKS_KEY)
+        if isinstance(clicks, dict) and not copied:
+            return self._new(layer, "segment.clicks", settings={"model": clicks.get("model"), "objects": 0},
+                             inputs={"image": self._resolve(clicks.get("image"))})
         summed = meta.get(SUMMED_KEY)
         if isinstance(summed, dict) and summed.get("from"):  # Segmentation: Sum channels
             return self._new(layer, "channels.summed", settings={"dtype": summed.get("dtype")},
@@ -354,8 +381,20 @@ class Tracker:
         self.record.add("layer.renamed", inputs={"layer": {"id": lid, "name": old}},
                         settings={"from": old, "to": layer.name})
 
+    def clicked(self, layer, settings, inputs):
+        lid = self.ref(layer)["id"]
+        last = self.record.last() or {}
+        made = [o.get("id") for o in last.get("outputs") or []]
+        changed = ((last.get("inputs") or {}).get("labels") or {}).get("id")
+        if last.get("step") == "segment.clicks" and lid in (*made, changed) \
+                and last["settings"].get("model") == settings.get("model"):
+            self.record.fill(last["id"], ["settings", "objects"], last["settings"].get("objects", 0) + 1)
+            return
+        self._close_edit(lid)
+        self.record.add("segment.clicks", settings=settings, inputs={**self.inputs(inputs), "labels": self.ref(layer)})
+
     def _painted(self, layer):
-        if layer is None or self.loading:
+        if layer is None or self.loading or self.clicking:
             return
         lid = layer_id(layer)
         if lid is None:

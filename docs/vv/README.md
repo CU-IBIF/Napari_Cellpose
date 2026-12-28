@@ -6,7 +6,7 @@ on them (the same functions the panels call), compares the results with the trut
 standard metrics, and writes a report that explains why the tool can be trusted, or where it
 cannot.
 
-- **Requirements:** [requirements.md](requirements.md). There are 55, each tied to a feature
+- **Requirements:** [requirements.md](requirements.md). There are 77, each tied to a feature
   of the tool, with numeric acceptance criteria.
 - **Code:** `src/ibif_napari/vv/`, with the command `ibif-napari-vv`.
 - **Tests of the suite itself:** `tests/test_vv.py`.
@@ -55,6 +55,10 @@ VV-SEG-16 (hair cells, Detect + classify tab) downloads the model's weights (420
 authors' Dropbox) and ten published images (about 100 MB, from Zenodo, CC BY 4.0) into
 `~/.ibif-napari`, once. Without them it is **NOT RUN**; VV-SEG-15 tests the rest of the tab without
 either.
+
+VV-SEG-17 (Click to segment) needs `pip install -e ".[vv,clicks]"` and downloads the tab's default model
+(156 MB, from Hugging Face) once, into `~/.ibif-napari/click-models`. It clicks as a person would: at the
+middle of each true object, then where the outline is most wrong.
 
 On Windows, VV-PROT-02 runs its stand-in Slurm through bash: install Git for Windows (or
 MSYS2) and have its `bash` on PATH. WSL's bash is not used.

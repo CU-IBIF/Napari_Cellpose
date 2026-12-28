@@ -235,6 +235,14 @@ def _missing(ctx, req):
                 ok, why = False, "InstanSeg's models could not be downloaded"
             if not ok:
                 return why
+        if need == "clicks":
+            from .. import _clicks
+
+            ok, why = _clicks.available()
+            if ok and _clicks.download(report=lambda _line: None):
+                ok, why = False, "Click to segment's model could not be downloaded"
+            if not ok:
+                return why
         if need == "hair_cells":
             from .. import _detect
             from . import hair_cells
@@ -727,6 +735,75 @@ def _instanseg_cells(ctx, res):
     res.evidence.append("F1 at IoU 0.5 / mean IoU: " + "; ".join(
         f"{r['method']}, {r['scene']} {r['objects']} {r[f1]:.2f} / {r[iou]:.2f} ({r['seconds']:.1f} s)" for r in rows)
         + ("." if compared else ". Not compared with Cellpose, which is not available here."))
+
+
+@check("VV-SEG-17")
+def _clicked_objects(ctx, res):
+    from .. import _clicks
+
+    def middle(mask):  # where a person would click: the point deepest inside
+        depth = ndi.distance_transform_edt(np.pad(mask, 1))[1:-1, 1:-1]
+        return [float(v) for v in np.unravel_index(depth.argmax(), mask.shape)]
+
+    def iou(a, b):
+        return float((a & b).sum() / max((a | b).sum(), 1))
+
+    rows, inside, start = [], [], time.time()
+    for scene, channel, truth in (("nuclei_2d", "nuclei", "nuclei"), ("cells_2d", "cytoplasm", "cells")):
+        sc = ctx.scene(scene)
+        image, labels = sc.acquired[channel], getattr(sc, truth)
+        found = np.zeros(labels.shape, np.uint32)
+        for i in np.unique(labels[labels > 0]):
+            true = labels == i
+            points, on, scores = [middle(true)], [1], []
+            for n in range(3):  # one click, then up to two corrections where it is most wrong
+                key = f"{scene} {channel}"
+                out = _clicks.plane(key, points, on, model=_clicks.DEFAULT_MODEL) or \
+                    _clicks.plane(key, points, on, image=image, model=_clicks.DEFAULT_MODEL)
+                mask = out[0]
+                scores.append(iou(mask, true))
+                if n == 0:
+                    inside.append(bool(mask[tuple(np.rint(points[0]).astype(int))]))
+                missed, extra = true & ~mask, mask & ~true
+                worst = missed if missed.sum() >= extra.sum() else extra
+                if not worst.any():
+                    break
+                points.append(middle(worst))
+                on.append(int(worst is missed))
+            found[mask & (found == 0)] = i
+            rows.append({"scene": scene, "object": int(i), "one click": scores[0], "corrected": scores[-1]})
+        res.figures.append((f"{scene}: truth and what was outlined by clicks",
+                            seg_figure(image, labels, found, f"Click to segment {scene}")))
+    sc = ctx.scene("nuclei_3d")
+    image, labels = sc.acquired["nuclei"], sc.nuclei
+    size = np.bincount(labels.ravel())
+    size[0] = 0
+    for i in np.argsort(-size, kind="stable")[:6]:  # the largest: a CPU takes seconds for each plane
+        true = labels == i
+        z = int(true.sum(axis=(1, 2)).argmax())
+        clicks = {z: ([middle(true[z])], [1])}
+        _clicks.stack("nuclei_3d", clicks) or _clicks.stack("nuclei_3d", clicks, data=image)
+        mask = np.zeros(true.shape, bool)
+        while (plane := _clicks.following()) is not None:
+            mask[plane[0]] = plane[1]
+        rows.append({"scene": "nuclei_3d", "object": int(i), "one click": iou(mask, true), "corrected": np.nan})
+    table = pd.DataFrame(rows)
+    res.tables["IoU of each object"] = table
+    mean = table.groupby("scene")[["one click", "corrected"]].mean()
+    limit = ctx.limits
+    res.check("nuclei, 2D: mean IoU after one click", mean.loc["nuclei_2d", "one click"], ">=", limit["click_nuclei_iou"])
+    res.check("whole cells, 2D: mean IoU after one click", mean.loc["cells_2d", "one click"], ">=",
+              limit["click_cells_iou"])
+    res.check("2D: mean IoU after up to two corrections", mean.loc[["nuclei_2d", "cells_2d"], "corrected"].min(), ">=",
+              limit["click_corrected_iou"])
+    res.check("nuclei, 3D: mean IoU, followed from one click", mean.loc["nuclei_3d", "one click"], ">=",
+              limit["click_follow_iou"])
+    res.check("the outline holds the click", all(inside), "is", True)
+    res.metrics = {s: {k: float(v) for k, v in r.items() if np.isfinite(v)} for s, r in mean.iterrows()}
+    res.evidence.append(f"Model {_clicks.DEFAULT_MODEL}, {len(table)} objects in {time.time() - start:.0f} s. Mean IoU: "
+                        + "; ".join(f"{s}, one click {r['one click']:.2f}" + (
+                            f", corrected {r['corrected']:.2f}" if np.isfinite(r["corrected"]) else "")
+                                    for s, r in mean.iterrows()) + ".")
 
 
 @check("VV-SEG-15")

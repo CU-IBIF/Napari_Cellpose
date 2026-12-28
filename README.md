@@ -71,6 +71,9 @@ Cellpose from a [facility GPU server](docs/facility-server.md) or a
   and outer hair cells of the cochlea. The boxes it gives become ellipses, outlines, or names
   for the objects of another segmentation, and the classes go on to Measurements and Cytometry
   (user guide, 7.9).
+  A sixth tab, **Click to segment** (optional install: `pip install "ibif-napari[clicks]"`), outlines the
+  object you click on with micro-sam 2's models (Archit et al. 2026), corrects it with more clicks, follows
+  it through a Z stack, and adds it to a new labels layer or to another method's result (user guide, 7.10).
 - **Secondary objects**: builds on a first segmentation (e.g. Cellpose nuclei).
   *Expand* grows every object by a distance without merging neighbours; *Ring* makes a
   band around each object (gap + width); *Rim* the band just inside its edge; *Whole cells

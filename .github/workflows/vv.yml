@@ -23,6 +23,8 @@ on:
       - "src/ibif_napari/_stardist.py"
       - "src/ibif_napari/_instanseg.py"
       - "src/ibif_napari/_detect.py"
+      - "src/ibif_napari/_clicks.py"
+      - "src/ibif_napari/_click_predictor.py"
       - "src/ibif_napari/_detection/**"
       - "src/ibif_napari/_processing/**"
       - "src/ibif_napari/_restoration/**"
@@ -68,6 +70,11 @@ jobs:
       # StarDist (VV-SEG-10, VV-SEC-08), CPU-only TensorFlow.
       - run: pip install stardist tensorflow-cpu
       - run: pip install "instanseg-torch>=0.1.2" "torch<2.16"
+      # Click to segment (VV-SEG-17). sam2 is a source package that wants PyTorch only to build its
+      # optional CUDA part: built with the PyTorch above.
+      - run: pip install hydra-core iopath && pip install --no-build-isolation --no-deps "sam2==1.1.0"
+        env:
+          SAM2_BUILD_CUDA: "0"
       - uses: actions/cache@v4
         with:
           path: ~/.cellpose/models
@@ -81,6 +88,10 @@ jobs:
         with:
           path: ~/.ibif-napari/instanseg-models
           key: instanseg-models-v1
+      - uses: actions/cache@v4
+        with:
+          path: ~/.ibif-napari/click-models
+          key: click-models-v1
       # The hair cell model (420 MB) and published images it is checked on (100 MB), VV-SEG-16.
       - uses: actions/cache@v4
         with:
